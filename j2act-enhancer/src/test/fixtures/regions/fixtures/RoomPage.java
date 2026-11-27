@@ -12,6 +12,7 @@ public final class RoomPage extends LiveComponent {
   public static int views;
   /** The room the page last showed, for a test to post to from outside the tab. */
   public static volatile Room room;
+  public static int rows;
 
   @Override protected View setup() {
     Room room = useBrowserStore(Room.class);
@@ -25,10 +26,13 @@ public final class RoomPage extends LiveComponent {
       head(title("room")),
       body(
         p(count + " lines"),
-        div(each(room.lines(), line -> div(
-          span(line.getAuthor() + ": " + line.getText()),
-          name.equals(line.getAuthor()) ? button("delete " + line.getId()).onClick(e -> room.dropOldest()) : null
-        ).withKey(line.getId()))).withId("lines")));
+        div(each(room.lines(), line -> {
+          rows++;
+          return div(
+            span(line.getAuthor() + ": " + line.getText()),
+            name.equals(line.getAuthor()) ? button("delete " + line.getId()).onClick(e -> room.dropOldest()) : null
+          ).withKey(line.getId());
+        })).withId("lines")));
     };
   }
 }
