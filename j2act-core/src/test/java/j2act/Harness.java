@@ -23,6 +23,11 @@ final class Harness implements AutoCloseable {
 
   static final long TIMEOUT_MS = 5000;
 
+  static {
+    // A store's copy that applies changes is compared with the snapshot they stand for (ADR 0037).
+    StoreMirror.check = true;
+  }
+
   final ExecutorService pool = Executors.newFixedThreadPool(8);
   final J2Act engine;
   final FakeConnection conn = new FakeConnection();

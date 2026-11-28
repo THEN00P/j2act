@@ -263,4 +263,102 @@ class SharedPermissionsTest {
       assertEquals(Arrays.asList(2L), ids(chat), "message 2 is still there");
     }
   }
+
+  /** A message as the enhancer leaves a store bean: each read of a field is the store's (ADR 0036). */
+  public static class TMessage implements j2act.internal.store.Tracked {
+    private long id;
+    private String owner;
+    private String text;
+    private Object j2act$record;
+
+    TMessage() {
+    }
+
+    TMessage(long id, String owner, String text) {
+      this.id = id;
+      this.owner = owner;
+      this.text = text;
+    }
+
+    @Override public Object j2act$record() {
+      return j2act$record;
+    }
+
+    @Override public void j2act$record(Object record) {
+      j2act$record = record;
+    }
+
+    public long getId() {
+      return (Long) j2act.internal.store.StoreReads.value(this, id, "id", long.class);
+    }
+
+    public String getOwner() {
+      return (String) j2act.internal.store.StoreReads.value(this, owner, "owner", String.class);
+    }
+
+    public String getText() {
+      return (String) j2act.internal.store.StoreReads.value(this, text, "text", String.class);
+    }
+
+    public void setText(String text) {
+      this.text = text;
+    }
+
+    public void setOwner(String owner) {
+      this.owner = owner;
+    }
+  }
+
+  @SharedScoped
+  public static class TChat extends Store {
+    final Stored<List<TMessage>> messages = createStore(new ArrayList<>(Arrays.asList(
+      new TMessage(1, "alice", "one"), new TMessage(2, "bob", "two"))));
+  }
+
+  /** The messages as a keyed list, each row reading its message's fields and a signal of the page's own. */
+  static final class KeyedChatPage extends LiveComponent {
+    @Override protected View setup() {
+      TChat chat = useSharedStore(TChat.class, "room");
+      String user = Reactive.auth().name();
+      var tick = Reactive.createSignal(0);
+      return () -> T.page("c", T.div(KeyedListTest.keyed(chat.messages.get(), TMessage::getId, m -> T.div(
+        j2act.internal.regions.Regions.of(() -> T.span("m" + m.getId() + ":" + m.getText() + "@" + tick.get() + ";")),
+        user.equals(m.getOwner()) ? T.button("edit" + m.getId()).onClick(e -> chat.messages.update(list -> {
+          for (TMessage x : list) {
+            if (x.getId() == m.getId()) {
+              x.setText(x.getText() + "!");
+            }
+          }
+        })) : null))), T.button("tick").onClick(e -> tick.set(tick.get() + 1)));
+    }
+  }
+
+  /**
+   * ADR 0037: what a row read is recorded by its message's id. A splice that moves a row leaves its element's place in
+   * the list as the index writes it stands for would, so a row that reads again afterwards would record the place it
+   * had; by the id, a change of another message where it once stood does not make a click in it wait.
+   */
+  @Test
+  void aChangeWhereARowOnceStoodDoesNotHoldAClickInIt() throws Exception {
+    try (Harness h = BrowserStoreTest.harness(KeyedChatPage::new)) {
+      BrowserStoreTest.Page bob = open(h, "bob");
+      TChat chat = h.engine.sharedStore(TChat.class, "room");
+      // A message comes above Bob's, which moves his row by a splice; then his row reads again where it is now.
+      chat.messages.update(list -> list.add(0, new TMessage(0, "alice", "zero")));
+      Harness.eventually(() -> bob.conn.since(0, m -> m.toString().contains("m0:zero")).size() > 0, "m0 shows");
+      int from = bob.conn.size();
+      bob.engine.onMessage(bob.conn, Json.object("type", "event", "id", "t1", "handler", Harness.clickOn(bob.html, "tick"),
+        "value", ""));
+      Harness.eventually(() -> bob.conn.since(from, m -> m.toString().contains("m2:two@1")).size() > 0, "row 2 read again");
+      long held = h.engine.stats.heldEvents.get();
+      CountDownLatch release = block(h, bob);
+      String click = clickWithoutWaiting(bob, "edit2");
+      // What changes is what decided Bob's button, the owner, of the message at the place his row had before it moved.
+      chat.messages.update(list -> list.get(1).setOwner("carol"));
+      Harness.eventually(() -> chat.messages.get().get(1).getOwner().equals("carol"), "the store has it");
+      release.countDown();
+      assertTrue(ran(bob, click), "message 2 is as Bob's page showed it");
+      assertEquals(held, h.engine.stats.heldEvents.get(), "the click did not wait: nothing it was rendered from changed");
+    }
+  }
 }

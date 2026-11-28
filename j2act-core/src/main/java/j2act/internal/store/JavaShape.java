@@ -414,6 +414,17 @@ public final class JavaShape implements StoreShape {
     }
   }
 
+  /** A list's splice in one step: what the index writes and the length write would leave. */
+  @Override @SuppressWarnings("unchecked") public void splice(Object owned, int at, int count, Object[] items) {
+    List<Object> list = (List<Object>) owned;
+    if (count > 0) {
+      list.subList(at, at + count).clear();
+    }
+    if (items.length > 0) {
+      list.addAll(at, java.util.Arrays.asList(items));
+    }
+  }
+
   @Override @SuppressWarnings("unchecked") public void delete(Object owned, Object key) {
     if (owned instanceof List) {
       List<Object> list = (List<Object>) owned;
@@ -655,6 +666,29 @@ public final class JavaShape implements StoreShape {
     Kinds.Layout l = view instanceof BeanView ? Kinds.layout(((BeanView) view).type) : null;
     return l == null ? new ArrayList<>() : new Copy(l, new Object[l.fields.length]);
   }
+
+  /** What applied changes did to each list of a copy (ListLog), by its target; lane-only. */
+  private Map<Object, ListLog> listLogs;
+
+  public ListLog listLog(j2act.internal.signals.StoreTarget target) {
+    if (listLogs == null) {
+      listLogs = new WeakIdentityMap<>();
+    }
+    ListLog log = listLogs.get(target);
+    if (log == null) {
+      log = new ListLog();
+      listLogs.put(target, log);
+    }
+    return log;
+  }
+
+  /** The log of a list's applied changes, if it has one. */
+  public ListLog listLogIfAny(j2act.internal.signals.StoreTarget target) {
+    return listLogs == null ? null : listLogs.get(target);
+  }
+
+  /** What pairs a list's rows that are not the same object in a copy of a store: their id field. */
+  public static final java.util.function.Function<Object, Object> ROW_KEY = JavaShape::mirrorKey;
 
   private static Object mirrorKey(Object row) {
     if (row == null || row instanceof List || row instanceof Map || row instanceof Set || row instanceof StoreView

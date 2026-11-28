@@ -1264,7 +1264,7 @@ public final class Tab {
         scope.pageHas(scope.html);
         continue;
       }
-      if (scope.isList() && scope.rowsOnPage()) {
+      if (scope.isList() && !(scope.rowsBase != null && scope.pageRows == scope.rowsBase) && scope.rowsOnPage()) {
         // What is around it carried its rows as they are: nothing is left for its own patch to say.
         scope.pageHas(scope.html);
         continue;
@@ -1564,6 +1564,9 @@ public final class Tab {
     if (!list.placed || had == null) {
       return null;
     }
+    if (list.rowsBase != null && had == list.rowsBase) {
+      return movedOps(list);
+    }
     for (Scope row : had) {
       if (row.onPage() == null) {
         return null;
@@ -1621,6 +1624,45 @@ public final class Tab {
       }
       previous = row;
     }
+    return ops.append(']').toString();
+  }
+
+  /**
+   * A list's operations when its last pass moved its rows by its log, from the very rows the page has (Scope.rowsBase):
+   * the rows that went, then each placed row inserted, or moved and patched if it changed, after the row before it,
+   * which is a row that stayed or one placed already. Rows that stayed are not looked at.
+   */
+  /** Patches of lists built from their moves alone: for tests. */
+  static final java.util.concurrent.atomic.AtomicLong movedPatches = new java.util.concurrent.atomic.AtomicLong();
+
+  private static String movedOps(Scope list) {
+    movedPatches.incrementAndGet();
+    List<Scope> rows = list.rowScopes;
+    StringBuilder ops = new StringBuilder("[");
+    for (Scope gone : list.rowsGone) {
+      op(ops, "r", gone.anchor, null, null);
+    }
+    List<Scope> carried = new ArrayList<>(list.rowsPlaced.length);
+    for (int p : list.rowsPlaced) {
+      Scope row = rows.get(p);
+      String text = row.rowText();
+      if (text == null || row.disposed || row.detached) {
+        return null;
+      }
+      String after = p == 0 ? null : rows.get(p - 1).anchor;
+      if (row.rowWasMark == list.rowsPlacedMark) {
+        op(ops, "m", row.anchor, after, null);
+        if (!text.equals(row.onPage()) || row.holdsControlled()) {
+          op(ops, "p", row.anchor, null, row.html != null ? withStubs(row) : whole(row, text, false));
+        }
+      } else {
+        op(ops, "i", row.anchor, after, whole(row, text, false));
+      }
+      carried.add(row);
+    }
+    list.rowsBase = null;
+    list.rowsCarried = carried;
+    list.rowsCarriedStamp = list.tab.patchStamp;
     return ops.append(']').toString();
   }
 
@@ -1741,8 +1783,19 @@ public final class Tab {
     scope.onPageStamp = scope.stamp;
     long patch = scope.tab.patchStamp;
     if (scope.isList()) {
-      // Its patch, or what was around it, brought all of its rows: as they are, or left as the page had them.
-      scope.pageRows = new ArrayList<>(scope.rowScopes);
+      // Its patch, or what was around it, brought all of its rows: as they are, or left as the page had them. A list's
+      // rows are a list no pass changes, so the page's are those very rows.
+      scope.pageRows = scope.rowScopes;
+      if (scope.rowsCarriedStamp == patch) {
+        // Its own operations went: only the rows they carried are told.
+        for (Scope row : scope.rowsCarried) {
+          String text = row.rowText();
+          if (text != null && !row.detached) {
+            onPage(row, text);
+          }
+        }
+        return;
+      }
       for (Scope row : scope.rowScopes) {
         if (row.detached || row.notCarriedIn == patch) {
           continue;
@@ -1790,8 +1843,8 @@ public final class Tab {
    */
   private void behindThisPatch(Scope scope, String sent, List<Scope> scopes, int next) {
     if (scope.isList()) {
-      // Its rows went with it, each whole or as a stub.
-      for (Scope row : scope.rowScopes) {
+      // Its rows went with it, each whole or as a stub; with its own operations, only those they carried.
+      for (Scope row : scope.rowsCarriedStamp == patchStamp ? scope.rowsCarried : scope.rowScopes) {
         if (row.notCarriedIn != patchStamp && !row.disposed && row.rowText() != null && !row.detached) {
           behindThisPatch(row, row.rowText(), scopes, next);
         }
@@ -1908,7 +1961,17 @@ public final class Tab {
     fireSettled();
   }
 
+  /** What the head was last made of: the frames' merged heads, and whether the tab was restored. */
+  private String headMerged;
+  private boolean headRestored;
+
   private void sendHead() {
+    String merged = heads.merged(frames);
+    if (merged == headMerged && snapshot.restored == headRestored && lastHead != null) {
+      return; // Nothing it is made of changed.
+    }
+    headMerged = merged;
+    headRestored = snapshot.restored;
     String head = mergedHead();
     if (!head.equals(lastHead)) {
       lastHead = head;

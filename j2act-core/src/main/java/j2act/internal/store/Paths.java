@@ -66,7 +66,15 @@ public final class Paths {
       if (key == null) {
         continue;
       }
-      if (at instanceof List && key instanceof Number) {
+      if (key instanceof Row) {
+        out[n++] = key;
+        at = row(at, ((Row) key).id);
+      } else if (key instanceof Index) {
+        out[n++] = key;
+        List<?> list = at instanceof List ? (List<?>) at : null;
+        int i = ((Index) key).at;
+        at = list != null && i >= 0 && i < list.size() ? list.get(i) : MISSING;
+      } else if (at instanceof List && key instanceof Number) {
         List<?> list = (List<?>) at;
         int i = ((Number) key).intValue();
         Object element = i >= 0 && i < list.size() ? list.get(i) : MISSING;
@@ -148,6 +156,11 @@ public final class Paths {
   }
 
   private static Object idOf(Object element) {
+    if (element instanceof Copy) {
+      Copy copy = (Copy) element;
+      Integer id = copy.layout.index.get("id");
+      return id == null ? null : copy.values[id];
+    }
     if (element == null || element instanceof List || element instanceof Map || element instanceof Set
         || Kinds.of(element) == Kinds.Kind.VALUE) {
       return null;
@@ -155,5 +168,44 @@ public final class Paths {
     Kinds.Layout l = Kinds.layout(element.getClass());
     Integer id = l == null ? null : l.index.get("id");
     return id == null ? null : Kinds.read(l.fields[id], element);
+  }
+
+  /**
+   * A list's element as a key of a path, said by the element itself (ADR 0037): by its id where its class has one, so
+   * that the path names it wherever it moves, and by its place otherwise. What a page read in a row is recorded so.
+   */
+  public static Object element(Object raw, int place) {
+    Object id = idOf(raw);
+    return id != null ? new Row(id) : new Index(place);
+  }
+
+  /** Whether an element has an id: a path names it by that. */
+  public static boolean hasId(Object raw) {
+    return idOf(raw) != null;
+  }
+
+  /** A key of a path as it travels to another server: a list's element as a map of its id or its place. */
+  public static Object wire(Object key) {
+    if (key instanceof Row) {
+      return java.util.Collections.singletonMap("$row", ((Row) key).id);
+    }
+    if (key instanceof Index) {
+      return java.util.Collections.singletonMap("$at", ((Index) key).at);
+    }
+    return key;
+  }
+
+  /** A key of a path as it came from another server. */
+  public static Object unwire(Object key) {
+    if (key instanceof Map) {
+      Map<?, ?> m = (Map<?, ?>) key;
+      if (m.containsKey("$row")) {
+        return new Row(m.get("$row"));
+      }
+      if (m.containsKey("$at")) {
+        return new Index(((Number) m.get("$at")).intValue());
+      }
+    }
+    return key;
   }
 }

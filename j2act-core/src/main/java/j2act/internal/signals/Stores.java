@@ -1698,6 +1698,69 @@ public final class Stores {
     }
   }
 
+  /**
+   * A list's count elements at at replaced by items, in a draft (ADR 0037): what writing each index from at on and the
+   * length would do, Solid's way of moving a list's elements, done in one copy of the backing array. The same keys are
+   * written, so what it notifies is what those writes would; with no node on an index, as when nothing reads the list
+   * by index, it notifies only the length and the list's membership. Not Solid's: a graph's copy of a store applies a
+   * list's changes with it, and a test holds it equal to the index writes.
+   */
+  void splice(StoreTarget target, int at, int count, Object[] items) {
+    boolean draft = inDraft(target);
+    if (!draft && !writeOverride) {
+      return;
+    }
+    Object pb = ensurePB(target);
+    if (pb == DROPPED) {
+      return;
+    }
+    if (!shape.isArray(pb)) {
+      throw new IllegalStateException("a splice of something that is not a list");
+    }
+    int n = shape.length(pb);
+    if (at < 0 || count < 0 || at + count > n) {
+      throw new IndexOutOfBoundsException("splice of " + count + " at " + at + " in " + n);
+    }
+    Object[] uvs = new Object[items.length];
+    for (int i = 0; i < items.length; i++) {
+      Object value = items[i];
+      StoreTarget vt = value != null && shape.isObject(value) ? shape.targetOf(value) : null;
+      uvs[i] = target.s || (target.fam != null && (vt == null || vt.fam != target.fam)) ? value : unwrapValue(value);
+    }
+    int newN = n - count + items.length;
+    // The keys the index writes would write: every index from at to the longer of the two lengths, and the length.
+    int last = count == items.length ? at + count : Math.max(n, newN);
+    if (userWrite && target.k != null && (target.k.config & CONFIG_HELD) != 0) {
+      for (int i = at; i < last; i++) {
+        deferredReleases.add(getNode(target, i));
+      }
+      deferredReleases.add(getNode(target, StoreShape.LENGTH));
+    }
+    if (newN != n) {
+      touch(target, StoreShape.LENGTH);
+      target.wk = WK_ALL;
+    } else {
+      for (int i = at; i < last; i++) {
+        touch(target, i);
+      }
+      touch(target, StoreShape.LENGTH);
+    }
+    if (snapshots != null) {
+      snapshots.remove(pb);
+    }
+    shape.splice(pb, at, count, uvs);
+    if (target.s) {
+      for (int i = 0; i < uvs.length; i++) {
+        if (uvs[i] != null && shape.isObject(uvs[i])) {
+          markRawOne(uvs[i], at + i);
+        }
+      }
+    }
+    if (!draft) {
+      notifyWrites(target);
+    }
+  }
+
   /** The deleteProperty trap. */
   void delete(StoreTarget target, Object key) {
     boolean draft = inDraft(target);

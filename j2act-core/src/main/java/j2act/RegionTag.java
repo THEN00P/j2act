@@ -210,7 +210,8 @@ final class RegionTag extends CutTag {
       List<CutTag> was = rows.sameRow() ? null
         : new ArrayList<>(region.made.isEmpty() && region.before != null ? region.before.made : region.made);
       region.before = null;
-      dropUnplaced(tab, region.made);
+      // Only what the last run made can be unplaced: every other row was placed when it was made.
+      rows.dropUnplaced(tab, region.made);
       List<CutTag> outer = IN_REGION.get();
       Previous outerPrevious = PREVIOUS.get();
       IN_REGION.set(region.made);

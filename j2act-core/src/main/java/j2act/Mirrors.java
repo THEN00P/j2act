@@ -147,6 +147,11 @@ final class Mirrors implements Published.Reader {
   /** The copies of other graphs' stores here, by their root target, for what reads them. */
   private final Map<j2act.internal.signals.StoreTarget, StoreMirror> byRoot = new IdentityHashMap<>();
 
+  /** Lane-only. The copies of other graphs' stores here, for tests. */
+  java.util.Collection<StoreMirror> storeMirrors() {
+    return byRoot.values();
+  }
+
   /** Lane-only. A tracked read of a store here: a copy's part, which the scope rendering notes with what it saw. */
   void storeRead(j2act.internal.signals.StoreTarget target, Object key, int kind) {
     StoreMirror mirror = byRoot.get(target.root());
@@ -158,13 +163,42 @@ final class Mirrors implements Published.Reader {
     keys.add(key);
     boolean inElement = false;
     for (j2act.internal.signals.StoreTarget t = target; t.parent() != null; t = t.parent()) {
-      keys.add(t.keyInParent());
       Object parentView = t.parent().view();
+      if (parentView instanceof java.util.List) {
+        // A list's element by what it is: its id, which names it wherever a splice moved it, or its place now.
+        Object raw = host.rt.storeTargetBacking(t);
+        keys.add(j2act.internal.store.Paths.element(raw,
+          j2act.internal.store.Paths.hasId(raw) ? -1 : placeIn(t, raw)));
+      } else {
+        keys.add(t.keyInParent());
+      }
       inElement |= parentView instanceof java.util.List || parentView instanceof java.util.Map;
     }
     java.util.Collections.reverse(keys);
     Scope.noteSharedRead(scope, new SharedRead(host, mirror.source, keys.toArray(), kind, mirror.feed().value(),
       inElement));
+  }
+
+  /**
+   * Where an element stands in its list now: its key in its parent, unless a splice moved it since (which, as the index
+   * writes it stands for, leaves that key as it was), then found by looking. Only an element without an id asks.
+   */
+  private int placeIn(j2act.internal.signals.StoreTarget t, Object raw) {
+    Object place = t.keyInParent();
+    Object list = host.rt.storeTargetBacking(t.parent());
+    if (!(list instanceof java.util.List)) {
+      return place instanceof Integer ? (Integer) place : -1;
+    }
+    java.util.List<?> elements = (java.util.List<?>) list;
+    if (place instanceof Integer && (Integer) place < elements.size() && elements.get((Integer) place) == raw) {
+      return (Integer) place;
+    }
+    for (int i = 0; i < elements.size(); i++) {
+      if (elements.get(i) == raw) {
+        return i;
+      }
+    }
+    return place instanceof Integer ? (Integer) place : -1;
   }
 
   /** Lane-only. This graph's copy of the store, subscribed on first use. */

@@ -428,6 +428,41 @@ public final class Runtime {
     stores.delete(target, key);
   }
 
+  /** A list's count elements at at replaced by items, in a draft, as the index writes doing it would (Stores.splice). */
+  public void storeSplice(StoreTarget target, int at, int count, Object[] items) {
+    stores.splice(target, at, count, items);
+  }
+
+  /**
+   * The committed backing of a store's view, when nothing is staged over it: what a projection's derive starts from
+   * then. Null while a write is staged, as in a hold.
+   */
+  public Object storeCommittedBacking(Object view) {
+    StoreTarget t = stores.shape().targetOf(view);
+    return t == null || t.pb != null ? null : t.v;
+  }
+
+  /** A target's committed backing when nothing is staged over it; null while a write is staged. */
+  public Object storeTargetCommitted(StoreTarget t) {
+    return t.pb != null ? null : t.v;
+  }
+
+  /** A target's backing as a pass reads it: what is staged over it, or what is committed. */
+  public Object storeTargetBacking(StoreTarget t) {
+    return t.pb != null ? t.pb : t.v;
+  }
+
+  /** What this setter's writes staged on a target: its backing for after them, or null. */
+  public Object storeTargetStaged(StoreTarget t) {
+    return t.pb;
+  }
+
+  /** What a store's view's writes in this setter staged: its backing for after them, or null if nothing was written. */
+  public Object storeStagedBacking(Object view) {
+    StoreTarget t = stores.shape().targetOf(view);
+    return t == null ? null : t.pb;
+  }
+
   /** Solid's store[$TRACK]: subscribes to a container's membership and order. */
   public void storeTrack(StoreTarget target) {
     stores.track(target);

@@ -193,6 +193,44 @@ class ClusterTest {
     }
   }
 
+  /**
+   * ADR 0037: the holder sends what changed in each revision, and the other server applies it to its snapshot and its
+   * copy, so its copy writes only what changed, as a page's copy does, and its pages get small changes too.
+   */
+  @Test
+  void revisionsCrossServersAsWhatChanged() {
+    try (Harness a = server("http://a"); Harness b = server("http://b")) {
+      BrowserStoreTest.Page alice = new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      BrowserStoreTest.Page bob = new BrowserStoreTest.Page(b.engine, "/", Exchange.empty()).connect();
+      SharedHub onA = a.engine.shared.values().iterator().next();
+      SharedHub onB = b.engine.shared.values().iterator().next();
+      SharedHub stubbed = onA.stub != null ? onA : onB;
+      BrowserStoreTest.Page reader = stubbed == onA ? alice : bob;
+      BrowserStoreTest.Page writer = stubbed == onA ? bob : alice;
+      StringBuilder want = new StringBuilder();
+      for (int i = 1; i <= 25; i++) {
+        int from = reader.conn.size();
+        type(writer, "post", "m" + i);
+        want.append(i == 1 ? "" : ",").append("m").append(i);
+        reader.awaitPatch(from, "messages:" + want + ";posts:" + i + ";");
+      }
+      StubStoreCell copy = null;
+      for (Stub.Stubbed cell : stubbed.stub.cells.values()) {
+        if (cell instanceof StubStoreCell) {
+          copy = (StubStoreCell) cell;
+        }
+      }
+      assertNotNull(copy);
+      StubStoreCell has = copy;
+      int[] counts = new int[2];
+      stubbed.hub.host.hop(() -> {
+        counts[0] = has.copying.applied;
+        counts[1] = has.copying.reconciled;
+      });
+      assertTrue(counts[0] >= 20 && counts[1] <= 3, counts[0] + " applied, " + counts[1] + " reconciled");
+    }
+  }
+
   @Test
   void anActionsWritesEndItWhenTheHolderHasThem() {
     try (Harness a = server("http://a"); Harness b = server("http://b")) {

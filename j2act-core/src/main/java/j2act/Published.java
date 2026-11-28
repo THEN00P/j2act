@@ -29,13 +29,19 @@ final class Published {
     final ReactiveHost author;
     /** The state before this one, a few back, for a page that wrote this one itself (ADR 0037). */
     final State before;
+    /**
+     * For a store's value: what changed from its state of revision changesFrom to this one's, which a copy at that
+     * revision applies instead of the snapshot (ADR 0037); null when only the snapshot will do.
+     */
+    final j2act.internal.store.Changes changes;
+    final long changesFrom;
 
     State(boolean hasValue, Object value, boolean pending, Throwable error, boolean failed, long revision) {
-      this(hasValue, value, pending, error, failed, revision, null, null);
+      this(hasValue, value, pending, error, failed, revision, null, null, null, -1);
     }
 
     private State(boolean hasValue, Object value, boolean pending, Throwable error, boolean failed, long revision,
-        ReactiveHost author, State before) {
+        ReactiveHost author, State before, j2act.internal.store.Changes changes, long changesFrom) {
       this.hasValue = hasValue;
       this.value = value;
       this.pending = pending;
@@ -44,19 +50,28 @@ final class Published {
       this.revision = revision;
       this.author = author;
       this.before = before;
+      this.changes = changes;
+      this.changesFrom = changesFrom;
     }
 
     /** This state, made by author's batch after previous, which it keeps a few states deep. */
     State after(State previous, ReactiveHost author) {
-      return new State(hasValue, value, pending, error, failed, revision, author, trimmed(previous, 8));
+      return new State(hasValue, value, pending, error, failed, revision, author, trimmed(previous, 8), changes,
+        changesFrom);
+    }
+
+    /** This state, with what changed since the state of revision from. */
+    State withChanges(j2act.internal.store.Changes changed, long from) {
+      return new State(hasValue, value, pending, error, failed, revision, author, before, changed, from);
     }
 
     private static State trimmed(State state, int depth) {
       if (state == null || depth == 0) {
         return null;
       }
+      // What a page checks a click against: the values, not how they came about.
       return new State(state.hasValue, state.value, state.pending, state.error, state.failed, state.revision,
-        state.author, trimmed(state.before, depth - 1));
+        state.author, trimmed(state.before, depth - 1), null, -1);
     }
 
     /** The same state, as a reader would see it: the same object, by identity, as the engine compares. */
@@ -267,7 +282,11 @@ final class Published {
       if (now.sameAs(entry.last)) {
         continue;
       }
-      entry.last = now.at(next).after(entry.last, host.writing);
+      State numbered = now.at(next);
+      if (entry.cell instanceof StoreCell) {
+        numbered = withChanges(entry.last, numbered);
+      }
+      entry.last = numbered.after(entry.last, host.writing);
       host.lastStates.put(entry.cell, entry.last);
       if (out == null) {
         out = new LinkedHashMap<>();
@@ -285,6 +304,20 @@ final class Published {
     for (Map.Entry<Reader, List<Update>> e : out.entrySet()) {
       e.getKey().deliver(host, next, e.getValue());
     }
+  }
+
+  /**
+   * A store's state with what changed since the last one, worked out once here for every reader (ADR 0037): only between
+   * two values, neither pending nor failed, and only when changes can tell them apart.
+   */
+  private static State withChanges(State last, State now) {
+    if (last == null || !last.hasValue || !now.hasValue || last.pending || now.pending || last.error != null
+        || now.error != null || last.value == null || now.value == null) {
+      return now;
+    }
+    j2act.internal.store.Changes changes = j2act.internal.store.Changes.between(last.value, now.value,
+      j2act.internal.store.JavaShape.ROW_KEY);
+    return changes == null ? now : now.withChanges(changes, last.revision);
   }
 
   /**

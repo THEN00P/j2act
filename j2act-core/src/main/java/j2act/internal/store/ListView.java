@@ -23,6 +23,19 @@ public final class ListView<E> extends AbstractList<E> implements StoreView, Ran
     return target;
   }
 
+  /** Solid's $TRACK: subscribes to its membership and order, as mapArray reads a list, and to none of its elements. */
+  public void track() {
+    shape.at(target, () -> {
+      shape.rt.storeTrack(target);
+      return null;
+    });
+  }
+
+  /** Its element at i as a reader gets it, subscribing to nothing. */
+  public Object untracked(int i) {
+    return shape.rt.untrack(() -> shape.at(target, () -> shape.present(shape.rt.storeGet(target, i))));
+  }
+
   /**
    * Its elements for a keyed list's rows (ADR 0036), subscribing to its membership and order ($TRACK), as mapArray
    * reads a list, and to none of its slots: a row reads what it shows of its element itself. An element of a class

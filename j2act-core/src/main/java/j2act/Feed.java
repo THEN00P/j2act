@@ -66,10 +66,26 @@ final class Feed {
     return waiting;
   }
 
+  /**
+   * The states taken since the last one a copy could start from, each with what changed from the one before: a store's
+   * copy at any of their revisions applies the rest instead of the snapshot (ADR 0037). A state that does not follow
+   * the last taken, with its changes, starts it over.
+   */
+  private final java.util.ArrayDeque<Published.State> history = new java.util.ArrayDeque<>();
+  private static final int HISTORY = 32;
+
   /** A state the source published; one older than what this has changes nothing. */
   void accept(Published.State next) {
     if (state != null && next.revision <= revision) {
       return;
+    }
+    if (state != null && next.changes != null && next.changesFrom == revision && !state.pending) {
+      history.addLast(next);
+      if (history.size() > HISTORY) {
+        history.removeFirst();
+      }
+    } else {
+      history.clear();
     }
     revision = next.revision;
     state = next;
@@ -159,6 +175,27 @@ final class Feed {
   /** The source started anew and numbers its revisions from the start again: its next state is taken. */
   void restart() {
     revision = -1;
+    history.clear();
+  }
+
+  /**
+   * What changed from revision base to the last state taken, in order; empty when base is that state's, null when the
+   * states taken since do not go back to base.
+   */
+  java.util.List<j2act.internal.store.Changes> changesSince(long base) {
+    if (base == revision) {
+      return java.util.Collections.emptyList();
+    }
+    java.util.List<j2act.internal.store.Changes> out = null;
+    for (Published.State s : history) {
+      if (out == null && s.changesFrom == base) {
+        out = new java.util.ArrayList<>();
+      }
+      if (out != null) {
+        out.add(s.changes);
+      }
+    }
+    return out;
   }
 
   /** The revision of the last state taken. */

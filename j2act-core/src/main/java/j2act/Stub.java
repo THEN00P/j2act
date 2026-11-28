@@ -276,7 +276,17 @@ final class Stub {
         Map<String, Object> update = (Map<String, Object>) u;
         Stubbed cell = cells.get((String) update.get("addr"));
         if (cell != null) {
-          cell.feed().accept(state(cell, (Map<String, Object>) update.get("s"), revision));
+          Published.State state = state(cell, (Map<String, Object>) update.get("s"), revision);
+          if (state != null) {
+            cell.feed().accept(state);
+          } else {
+            // Changes from a revision it does not have: the whole value comes again.
+            String address = (String) update.get("addr");
+            if (subscribed.remove(address) && live) {
+              link.send(Peers.message("unsub", "store", store, "gen", generation, "addr", address));
+            }
+            subscribe(address);
+          }
         }
       }
       // After this job's end, when the stub has published them to its pages.
@@ -290,11 +300,32 @@ final class Stub {
     });
   }
 
+  @SuppressWarnings("unchecked")
   private Published.State state(Stubbed cell, Map<String, Object> s, long revision) {
     boolean has = Boolean.TRUE.equals(s.get("has"));
     Object value = null;
     String error = (String) s.get("e");
     Throwable failure = error == null ? null : new IllegalStateException(error);
+    if (has && s.get("c") != null) {
+      // What changed since revision cf, applied to the snapshot this server has of it (ADR 0037).
+      long from = ((Number) s.get("cf")).longValue();
+      Feed feed = cell.feed();
+      Object before = feed.value();
+      if (feed.revision() != from || before == null) {
+        return null;
+      }
+      try {
+        String address = cell.cell().address;
+        j2act.internal.store.Changes changes = j2act.internal.store.Changes.unwire((List<Object>) s.get("c"),
+          Ops.typeOf(entry.storeAt(address), address), engine.json::read);
+        return new Published.State(true, changes.onto(before), Boolean.TRUE.equals(s.get("p")), null,
+          Boolean.TRUE.equals(s.get("f")), revision).withChanges(changes, from);
+      } catch (RuntimeException e) {
+        engine.log(System.Logger.Level.DEBUG, "changes of " + cell.cell().address + " did not apply; the value comes"
+          + " again", e);
+        return null;
+      }
+    }
     if (has) {
       try {
         value = engine.json.read((String) s.get("v"), Ops.typeOf(entry.storeAt(cell.cell().address), cell.cell().address));
@@ -401,8 +432,9 @@ final class Stub {
       if (read.keys() != null) {
         List<Object> keys = new ArrayList<>();
         for (Object key : read.keys()) {
-          keys.add(key instanceof String || key instanceof Number || key instanceof Boolean || key == null ? key
-            : String.valueOf(key));
+          Object wired = j2act.internal.store.Paths.wire(key);
+          keys.add(wired instanceof String || wired instanceof Number || wired instanceof Boolean || wired == null
+            || wired instanceof Map ? wired : String.valueOf(wired));
         }
         r.put("keys", keys);
       }

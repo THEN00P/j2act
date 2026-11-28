@@ -783,7 +783,14 @@ final class Remote {
       while (then != null && then.revision != revision) {
         then = then.before;
       }
-      List<Object> keys = (List<Object>) read.get("keys");
+      List<Object> wired = (List<Object>) read.get("keys");
+      List<Object> keys = null;
+      if (wired != null) {
+        keys = new ArrayList<>(wired.size());
+        for (Object key : wired) {
+          keys.add(j2act.internal.store.Paths.unwire(key));
+        }
+      }
       boolean holds = then != null && new SharedRead(null, cell, keys == null ? null : keys.toArray(),
         ((Number) read.get("kind")).intValue(), then.value, false).holds();
       if (!holds) {
@@ -800,6 +807,8 @@ final class Remote {
   final class Reader implements Published.Reader {
     private final Owned owned;
     private final Link link;
+    /** The revision of each value this server was last sent, so the next can go as what changed since (ADR 0037). */
+    private final Map<String, Long> sent = new java.util.concurrent.ConcurrentHashMap<>();
 
     Reader(Owned owned, Link link) {
       this.owned = owned;
@@ -817,7 +826,19 @@ final class Remote {
         if (s.error != null) {
           state.put("e", s.error.getClass().getName() + ": " + s.error.getMessage());
         }
-        if (s.hasValue) {
+        Long had = sent.get(update.cell.address);
+        boolean changes = s.hasValue && s.changes != null && had != null && had == s.changesFrom;
+        if (changes) {
+          // What changed since the revision it has: the server applies it to its snapshot.
+          try {
+            state.put("c", s.changes.wire(engine.json::write));
+            state.put("cf", s.changesFrom);
+          } catch (RuntimeException e) {
+            changes = false;
+            state.remove("c");
+          }
+        }
+        if (s.hasValue && !changes) {
           try {
             state.put("v", engine.json.write(s.value));
           } catch (RuntimeException e) {
@@ -825,6 +846,7 @@ final class Remote {
             state.put("has", false);
           }
         }
+        sent.put(update.cell.address, revision);
         Map<String, Object> u = new LinkedHashMap<>();
         u.put("addr", update.cell.address);
         u.put("s", state);

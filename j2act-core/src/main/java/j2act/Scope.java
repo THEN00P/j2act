@@ -111,11 +111,30 @@ final class Scope {
   /** The list pass that last placed it as a row (Renderer.renderRows), and the list it is a row of now. */
   long rowMark;
   Scope rowIn;
+  /**
+   * A list's last pass, when it moved its rows by what its list's log said (Renderer.renderRows): the rows it moved them
+   * from, those that went, where it placed rows, and the pass's mark, which a row it moved had there. Its patch, when
+   * the page has those rows, is built from these alone (Tab.keyedOps); cleared by the patch, or a pass that looked at
+   * every row.
+   */
+  List<Scope> rowsBase;
+  List<Scope> rowsGone;
+  int[] rowsPlaced;
+  long rowsPlacedMark;
+  /** Where the list's rows stand in what is around it, and whether inert there, as its last pass placed them. */
+  j2act.internal.html.Nesting.Open rowsOpen;
+  boolean rowsInert;
+  /** The rows the list's last patch carried, and that patch: only those need telling what the page has of them. */
+  List<Scope> rowsCarried;
+  long rowsCarriedStamp = -1;
+
   /** For a list's operations: where it stands now, and the operations' marks of the rows now and on the page. */
   int opsAt;
   long opsNow;
   long opsWas;
   long opsStay;
+  /** The list pass that moved it, already on the page, to where it stands now (Renderer.renderRowsByDiff). */
+  long rowWasMark = -1;
 
   boolean isList() {
     return rowScopes != null;
@@ -914,7 +933,8 @@ final class Scope {
       // around it carries them as they are when its patch goes.
       html = value;
       sent = value;
-      if (rowsOnPage()) {
+      // A pass that moved its rows by its log changed them, which its patch says: nothing to look at.
+      if (!(rowsBase != null && pageRows == rowsBase) && rowsOnPage()) {
         if (!tab.patchWaitsAround(this)) {
           pageHas(value);
         }
@@ -969,8 +989,9 @@ final class Scope {
     removing.clear();
     tab.handlers.drop(this);
     if (rowScopes != null) {
-      // A list brings all of its rows, each as it is: the page has those, or what its patch made of them.
-      for (Scope row : new ArrayList<>(rowScopes)) {
+      // A list brings all of its rows, each as it is: the page has those, or what its patch made of them; with its own
+      // operations, only the rows they carried have anything new.
+      for (Scope row : new ArrayList<>(rowsCarriedStamp == tab.patchStamp ? rowsCarried : rowScopes)) {
         if (!row.disposed && !row.detached
             && (row.pageHasHtml != row.rowText() || row.pageHasStamp != row.stamp || row.holdsControlled())) {
           row.pageHas(row.rowText());

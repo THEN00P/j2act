@@ -12,14 +12,20 @@ final class StubStoreCell extends StoreCell implements Stub.Stubbed {
 
   private final Stub stub;
   private final Feed feed;
+  /** How it copies the holder's value: by the changes of each revision, as a page's copy does. */
+  final StoreMirror.Copying copying;
 
   static StubStoreCell of(Tab tab, String address, Stub stub, java.lang.reflect.Type type, boolean optimistic) {
     Feed feed = new Feed(tab.host, () -> { });
-    return new StubStoreCell(tab, address, stub, feed, seed(type), optimistic);
+    return new StubStoreCell(tab, address, stub, feed, seed(type), optimistic,
+      new StoreMirror.Copying(tab, address, feed));
   }
 
-  private StubStoreCell(Tab tab, String address, Stub stub, Feed feed, Object seed, boolean optimistic) {
-    super(tab, address, (j2act.internal.signals.Stores.Derive) draft -> feed.read(), seed, optimistic);
+  /** Like a page's copy, it writes only what changed since the revision it has (ADR 0037). */
+  private StubStoreCell(Tab tab, String address, Stub stub, Feed feed, Object seed, boolean optimistic,
+      StoreMirror.Copying copying) {
+    super(tab, address, copying::derive, seed, optimistic);
+    this.copying = copying;
     this.stub = stub;
     this.feed = feed;
     stub.cells.put(address, this);

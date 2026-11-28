@@ -1,0 +1,209 @@
+package j2act.internal.store;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import j2act.internal.signals.Runtime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.function.Supplier;
+import org.junit.jupiter.api.Test;
+
+/**
+ * ADR 0037: a store's changes between two snapshots, applied to a copy, leave it as the second, and the splice that
+ * moves a list's elements runs what the index writes it stands for would run.
+ */
+class ChangesTest {
+
+  public static class Row {
+    private long id;
+    private String label;
+
+    Row() {
+    }
+
+    Row(long id, String label) {
+      this.id = id;
+      this.label = label;
+    }
+
+    public long getId() {
+      return id;
+    }
+
+    public String getLabel() {
+      return label;
+    }
+  }
+
+  private final java.util.ArrayDeque<Runnable> microtasks = new java.util.ArrayDeque<>();
+  private final Runtime rt = new Runtime(Runnable::run, microtasks::add);
+  private final JavaShape shape = new JavaShape(rt);
+
+  private final class Reader<T> {
+    int runs;
+    T last;
+
+    Reader(Supplier<T> read) {
+      rt.createRoot(owner -> {
+        rt.<T>createEffect(prev -> read.get(), (value, prev) -> {
+          runs++;
+          last = value;
+          return null;
+        });
+        return null;
+      });
+      rt.flush();
+    }
+  }
+
+  private static List<Row> rows(Random random, int n, long[] next) {
+    List<Row> out = new ArrayList<>();
+    for (int i = 0; i < n; i++) {
+      out.add(new Row(++next[0], "r" + next[0]));
+    }
+    return out;
+  }
+
+  /** Readers of a list: each index's label, the length, and every label in order. */
+  private List<Reader<Object>> readers(Object store, int indices) {
+    List<Reader<Object>> out = new ArrayList<>();
+    for (int i = 0; i < indices; i++) {
+      int at = i;
+      out.add(new Reader<>(() -> {
+        @SuppressWarnings("unchecked") List<Row> l = (List<Row>) shape.value(store);
+        return at < l.size() ? l.get(at).getLabel() : "-";
+      }));
+    }
+    out.add(new Reader<>(() -> ((List<?>) shape.value(store)).size()));
+    out.add(new Reader<>(() -> {
+      StringBuilder b = new StringBuilder();
+      @SuppressWarnings("unchecked") List<Row> l = (List<Row>) shape.value(store);
+      for (Row r : l) {
+        b.append(r.getLabel()).append(',');
+      }
+      return b.toString();
+    }));
+    return out;
+  }
+
+  @Test
+  void aSpliceRunsWhatItsIndexWritesWould() {
+    for (int seed = 0; seed < 200; seed++) {
+      Random random = new Random(seed);
+      long[] next = {0};
+      List<Row> start = rows(random, random.nextInt(12), next);
+      Object spliced = shape.create(new ArrayList<>(start));
+      Object written = shape.create(new ArrayList<>(start));
+      List<Reader<Object>> a = readers(spliced, 14);
+      List<Reader<Object>> b = readers(written, 14);
+      for (int step = 0; step < 6; step++) {
+        int n = ((List<?>) shape.value(spliced)).size();
+        int at = random.nextInt(n + 1);
+        int count = random.nextInt(n - at + 1);
+        Object[] items = rows(random, random.nextInt(4), next).toArray();
+        shape.<List<Row>>update(spliced, d -> rt.storeSplice(((StoreView) d).target(), at, count, items));
+        List<Row> now = new ArrayList<>(start.size());
+        shape.<List<Row>>update(written, d -> {
+          // What Solid's store does for a splice: each index from at written, then the length.
+          List<Row> was = new ArrayList<>(d);
+          List<Row> want = new ArrayList<>(was.subList(0, at));
+          for (Object item : items) {
+            want.add((Row) item);
+          }
+          want.addAll(was.subList(at + count, was.size()));
+          for (int i = at; i < Math.min(was.size(), want.size()); i++) {
+            d.set(i, want.get(i));
+          }
+          for (int i = was.size(); i < want.size(); i++) {
+            d.add(want.get(i));
+          }
+          while (d.size() > want.size()) {
+            d.remove(d.size() - 1);
+          }
+          now.addAll(want);
+        });
+        rt.flush();
+        for (int r = 0; r < a.size(); r++) {
+          assertEquals(b.get(r).last, a.get(r).last, "seed " + seed + " step " + step + " reader " + r);
+          assertEquals(b.get(r).runs, a.get(r).runs, "seed " + seed + " step " + step + " reader " + r + " runs");
+        }
+      }
+    }
+  }
+
+  private static String labels(List<?> list) {
+    StringBuilder b = new StringBuilder();
+    for (Object o : list) {
+      Row r = (Row) o;
+      b.append(r.getId()).append(':').append(r.getLabel()).append(',');
+    }
+    return b.toString();
+  }
+
+  /** A list edited at random, as a room is: what the changes make of a copy is what the store has. */
+  @Test
+  void changesMakeTheCopyWhatTheStoreHas() {
+    java.util.function.Function<Object, Object> id = r -> r instanceof Row ? ((Row) r).getId() : null;
+    for (int seed = 0; seed < 300; seed++) {
+      Random random = new Random(seed);
+      long[] next = {0};
+      List<Row> before = rows(random, random.nextInt(15), next);
+      Object copy = shape.create(new ArrayList<>(before));
+      List<Reader<Object>> readers = readers(copy, 4);
+      for (int step = 0; step < 8; step++) {
+        List<Row> after = new ArrayList<>(before);
+        int edits = 1 + random.nextInt(3);
+        for (int e = 0; e < edits; e++) {
+          int kind = random.nextInt(5);
+          if (kind == 0 || after.isEmpty()) {
+            after.add(random.nextInt(after.size() + 1), new Row(++next[0], "r" + next[0]));
+          } else if (kind == 1) {
+            after.remove(random.nextInt(after.size()));
+          } else if (kind == 2) {
+            int i = random.nextInt(after.size());
+            after.set(i, new Row(after.get(i).getId(), after.get(i).getLabel() + "'"));
+          } else if (kind == 3) {
+            Row moved = after.remove(random.nextInt(after.size()));
+            after.add(random.nextInt(after.size() + 1), moved);
+          } else {
+            java.util.Collections.shuffle(after, random);
+          }
+        }
+        Changes changes = Changes.between(before, after, id);
+        assertNotNull(changes);
+        shape.<List<Row>>update(copy, d -> changes.applyTo(shape, d, new Changes.Run(shape)));
+        rt.flush();
+        @SuppressWarnings("unchecked") List<Row> has = (List<Row>) shape.value(copy);
+        assertEquals(labels(after), labels(has), "seed " + seed + " step " + step);
+        before = after;
+      }
+      // The readers read what the copy has.
+      assertEquals(((List<?>) shape.value(copy)).size(), readers.get(4).last);
+    }
+  }
+
+  /** A post and a delete: one splice each, and what read other rows runs not at all. */
+  @Test
+  void aPostAndADeleteAreASpliceEach() {
+    java.util.function.Function<Object, Object> id = r -> ((Row) r).getId();
+    long[] next = {0};
+    List<Row> before = rows(new Random(1), 100, next);
+    List<Row> after = new ArrayList<>(before);
+    after.remove(1);
+    after.add(new Row(++next[0], "new"));
+    Changes changes = Changes.between(before, after, id);
+    assertEquals(2, changes.size());
+    Object copy = shape.create(new ArrayList<>(before));
+    Reader<Object> first = new Reader<>(() -> ((Row) ((List<?>) shape.value(copy)).get(0)).getLabel());
+    Reader<Object> size = new Reader<>(() -> ((List<?>) shape.value(copy)).size());
+    shape.<List<Row>>update(copy, d -> changes.applyTo(shape, d, new Changes.Run(shape)));
+    rt.flush();
+    assertEquals(1, first.runs, "what read a row that stayed where it was runs not at all");
+    assertEquals(1, size.runs, "one went and one came: the size is the same");
+    @SuppressWarnings("unchecked") List<Row> has = (List<Row>) shape.value(copy);
+    assertTrue(labels(has).endsWith(",101:new,"), labels(has));
+  }
+}
