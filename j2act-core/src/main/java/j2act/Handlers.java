@@ -62,7 +62,9 @@ final class Handlers {
 
   /** Called at the end of a scope's render: ids of elements that did not render again are dropped. */
   void end(Scope scope) {
-    scope.droppedHandlers.addAll(scope.previousHandlerIds.values());
+    if (!scope.previousHandlerIds.isEmpty()) {
+      scope.droppedHandlersToWrite().addAll(scope.previousHandlerIds.values());
+    }
     scope.previousHandlerIds = Scope.NO_IDS;
     scope.endSharedReads();
   }
@@ -72,7 +74,7 @@ final class Handlers {
     for (String handlerId : scope.droppedHandlers) {
       byId.remove(handlerId);
     }
-    scope.droppedHandlers.clear();
+    scope.droppedHandlers = java.util.Collections.emptyList();
   }
 
   /** A render stopped partway, and its output is dropped: what was on screen keeps its handlers. */

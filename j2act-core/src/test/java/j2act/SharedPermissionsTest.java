@@ -143,6 +143,16 @@ class SharedPermissionsTest {
     return release;
   }
 
+  /**
+   * Waits until the store's lane ended the job that wrote: a click is checked against what the store published, which
+   * it does when that job ends, not when its value changed.
+   */
+  private static void published(Harness h) {
+    for (SharedHub hub : h.engine.shared.values()) {
+      hub.hub.host.hop(() -> { });
+    }
+  }
+
   private static int acks;
 
   /** Clicks, and answers whether the server ran the handler. */
@@ -173,9 +183,12 @@ class SharedPermissionsTest {
       // Alice stops being an admin, at the store, while her page still shows her the button.
       chat.admins.update(set -> set.remove("alice"));
       Harness.eventually(() -> !chat.admins.get().contains("alice"), "the store has it");
+      published(h);
       release.countDown();
       assertFalse(ran(alice, click), "the click waited for the page to catch up, and its button was gone");
-      assertEquals(1, h.engine.stats.heldEvents.get());
+      // It waited once, or the page caught up before it reached the page's lane, the click and the store's revision
+      // coming from two threads: refused either way.
+      assertTrue(h.engine.stats.heldEvents.get() <= 1, h.engine.stats.heldEvents.get() + " waits");
       assertEquals(Arrays.asList(1L, 2L), ids(chat), "nothing was deleted");
       Harness.eventually(() -> alice.conn.since(0, m -> "patch".equals(m.get("type"))).size() >= 2,
         "the page catches up: both delete buttons go");
@@ -356,6 +369,7 @@ class SharedPermissionsTest {
       // What changes is what decided Bob's button, the owner, of the message at the place his row had before it moved.
       chat.messages.update(list -> list.get(1).setOwner("carol"));
       Harness.eventually(() -> chat.messages.get().get(1).getOwner().equals("carol"), "the store has it");
+      published(h);
       release.countDown();
       assertTrue(ran(bob, click), "message 2 is as Bob's page showed it");
       assertEquals(held, h.engine.stats.heldEvents.get(), "the click did not wait: nothing it was rendered from changed");

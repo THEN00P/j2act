@@ -309,11 +309,21 @@ public final class JavaShape implements StoreShape {
   }
 
   /**
-   * A copy of a list, of its own class when that is a public one with a constructor taking nothing, such as a
-   * LinkedList, so a field declared as that class can take it back; an ArrayList otherwise.
+   * A copy of a list: of a Vec, or of an ArrayList of some length, a Vec, which the next copy shares until it writes
+   * (a field declared as a list class gets one of those back, Kinds.fit); otherwise of its own class when that is a
+   * public one with a constructor taking nothing, such as a LinkedList, so a field declared as that class can take it
+   * back; an ArrayList otherwise.
    */
   @SuppressWarnings("unchecked")
   private static List<Object> copyList(List<?> source) {
+    if (source instanceof Vec) {
+      // A copy of a store's own list: at once, sharing all until either writes.
+      return ((Vec<Object>) source).fork();
+    }
+    if (source.getClass() == ArrayList.class && source.size() >= 16) {
+      // A list of some length the store copies from now on at once, written where it changes (Vec).
+      return new Vec<>((List<Object>) source);
+    }
     if (!(source instanceof StoreView) && java.lang.reflect.Modifier.isPublic(source.getClass().getModifiers())) {
       try {
         List<Object> copy = (List<Object>) source.getClass().getConstructor().newInstance();

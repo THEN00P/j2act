@@ -57,8 +57,8 @@ final class KeyedRows {
   private final java.util.IdentityHashMap<Object, Row> byItem;
   private long runs;
   /** The last run's rows and their regions, in its order, and what it gave. */
-  private ArrayList<Row> order = new ArrayList<>();
-  private ArrayList<DomContent> tags = new ArrayList<>();
+  private j2act.internal.store.Vec<Row> order = new j2act.internal.store.Vec<>();
+  private j2act.internal.store.Vec<DomContent> tags = new j2act.internal.store.Vec<>();
   private Fragment last;
   /**
    * The backing of a store's list the last run read it at, when nothing was staged over it: a run that finds the list's
@@ -88,8 +88,8 @@ final class KeyedRows {
     byItem = new java.util.IdentityHashMap<>(before.byItem);
     madeWith = before.madeWith;
     runs = before.runs;
-    order = new ArrayList<>(before.order);
-    tags = new ArrayList<>(before.tags);
+    order = before.order.fork();
+    tags = before.tags.fork();
     last = before.last;
     lastBacking = before.lastBacking;
   }
@@ -241,8 +241,8 @@ final class KeyedRows {
       }
     }
     madeWith = row;
-    order = rowsOrder;
-    tags = new ArrayList<>(rows);
+    order = new j2act.internal.store.Vec<>(rowsOrder);
+    tags = new j2act.internal.store.Vec<>(rows);
     last = Fragment.owning(rows);
     lastBacking = at;
     lastDiff = null;
@@ -258,8 +258,9 @@ final class KeyedRows {
    */
   private Fragment follow(Tab tab, j2act.internal.store.ListView<?> view, List<j2act.internal.store.ListLog.Entry> chain,
       List<CutTag> made, long run) {
-    ArrayList<Row> rowsNow = new ArrayList<>(order);
-    ArrayList<DomContent> tagsNow = new ArrayList<>(tags);
+    // Forks, at once: what follows writes only where the log says.
+    j2act.internal.store.Vec<Row> rowsNow = order.fork();
+    j2act.internal.store.Vec<DomContent> tagsNow = tags.fork();
     List<int[]> diff = new ArrayList<>();
     java.util.Set<Row> going = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     for (j2act.internal.store.ListLog.Entry entry : chain) {
@@ -287,10 +288,7 @@ final class KeyedRows {
     if (size != rowsNow.size()) {
       return null;
     }
-    for (int p = 0; p < size; p++) {
-      if (rowsNow.get(p) != null) {
-        continue;
-      }
+    for (int p : j2act.internal.store.ListLog.placed(diff)) {
       Object item = view.untracked(p);
       Row had = item == null ? null : byItem.get(item);
       if (had != null && !had.gone && going.contains(had) && !tab.rt.isDisposed(had.tag.node)) {
@@ -336,10 +334,15 @@ final class KeyedRows {
     tags = tagsNow;
     diffBase = last;
     lastDiff = diff;
-    // All regions: listed without looking at each.
-    @SuppressWarnings({"unchecked", "rawtypes"}) List<Object> into = (List) made;
-    into.addAll(tagsNow);
-    last = Fragment.owning(new ArrayList<>(tagsNow));
+    // All regions: listed without looking at each, and given to the renderer as a fork no one writes.
+    if (made instanceof j2act.internal.store.Vec) {
+      @SuppressWarnings({"unchecked", "rawtypes"}) j2act.internal.store.Vec<Object> into = (j2act.internal.store.Vec) made;
+      into.become(tagsNow);
+    } else {
+      @SuppressWarnings({"unchecked", "rawtypes"}) List<Object> into = (List) made;
+      into.addAll(tagsNow);
+    }
+    last = Fragment.owning(tagsNow.fork());
     return last;
   }
 
@@ -355,12 +358,19 @@ final class KeyedRows {
 
   private RegionTag makeRow(Object item) {
     Function<Object, DomContent> fn = row;
-    if (fn instanceof Regions.Bridged) {
-      DomContent made = fn.apply(item);
-      if (made instanceof RegionTag) {
-        return (RegionTag) made;
+    // The row keeps what its content cuts out inline (RegionTag.INLINE).
+    RegionTag.KEYED_ROW.set(Boolean.TRUE);
+    try {
+      if (fn instanceof Regions.Bridged) {
+        DomContent made = fn.apply(item);
+        if (made instanceof RegionTag) {
+          return (RegionTag) made;
+        }
+        RegionTag.KEYED_ROW.set(Boolean.TRUE);
       }
+      return (RegionTag) RegionTag.of(() -> fn.apply(item), true, new Object[] {fn, item});
+    } finally {
+      RegionTag.KEYED_ROW.remove();
     }
-    return (RegionTag) RegionTag.of(() -> fn.apply(item), true, new Object[] {fn, item});
   }
 }

@@ -19,6 +19,23 @@ final class RegionTag extends CutTag {
       Hoisted::new, KeyedRows::of);
   }
 
+  /**
+   * While a keyed list's row builds its content (ADR 0036): what the enhancer cut out of it runs inline, part of the
+   * row, as the plain build has it. A row of a keyed list is made anew whenever its item is another object, so a part
+   * of it that runs again on its own saves little, and its scope is most of what a row costs. What it reads subscribes
+   * the row, which renders again for it; a keyed list or a component in the row is still a scope of its own.
+   */
+  private static final ThreadLocal<Boolean> INLINE = new ThreadLocal<>();
+  /** Set by KeyedRows while it makes a row: the row the next call makes keeps its parts inline. */
+  static final ThreadLocal<Boolean> KEYED_ROW = new ThreadLocal<>();
+
+  static boolean inline() {
+    return INLINE.get() == Boolean.TRUE;
+  }
+
+  /** A keyed list's row: what its content cuts out runs inline (INLINE). */
+  private boolean partsInline;
+
   /** Where the regions a running region's supplier makes are listed, while it runs. */
   private static final ThreadLocal<List<CutTag>> IN_REGION = new ThreadLocal<>();
 
@@ -35,7 +52,7 @@ final class RegionTag extends CutTag {
     if (into != null) {
       return into;
     }
-    return creator != null && creator.rendering ? creator.regionsMade : null;
+    return creator != null && creator.rendering ? creator.regionsMadeToWrite() : null;
   }
 
   /**
@@ -168,6 +185,9 @@ final class RegionTag extends CutTag {
 
   /** A row of each(...) and what it was given, which keeps it when the list runs again (ADR 0036). */
   static DomContent of(Supplier<? extends DomContent> content, boolean row, Object[] args) {
+    if (inline() && KEYED_ROW.get() != Boolean.TRUE) {
+      return content.get();
+    }
     Scope creator = Tracking.scope();
     Tab tab = Tab.current();
     List<CutTag> into = listFor(creator);
@@ -181,11 +201,14 @@ final class RegionTag extends CutTag {
         // The same item, the same values: the row it was, which shows what it reads already.
         into.add(same);
         // A row never folds, so what it makes anew is a region too.
-        same.again = () -> (RegionTag) make(tab, creator, into, content, true, args, null);
+        boolean inline = same.partsInline;
+        same.again = () -> (RegionTag) make(tab, creator, into, content, true, args, null, inline);
         return same;
       }
     }
-    return make(tab, creator, into, content, row, args, previous);
+    boolean inline = KEYED_ROW.get() == Boolean.TRUE;
+    KEYED_ROW.remove();
+    return make(tab, creator, into, content, row, args, previous, inline);
   }
 
   /**
@@ -196,6 +219,8 @@ final class RegionTag extends CutTag {
       java.util.function.Function<Object, Object> key, java.util.function.Function<Object, DomContent> row) {
     Previous previous = PREVIOUS.get();
     RegionTag region = new RegionTag(tab, creator);
+    // A list's rows, which each run lists anew from its own (KeyedRows.follow), as a list a copy costs nothing of.
+    region.made = new j2act.internal.store.Vec<>();
     region.site = row.getClass();
     region.before = previous == null ? null : previous.before(region.site);
     KeyedRows rows = region.before != null && region.before.rows != null ? new KeyedRows(region.before.rows)
@@ -214,7 +239,10 @@ final class RegionTag extends CutTag {
       rows.dropUnplaced(tab, region.made);
       List<CutTag> outer = IN_REGION.get();
       Previous outerPrevious = PREVIOUS.get();
+      Boolean outerInline = INLINE.get();
       IN_REGION.set(region.made);
+      // A keyed list in a row is a region of its own, whose rows make their own.
+      INLINE.remove();
       if (was == null) {
         PREVIOUS.remove();
       } else {
@@ -233,16 +261,18 @@ final class RegionTag extends CutTag {
         } else {
           PREVIOUS.set(outerPrevious);
         }
+        INLINE.set(outerInline);
       }
     }, into);
     return region;
   }
 
   private static DomContent make(Tab tab, Scope creator, List<CutTag> into, Supplier<? extends DomContent> content,
-      boolean row, Object[] args, Previous previous) {
+      boolean row, Object[] args, Previous previous, boolean inlineParts) {
     RegionTag region = new RegionTag(tab, creator);
     region.site = content.getClass();
     region.rowArgs = args;
+    region.partsInline = inlineParts;
     region.before = previous == null ? null : previous.before(region.site);
     region.start(() -> {
       List<CutTag> was = new ArrayList<>(region.made.isEmpty() && region.before != null ? region.before.made
@@ -250,7 +280,9 @@ final class RegionTag extends CutTag {
       region.before = null;
       dropUnplaced(tab, region.made);
       List<CutTag> outer = IN_REGION.get();
+      Boolean outerInline = INLINE.get();
       IN_REGION.set(region.made);
+      INLINE.set(region.partsInline ? Boolean.TRUE : null);
       try {
         return reusing(tab, was, content);
       } finally {
@@ -259,6 +291,7 @@ final class RegionTag extends CutTag {
         } else {
           IN_REGION.set(outer);
         }
+        INLINE.set(outerInline);
       }
     }, into);
     Object value = region.current();

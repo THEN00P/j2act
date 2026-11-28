@@ -39,6 +39,43 @@ public final class ListLog {
     }
   }
 
+  /**
+   * Where the places that came or changed stand after ops, ascending: what a run that follows them has to look at, worked
+   * out from the ops alone, not by looking at the list.
+   */
+  public static int[] placed(List<int[]> ops) {
+    List<Integer> holes = new ArrayList<>();
+    for (int[] op : ops) {
+      int at = op[0];
+      if (op[1] < 0) {
+        if (!holes.contains(at)) {
+          holes.add(at);
+        }
+        continue;
+      }
+      int count = op[1];
+      int inserted = op[2];
+      List<Integer> moved = new ArrayList<>(holes.size() + inserted);
+      for (int h : holes) {
+        if (h < at) {
+          moved.add(h);
+        } else if (h >= at + count) {
+          moved.add(h + inserted - count);
+        }
+      }
+      for (int i = 0; i < inserted; i++) {
+        moved.add(at + i);
+      }
+      holes = moved;
+    }
+    int[] out = new int[holes.size()];
+    for (int i = 0; i < out.length; i++) {
+      out[i] = holes.get(i);
+    }
+    java.util.Arrays.sort(out);
+    return out;
+  }
+
   private static final int KEPT = 16;
   private final ArrayDeque<Entry> entries = new ArrayDeque<>();
 

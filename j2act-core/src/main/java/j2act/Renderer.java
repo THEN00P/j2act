@@ -205,7 +205,7 @@ final class Renderer {
     }
     // No effect of its own shows this, so what it no longer places goes now.
     own.removing.forEach(Scope::dispose);
-    own.removing.clear();
+    own.removed();
     // What is in the fallback patches itself, so it needs to find itself in what is around it.
     own.html = inner.out.toString();
     return own.html;
@@ -457,7 +457,7 @@ final class Renderer {
     scope.previousChildren = Scope.NO_CHILDREN;
     scope.rowsBase = null;
     long mark = ++tab.rowMarks;
-    List<Scope> now = new ArrayList<>(content.children.size());
+    List<Scope> now = new j2act.internal.store.Vec<>();
     List<Scope> added = new ArrayList<>(0);
     try {
       for (DomContent child : content.children) {
@@ -481,12 +481,12 @@ final class Renderer {
     for (Scope old : was) {
       if (old.rowMark != mark && old.rowIn == scope) {
         scope.children.remove(old.address);
-        scope.removing.add(old);
+        scope.removingToWrite().add(old);
         old.rowIn = null;
       } else if (old.rowMark != mark && scope.children.get(old.address) == old) {
         // A child it had before it was a list.
         scope.children.remove(old.address);
-        scope.removing.add(old);
+        scope.removingToWrite().add(old);
       }
     }
     endRows(scope, content, now);
@@ -504,7 +504,10 @@ final class Renderer {
     if (diff == null || scope.rowsOpen != open || scope.rowsInert != inert) {
       return false;
     }
-    ArrayList<Scope> now = new ArrayList<>(was);
+    // A fork of the rows it had, at once: what follows writes only where the log says.
+    @SuppressWarnings("unchecked")
+    List<Scope> now = was instanceof j2act.internal.store.Vec ? ((j2act.internal.store.Vec<Scope>) was).fork()
+      : new j2act.internal.store.Vec<>(was);
     java.util.Set<Scope> going = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     for (int[] op : diff) {
       int at = op[0];
@@ -525,24 +528,20 @@ final class Renderer {
       return false;
     }
     // What comes must stay between the markers, as every row did: only the rows placed are looked at.
-    for (int p = 0; p < now.size(); p++) {
-      if (now.get(p) == null) {
-        RegionTag row = (RegionTag) content.children.get(p);
-        if (!fitsHere(row, (DomContent) row.current())) {
-          return false;
-        }
+    int[] holes = j2act.internal.store.ListLog.placed(diff);
+    for (int p : holes) {
+      RegionTag row = (RegionTag) content.children.get(p);
+      if (!fitsHere(row, (DomContent) row.current())) {
+        return false;
       }
     }
     scope.previousChildren = Scope.NO_CHILDREN;
     long mark = ++tab.rowMarks;
     List<Scope> added = new ArrayList<>(0);
-    int[] placed = new int[content.children.size()];
+    int[] placed = new int[holes.length];
     int count = 0;
     try {
-      for (int p = 0; p < now.size(); p++) {
-        if (now.get(p) != null) {
-          continue;
-        }
+      for (int p : holes) {
         RegionTag row = (RegionTag) content.children.get(p);
         java.util.function.Supplier<RegionTag> again = row.again;
         row.again = null;
@@ -571,7 +570,7 @@ final class Renderer {
     for (Scope old : going) {
       if (old.rowIn == scope) {
         scope.children.remove(old.address);
-        scope.removing.add(old);
+        scope.removingToWrite().add(old);
         old.rowIn = null;
         gone.add(old);
       }
@@ -640,7 +639,7 @@ final class Renderer {
     for (Scope s : added) {
       if (scope.children.get(s.address) == s) {
         scope.children.remove(s.address);
-        scope.removing.add(s);
+        scope.removingToWrite().add(s);
       }
       s.rowIn = null;
     }
@@ -682,7 +681,7 @@ final class Renderer {
     }
     for (Scope old : scope.previousChildren.values()) {
       if (!kept.containsKey(old)) {
-        scope.removing.add(old);
+        scope.removingToWrite().add(old);
       }
     }
     scope.previousChildren = Scope.NO_CHILDREN;

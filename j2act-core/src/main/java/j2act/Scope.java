@@ -27,7 +27,7 @@ final class Scope {
   final String anchor;
   ComponentTag instance;
   /** The regions its view's last run made (ADR 0036). */
-  final List<CutTag> regionsMade = new ArrayList<>();
+  List<CutTag> regionsMade = java.util.Collections.emptyList();
   /** What setup() returned, called on every render (ADR 0031). */
   View view;
   /** Where the next primitive of a running setup() goes: re-running it after a class swap finds its cells again. */
@@ -35,7 +35,7 @@ final class Scope {
   private static final ThreadLocal<Scope> SETTING_UP = new ThreadLocal<>();
   /** The store this scope holds instead of a component. */
   Store store;
-  final List<Cell> cells = new ArrayList<>();
+  List<Cell> cells = java.util.Collections.emptyList();
   /** What owns this scope's nodes: Solid's row owner, which a parent's re-run leaves alone (ADR 0033). */
   Owner slot;
   /** This scope's view as a render effect: its first half renders, its second puts the result on the page. */
@@ -292,8 +292,36 @@ final class Scope {
   /** A view failed with nothing to catch it: the page keeps what it shows, and a served page reports it. */
   Throwable renderFailure;
   /** Children no pass placed again and handlers no element uses: the page has them until the patch goes (ADR 0013). */
-  final List<Scope> removing = new ArrayList<>();
-  final List<String> droppedHandlers = new ArrayList<>();
+  List<Scope> removing = java.util.Collections.emptyList();
+  List<String> droppedHandlers = java.util.Collections.emptyList();
+
+  // A scope's lists are a shared empty one until written, as most scopes, a row's say, have nothing in them.
+
+  List<CutTag> regionsMadeToWrite() {
+    if (!(regionsMade instanceof ArrayList)) {
+      regionsMade = new ArrayList<>(2);
+    }
+    return regionsMade;
+  }
+
+  List<Scope> removingToWrite() {
+    if (!(removing instanceof ArrayList)) {
+      removing = new ArrayList<>(2);
+    }
+    return removing;
+  }
+
+  List<String> droppedHandlersToWrite() {
+    if (!(droppedHandlers instanceof ArrayList)) {
+      droppedHandlers = new ArrayList<>(2);
+    }
+    return droppedHandlers;
+  }
+
+  /** What removing held went: it holds nothing again. */
+  void removed() {
+    removing = java.util.Collections.emptyList();
+  }
   /**
    * Its children by address, in the order they were placed: one shared empty map until a pass places one, as most
    * scopes, a row's text say, have none. A pass writes them with placeChild.
@@ -761,6 +789,9 @@ final class Scope {
       Tracking.swapScope(previousScope);
     }
     cell.owner = this;
+    if (!(cells instanceof ArrayList)) {
+      cells = new ArrayList<>(2);
+    }
     cells.add(cell);
     tab.cells.put(cell.address, cell);
     if (stub != null) {
@@ -986,7 +1017,7 @@ final class Scope {
     for (Scope old : removing) {
       old.dispose();
     }
-    removing.clear();
+    removed();
     tab.handlers.drop(this);
     if (rowScopes != null) {
       // A list brings all of its rows, each as it is: the page has those, or what its patch made of them; with its own
@@ -1018,7 +1049,7 @@ final class Scope {
     for (Scope old : removing) {
       old.dispose();
     }
-    removing.clear();
+    removed();
     tab.handlers.drop(this);
     for (Scope child : new ArrayList<>(children.values())) {
       child.revokeRemoved();
@@ -1256,7 +1287,7 @@ final class Scope {
     for (Scope old : removing) {
       old.dispose();
     }
-    removing.clear();
+    removed();
     if (fallbackScope != null) {
       fallbackScope.dispose();
       fallbackScope = null;

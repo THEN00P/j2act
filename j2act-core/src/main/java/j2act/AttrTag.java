@@ -45,6 +45,10 @@ final class AttrTag extends CutTag {
 
   @SuppressWarnings("unchecked")
   static Object of(Object target, Supplier<?> value, BiFunction<Object, Object, Object> setter) {
+    if (RegionTag.inline()) {
+      // Part of a keyed list's row, which renders again for what it reads (RegionTag.INLINE).
+      return setter.apply(target, value.get());
+    }
     Scope creator = Tracking.scope();
     Tab tab = Tab.current();
     List<CutTag> into = RegionTag.listFor(creator);
@@ -72,6 +76,9 @@ final class AttrTag extends CutTag {
     }
     attr.tag = tag;
     attr.setter = setter;
+    if (!(tag.attrRegions instanceof java.util.ArrayList)) {
+      tag.attrRegions = new java.util.ArrayList<>(1);
+    }
     tag.attrRegions.add(attr);
     return result[0];
   }
@@ -129,7 +136,7 @@ final class AttrTag extends CutTag {
       if (was == null) {
         tag.attributes.remove(name);
       } else {
-        tag.attributes.put(name, was);
+        tag.attributesToWrite().put(name, was);
       }
       if (baselineRemoved.contains(name)) {
         tag.removedToWrite().add(name);
