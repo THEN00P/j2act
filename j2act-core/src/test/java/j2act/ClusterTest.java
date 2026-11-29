@@ -460,6 +460,9 @@ class ClusterTest {
       a.close();
       Harness.eventually(() -> !b.engine.peers.remote.toString().isEmpty() && b.engine.peers.remote.owned(
         b.engine.sharedId(Room.class, "lobby")) != null, "B holds it now");
+      // Bob's page reads the store B holds now, started anew: a post before that went to what A held, and is lost
+      // with it, as its outcome was never known.
+      bob.awaitPatch(fromBob, "messages:;posts:0;");
       fromBob = bob.conn.size();
       type(bob, "post", "after");
       bob.awaitPatch(fromBob, "messages:after;posts:1;");
