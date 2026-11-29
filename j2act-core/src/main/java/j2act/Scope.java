@@ -135,6 +135,11 @@ final class Scope {
   long opsStay;
   /** The list pass that moved it, already on the page, to where it stands now (Renderer.renderRowsByDiff). */
   long rowWasMark = -1;
+  /**
+   * The list pass that placed it again where it stood, on the page already: its item changed in place and nothing moved
+   * it, so the page's row stays where it is and is patched if it changed (Renderer.renderRowsByDiff).
+   */
+  long rowStayMark = -1;
 
   boolean isList() {
     return rowScopes != null;

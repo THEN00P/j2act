@@ -59,7 +59,8 @@ class MirrorChangesTest {
     @Override protected View setup() {
       Room room = Reactive.useSharedStore(Room.class, "room");
       return () -> T.page("room", T.div(KeyedListTest.keyed(room.lines.get(), Line::getId,
-        line -> T.div(T.span(line.getText())))).withId("messages"), T.button("x"));
+        line -> T.div(T.span(line.getText())))).withId("messages"),
+        T.button("post").onClick(e -> room.post("own" + room.lines.get().size())));
     }
   }
 
@@ -102,6 +103,30 @@ class MirrorChangesTest {
         KeyedRows.followed.get() + " runs followed, " + KeyedRows.read.get() + " read the list");
       // And its pass and its patch were the moves alone.
       assertTrue(Tab.movedPatches.get() >= 40, Tab.movedPatches.get() + " patches from the moves");
+      // Posts and deletes move no row: those that stayed are not sent to where they are.
+      assertEquals(0, h.conn.since(0, m -> "list".equals(m.get("type")) && m.get("ops").contains("{\"m\":")).size(),
+        String.valueOf(h.conn.since(0, m -> "list".equals(m.get("type")))));
+    }
+  }
+
+  /** ADR 0037: posts of the page's own, between others', move no row that stays: the chat demo's two users. */
+  @Test
+  void ownPostsBetweenOthersMoveNoRow() {
+    try (Harness h = new Harness(Page::new)) {
+      h.load();
+      h.connect();
+      Room room = h.engine.sharedStore(Room.class, "room");
+      for (int i = 1; i <= 6; i++) {
+        int n = room.lines.get().size();
+        h.click(Harness.clickOn(h.page(), "post"));
+        Harness.eventually(() -> h.page().contains("<span>own" + n + "</span>"), "own post " + n + " shows");
+        room.post("other" + i);
+        String shown = "<span>other" + i + "</span>";
+        Harness.eventually(() -> h.page().contains(shown), "other" + i + " shows");
+      }
+      assertEquals(12, KeyedListTest.rows(h.page()).size());
+      assertEquals(0, h.conn.since(0, m -> "list".equals(m.get("type")) && m.get("ops").contains("{\"m\":")).size(),
+        String.valueOf(h.conn.since(0, m -> "list".equals(m.get("type")))));
     }
   }
 }

@@ -1650,8 +1650,11 @@ public final class Tab {
         return null;
       }
       String after = p == 0 ? null : rows.get(p - 1).anchor;
-      if (row.rowWasMark == list.rowsPlacedMark) {
-        op(ops, "m", row.anchor, after, null);
+      boolean moved = row.rowWasMark == list.rowsPlacedMark;
+      if (moved || row.rowStayMark == list.rowsPlacedMark) {
+        if (moved) {
+          op(ops, "m", row.anchor, after, null);
+        }
         if (!text.equals(row.onPage()) || row.holdsControlled()) {
           op(ops, "p", row.anchor, null, row.html != null ? withStubs(row) : whole(row, text, false));
         }

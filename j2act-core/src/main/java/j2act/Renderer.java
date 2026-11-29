@@ -509,10 +509,20 @@ final class Renderer {
     List<Scope> now = was instanceof j2act.internal.store.Vec ? ((j2act.internal.store.Vec<Scope>) was).fork()
       : new j2act.internal.store.Vec<>(was);
     java.util.Set<Scope> going = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    // The rows whose place only changed in place, by where that place stands as later splices move it: such a row, if
+    // it comes back to its own place, never left it on the page.
+    java.util.Map<Scope, Integer> inPlace = null;
     for (int[] op : diff) {
       int at = op[0];
       if (op[1] < 0) {
-        going.add(now.get(at));
+        Scope there = now.get(at);
+        if (there != null) {
+          going.add(there);
+          if (inPlace == null) {
+            inPlace = new java.util.IdentityHashMap<>();
+          }
+          inPlace.put(there, at);
+        }
         now.set(at, null);
       } else {
         List<Scope> gone = now.subList(at, at + op[1]);
@@ -520,6 +530,18 @@ final class Renderer {
         gone.clear();
         if (op[2] > 0) {
           now.addAll(at, java.util.Collections.nCopies(op[2], (Scope) null));
+        }
+        if (inPlace != null) {
+          for (java.util.Iterator<Map.Entry<Scope, Integer>> it = inPlace.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<Scope, Integer> e = it.next();
+            int place = e.getValue();
+            if (place >= at + op[1]) {
+              e.setValue(place + op[2] - op[1]);
+            } else if (place >= at) {
+              // Its place was spliced out: wherever it comes, it moved.
+              it.remove();
+            }
+          }
         }
       }
     }
@@ -556,8 +578,14 @@ final class Renderer {
           at = placeRow(scope, again != null ? again.get() : row, mark, p, added);
         }
         if (going.remove(at)) {
-          // On the page already, in another place or with other content: moved, and patched if it changed.
-          at.rowWasMark = mark;
+          Integer stood = inPlace == null ? null : inPlace.get(at);
+          if (stood != null && stood == p) {
+            // On the page already, where it stood: patched if it changed, not moved.
+            at.rowStayMark = mark;
+          } else {
+            // On the page already, in another place or with other content: moved, and patched if it changed.
+            at.rowWasMark = mark;
+          }
         }
         now.set(p, at);
         placed[count++] = p;
