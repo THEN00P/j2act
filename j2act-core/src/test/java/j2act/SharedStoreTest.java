@@ -100,10 +100,10 @@ class SharedStoreTest {
   void itsCodeCannotReadAUser() {
     try (Harness h = BrowserStoreTest.harness(RoomPage::new)) {
       BrowserStoreTest.Page alice = open(h, "a", "alice");
-      int from = alice.conn.size();
+      // From the first message on: the store's effect can run, and its patch go, before the page is done connecting.
       Harness.eventually(() -> {
         String html = alice.html;
-        return html.contains("reached:refused;") || !alice.conn.since(from,
+        return html.contains("reached:refused;") || !alice.conn.since(0,
           m -> "patch".equals(m.get("type")) && m.get("html").contains("reached:refused;")).isEmpty();
       }, "auth() in the store is refused");
     }
