@@ -274,7 +274,4 @@ final class HomeLeases implements SharedLeases {
     return Peers.answer(request, "held", true, "url", lease.holder.url(), "id", lease.holder.id(), "epoch", lease.epoch,
       "expires", lease.expiresAt);
   }
-
-  void lost(Link link) {
-  }
 }

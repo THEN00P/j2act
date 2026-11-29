@@ -92,6 +92,8 @@ class ClusterTablesTest {
     assertEquals(a, first.holder);
     assertEquals(a, leases.acquire(store, b, Duration.ofMillis(200)).holder, "A holds it while its term runs");
     Thread.sleep(300);
+    // Lapsed, it is not A's to renew even before anyone takes it: B may be taking it now.
+    assertFalse(leases.renew(first, Duration.ofSeconds(5)), "a lapsed lease is not renewed");
     SharedLeases.Lease second = leases.acquire(store, b, Duration.ofSeconds(5));
     assertEquals(b, second.holder, "B takes the lapsed lease");
     assertEquals(first.epoch + 1, second.epoch, "with a higher epoch");

@@ -241,7 +241,6 @@ final class Peers {
       }
     }
     remote.lost(link);
-    homeLeases.lost(link);
     for (Stub stub : stubs.values()) {
       stub.lost(link);
     }

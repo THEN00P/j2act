@@ -189,7 +189,22 @@ class ClusterTest {
       return next;
     }
 
-    @Override public synchronized boolean renew(Lease lease, Duration term) {
+    /** While set, a renewal waits for it, as a call that hangs would. */
+    volatile java.util.concurrent.CountDownLatch hang;
+
+    @Override public boolean renew(Lease lease, Duration term) {
+      java.util.concurrent.CountDownLatch h = hang;
+      if (h != null) {
+        try {
+          h.await(30, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      }
+      return renewNow(lease, term);
+    }
+
+    private synchronized boolean renewNow(Lease lease, Duration term) {
       renewals.incrementAndGet();
       if (failRenewals.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
         throw new IllegalStateException("the database blinked");
@@ -238,6 +253,50 @@ class ClusterTest {
       Room room = a.engine.sharedStore(Room.class, "lobby");
       assertEquals("kept", room.messages.get().get(0).getText());
     }
+  }
+
+  /**
+   * A renewal that hangs past the lease's term ends the store here when the term runs out, not when the call returns:
+   * from then on another server may hold it, and two holders must never write at once.
+   */
+  @Test
+  void aStoreEndsWhenItsTermRunsOutWhateverTheRenewalDoes() {
+    FlakyLeases leases = new FlakyLeases();
+    java.util.concurrent.CountDownLatch hang = new java.util.concurrent.CountDownLatch(1);
+    try (Harness a = server("http://a", c -> c.leases(leases))) {
+      BrowserStoreTest.Page alice = new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      type(alice, "post", "one");
+      String id = a.engine.sharedId(Room.class, "lobby");
+      assertNotNull(a.engine.peers.remote.owned(id));
+      leases.hang = hang;
+      long from = System.currentTimeMillis();
+      Harness.eventually(() -> a.engine.peers.remote.owned(id) == null, "the store ended here");
+      long took = System.currentTimeMillis() - from;
+      assertTrue(took < 2_500, "it ended within its term of 2 s, after " + took + " ms");
+    } finally {
+      hang.countDown();
+    }
+  }
+
+  /** A batch's answer is kept while its sender may send it again, however many batches come meanwhile. */
+  @Test
+  void aBatchIsRememberedForLongerThanItsSenderTriesHoweverManyCome() {
+    Remote.Recent recent = new Remote.Recent(60_000);
+    java.util.concurrent.CompletableFuture<Map<String, Object>> first = new java.util.concurrent.CompletableFuture<>();
+    assertTrue(recent.putIfAbsent("first", first) == null);
+    for (int i = 0; i < 20_000; i++) {
+      recent.putIfAbsent("b" + i, java.util.concurrent.CompletableFuture.completedFuture(Map.of()));
+    }
+    first.complete(Map.of("ok", true));
+    assertTrue(recent.putIfAbsent("first", new java.util.concurrent.CompletableFuture<>()) == first,
+      "the first batch, sent again, is answered as it was");
+    // And one answered longer ago than any sender tries goes.
+    Remote.Recent brief = new Remote.Recent(50);
+    brief.putIfAbsent("old", java.util.concurrent.CompletableFuture.completedFuture(Map.of()));
+    Harness.eventually(() -> {
+      brief.putIfAbsent("tick" + System.nanoTime(), java.util.concurrent.CompletableFuture.completedFuture(Map.of()));
+      return brief.putIfAbsent("old", java.util.concurrent.CompletableFuture.completedFuture(Map.of())) == null;
+    }, "an old answer goes");
   }
 
   /**

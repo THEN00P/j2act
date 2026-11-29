@@ -30,36 +30,93 @@ final class Remote {
     final Map<Link, Reader> readers = new ConcurrentHashMap<>();
     /** Per server, how often it opened the store and did not close it. */
     final Map<Link, Integer> holds = new ConcurrentHashMap<>();
-    /** Batches by id, applied or being applied, with their answer; the latest ten thousand. */
-    final Map<String, CompletableFuture<Map<String, Object>>> batches = java.util.Collections.synchronizedMap(
-      new LinkedHashMap<String, CompletableFuture<Map<String, Object>>>(16, 0.75f, false) {
-        private static final long serialVersionUID = 1L;
-
-        @Override protected boolean removeEldestEntry(Map.Entry<String, CompletableFuture<Map<String, Object>>> e) {
-          return size() > 10_000;
-        }
-      });
+    /** Batches by id, applied or being applied, with their answer, while their sender may send them again. */
+    final Recent batches;
 
     /**
-     * The ids of the batches applied here, the latest ten thousand, so a server the store moves to answers one that
-     * comes again as this one did. Lane-only, the store's.
+     * The ids of the batches applied here, with when, while their senders may send them again, so a server the store
+     * moves to answers one that comes again as this one did. Lane-only, the store's.
      */
-    final java.util.LinkedHashSet<String> applied = new java.util.LinkedHashSet<>();
+    final java.util.LinkedHashMap<String, Long> applied = new java.util.LinkedHashMap<>();
+    private final long keepMillis;
     /** Moving to another server (ADR 0037): what comes for it meanwhile is told to try again there. */
     volatile boolean moving;
 
-    Owned(String store, SharedHub entry, SharedLeases.Lease lease) {
+    Owned(String store, SharedHub entry, SharedLeases.Lease lease, long keepMillis) {
       this.store = store;
       this.entry = entry;
       this.lease = lease;
+      this.keepMillis = keepMillis;
+      this.batches = new Recent(keepMillis);
     }
 
     void applied(String id) {
-      applied.add(id);
-      if (applied.size() > 10_000) {
-        java.util.Iterator<String> oldest = applied.iterator();
-        oldest.next();
-        oldest.remove();
+      long now = System.currentTimeMillis();
+      applied.put(id, now);
+      for (java.util.Iterator<Long> it = applied.values().iterator(); it.hasNext(); ) {
+        if (it.next() > now - keepMillis) {
+          break;
+        }
+        it.remove();
+      }
+    }
+  }
+
+  /**
+   * Batches by id with their answers, kept until no sender sends them again (ADR 0037): a batch being applied is never
+   * dropped, and one answered stays for longer than a sender tries, however many come meanwhile. Any thread.
+   */
+  static final class Recent {
+    private static final class Entry {
+      final CompletableFuture<Map<String, Object>> answer;
+      final long since;
+      volatile long answeredAt = Long.MAX_VALUE;
+
+      Entry(CompletableFuture<Map<String, Object>> answer, long since) {
+        this.answer = answer;
+        this.since = since;
+      }
+    }
+
+    private final long keepMillis;
+    private final LinkedHashMap<String, Entry> byId = new LinkedHashMap<>();
+
+    Recent(long keepMillis) {
+      this.keepMillis = keepMillis;
+    }
+
+    /** The answer of the batch with this id, if it came before; else answer is its answer from now on, and null. */
+    synchronized CompletableFuture<Map<String, Object>> putIfAbsent(String id,
+        CompletableFuture<Map<String, Object>> answer) {
+      long now = System.currentTimeMillis();
+      drop(now);
+      Entry had = byId.get(id);
+      if (had != null) {
+        return had.answer;
+      }
+      Entry entry = new Entry(answer, now);
+      byId.put(id, entry);
+      answer.whenComplete((a, e) -> entry.answeredAt = System.currentTimeMillis());
+      return null;
+    }
+
+    synchronized void remove(String id, CompletableFuture<Map<String, Object>> answer) {
+      Entry had = byId.get(id);
+      if (had != null && had.answer == answer) {
+        byId.remove(id);
+      }
+    }
+
+    /** Those answered longer ago than any sender tries, oldest first, up to the first that came since. */
+    private void drop(long now) {
+      for (java.util.Iterator<Entry> it = byId.values().iterator(); it.hasNext(); ) {
+        Entry e = it.next();
+        if (e.since > now - keepMillis) {
+          break;
+        }
+        if (e.answeredAt <= now - keepMillis) {
+          it.remove();
+        }
       }
     }
   }
@@ -78,18 +135,56 @@ final class Remote {
 
   /** The same, for a store that moved here: the batches the server it came from applied are answered as applied. */
   void own(String store, SharedHub entry, SharedLeases.Lease lease, List<String> applied) {
-    Owned o = new Owned(store, entry, lease);
+    Owned o = new Owned(store, entry, lease, keepMillis());
     Map<String, Object> ok = Peers.message("result", "ok", true, "error", null);
     for (String id : applied) {
-      o.applied.add(id);
-      o.batches.put(id, CompletableFuture.completedFuture(ok));
+      o.applied(id);
+      o.batches.putIfAbsent(id, CompletableFuture.completedFuture(ok));
     }
     owned.put(store, o);
     renewLater(o);
+    watch(o);
   }
 
   Owned owned(String store) {
     return owned.get(store);
+  }
+
+  /**
+   * How long a batch's id is kept: longer than a sender sends it again (Stub.send, until its call's timeout), with
+   * room for a clock or a queue that runs late.
+   */
+  private long keepMillis() {
+    return Math.max(60_000, 3 * peers.cluster.callTimeout().toMillis());
+  }
+
+  /** How long before a lease's term ends the store stops here: a clock that runs a little apart must not see two holders. */
+  private long margin() {
+    return Math.min(1000, peers.cluster.term().toMillis() / 10);
+  }
+
+  /** Whether o's lease, as far as this server can tell, is still its own to write under. */
+  private boolean leaseLasts(Owned o) {
+    return System.currentTimeMillis() < o.lease.expiresAt - margin();
+  }
+
+  /**
+   * Ends the store here when its lease's term runs out unrenewed, whatever kept the renewal from happening: a thread
+   * pool that refused it, a call that hangs past the term. From then on another server may hold it (ADR 0037).
+   */
+  private void watch(Owned o) {
+    engine.afterMillis(Math.max(0, o.lease.expiresAt - margin() - System.currentTimeMillis()), () -> {
+      if (owned.get(o.store) != o) {
+        return;
+      }
+      if (leaseLasts(o)) {
+        watch(o);
+        return;
+      }
+      engine.log(System.Logger.Level.WARNING, "the lease of " + o.entry.describe() + " ran out unrenewed; it ends here",
+        null);
+      lose(o);
+    });
   }
 
   private void renewLater(Owned o) {
@@ -97,41 +192,51 @@ final class Remote {
   }
 
   /**
-   * Renews the lease after delay. A renewal that fails, as on a database's or a home's blip, is tried again while the
-   * term lasts; the store ends here only when the lease is refused, or its term runs out first, after which another
-   * server may hold it (ADR 0037).
+   * Renews the lease after delay. A renewal that fails, as on a database's or a home's blip, or that finds no thread
+   * to run on, is tried again while the term lasts; the store ends here when the lease is refused, or its term runs
+   * out first, after which another server may hold it (ADR 0037).
    */
   private void renewLater(Owned o, long delay) {
-    engine.afterMillis(delay, () -> engine.work.execute(this, () -> {
-      if (owned.get(o.store) != o) {
-        return;
-      }
-      boolean kept;
-      try {
-        kept = engine.leases().renew(o.lease, peers.cluster.term());
-      } catch (RuntimeException e) {
-        long left = o.lease.expiresAt - System.currentTimeMillis();
-        // Stop before the term ends, not at it: a clock that runs a little apart must not see two holders.
-        long margin = Math.min(1000, peers.cluster.term().toMillis() / 10);
-        if (left > margin) {
-          engine.log(System.Logger.Level.WARNING, "renewing the lease of " + o.entry.describe() + " failed; trying"
-            + " again while its term lasts", e);
-          renewLater(o, Math.max(100, Math.min((left - margin) / 3, peers.cluster.term().toMillis() / 3)));
-          return;
-        }
-        engine.log(System.Logger.Level.WARNING, "renewing the lease of " + o.entry.describe() + " failed", e);
-        kept = false;
-      }
-      if (kept) {
-        o.lease = new SharedLeases.Lease(o.lease.store, o.lease.holder, o.lease.epoch,
-          System.currentTimeMillis() + peers.cluster.term().toMillis());
-        renewLater(o);
-      } else {
-        // Another server may hold it now: what is here is no longer the store (ADR 0037).
-        engine.log(System.Logger.Level.WARNING, "the lease of " + o.entry.describe() + " is gone; it ends here", null);
-        lose(o);
-      }
-    }, () -> { }));
+    engine.afterMillis(delay, () -> engine.work.execute(this, () -> renew(o),
+      () -> renewFailed(o, new IllegalStateException("no thread to renew the lease on"))));
+  }
+
+  private void renew(Owned o) {
+    if (owned.get(o.store) != o) {
+      return;
+    }
+    // Its term counts from before it was asked: the lease's keeper counted it from when the renewal reached it.
+    long asked = System.currentTimeMillis();
+    boolean kept;
+    try {
+      kept = engine.leases().renew(o.lease, peers.cluster.term());
+    } catch (RuntimeException e) {
+      renewFailed(o, e);
+      return;
+    }
+    if (kept) {
+      o.lease = new SharedLeases.Lease(o.lease.store, o.lease.holder, o.lease.epoch, asked + peers.cluster.term().toMillis());
+      renewLater(o);
+    } else {
+      // Another server may hold it now: what is here is no longer the store (ADR 0037).
+      engine.log(System.Logger.Level.WARNING, "the lease of " + o.entry.describe() + " is gone; it ends here", null);
+      lose(o);
+    }
+  }
+
+  private void renewFailed(Owned o, RuntimeException e) {
+    if (owned.get(o.store) != o) {
+      return;
+    }
+    long left = o.lease.expiresAt - margin() - System.currentTimeMillis();
+    if (left > 0) {
+      engine.log(System.Logger.Level.WARNING, "renewing the lease of " + o.entry.describe() + " failed; trying"
+        + " again while its term lasts", e);
+      renewLater(o, Math.max(100, Math.min(left / 3, peers.cluster.term().toMillis() / 3)));
+      return;
+    }
+    engine.log(System.Logger.Level.WARNING, "renewing the lease of " + o.entry.describe() + " failed; it ends here", e);
+    lose(o);
   }
 
   /** The store ends here: its lease goes, and its readers hear it is gone. */
@@ -382,7 +487,7 @@ final class Remote {
     }
     m.put("values", values);
     m.put("retained", retained);
-    m.put("applied", new ArrayList<Object>(o.applied));
+    m.put("applied", new ArrayList<Object>(o.applied.keySet()));
     return m;
   }
 
@@ -792,10 +897,12 @@ final class Remote {
     }
     ReactiveHost host = o.entry.hub.host;
     host.job(() -> {
-      if (o.moving) {
-        // Not applied here: it goes again to the server the store moves to, which has what this one applied.
+      if (o.moving || !leaseLasts(o)) {
+        // Not applied here: it goes again to the server the store moves to, or that holds it once this lease lapsed,
+        // which has what this one applied.
         o.batches.remove(id, done);
-        done.complete(Peers.message("result", "ok", false, "moved", true, "error", "the store is moving"));
+        done.complete(Peers.message("result", "ok", false, "moved", true, "error", o.moving ? "the store is moving"
+          : "the store's lease ran out here"));
         return;
       }
       o.applied(id);
@@ -906,9 +1013,5 @@ final class Remote {
     StringBuilder b = new StringBuilder();
     Json.write(value, b);
     return b.toString();
-  }
-
-  static Node nodeOf(String url) {
-    return Node.at(url);
   }
 }

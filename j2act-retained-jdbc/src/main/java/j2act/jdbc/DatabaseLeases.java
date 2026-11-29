@@ -54,14 +54,16 @@ public final class DatabaseLeases implements SharedLeases {
         if (current.expiresAt > now) {
           return current;
         }
+        // Only while it is still lapsed: a renewal that landed since keeps the epoch, and must not be overwritten.
         try (PreparedStatement s = c.prepareStatement("UPDATE j2act_shared_lease SET holder_url = ?, holder_id = ?,"
-            + " epoch = ?, expires_at = ? WHERE id = ? AND epoch = ?")) {
+            + " epoch = ?, expires_at = ? WHERE id = ? AND epoch = ? AND expires_at <= ?")) {
           s.setString(1, candidate.url());
           s.setString(2, candidate.id());
           s.setLong(3, current.epoch + 1);
           s.setLong(4, now + term.toMillis());
           s.setString(5, id);
           s.setLong(6, current.epoch);
+          s.setLong(7, now);
           if (s.executeUpdate() == 1) {
             return new Lease(store, candidate, current.epoch + 1, now + term.toMillis());
           }
@@ -76,11 +78,14 @@ public final class DatabaseLeases implements SharedLeases {
   @Override public boolean renew(Lease lease, Duration term) {
     try (Connection c = dataSource.getConnection();
          PreparedStatement s = c.prepareStatement("UPDATE j2act_shared_lease SET expires_at = ?"
-           + " WHERE id = ? AND holder_url = ? AND epoch = ?")) {
-      s.setLong(1, System.currentTimeMillis() + term.toMillis());
+           + " WHERE id = ? AND holder_url = ? AND epoch = ? AND expires_at > ?")) {
+      // Only while its term lasts: once it lapsed, another server may be taking it, and this one has lost it.
+      long now = System.currentTimeMillis();
+      s.setLong(1, now + term.toMillis());
       s.setString(2, id(lease.store));
       s.setString(3, lease.holder.url());
       s.setLong(4, lease.epoch);
+      s.setLong(5, now);
       return s.executeUpdate() == 1;
     } catch (SQLException e) {
       throw new IllegalStateException("the lease of a shared store could not be renewed: " + e.getMessage(), e);
