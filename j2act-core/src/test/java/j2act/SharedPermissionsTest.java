@@ -277,6 +277,42 @@ class SharedPermissionsTest {
     }
   }
 
+  /** Reads the admins while it shows them, and stops when told to. */
+  static final class TogglePage extends LiveComponent {
+    @Override protected View setup() {
+      Chat chat = useSharedStore(Chat.class, "room");
+      var show = Reactive.createSignal(true);
+      return () -> T.page("t", show.get() ? T.span("admins:" + chat.admins.get().size() + ";") : T.span("none;"),
+        T.button("toggle").onClick(e -> show.set(!show.get())));
+    }
+  }
+
+  /**
+   * ADR 0037: a click waits for the revisions of what it was rendered from, and a value the page no longer reads
+   * counts as had. So when the page stops reading it, what waited goes on: it never waits for a revision of a value
+   * no revision of reaches the page any more.
+   */
+  @Test
+  void whatWaitsForAValueThePageStopsReadingGoesOn() throws Exception {
+    try (Harness h = BrowserStoreTest.harness(TogglePage::new)) {
+      BrowserStoreTest.Page bob = open(h, "bob");
+      Tab tab = h.engine.tab(bob.tab);
+      CountDownLatch ran = new CountDownLatch(1);
+      tab.host.hop(() -> {
+        java.util.Map<Cell, Long> far = new java.util.IdentityHashMap<>();
+        for (Cell cell : tab.host.mirrors.readCells()) {
+          far.put(cell, Long.MAX_VALUE - 1);
+        }
+        assertFalse(far.isEmpty(), "the page reads the admins");
+        tab.host.mirrors.whenCaughtUp(far, ran::countDown);
+      });
+      assertEquals(1, ran.getCount(), "it waits while the page reads them");
+      bob.engine.onMessage(bob.conn, Json.object("type", "event", "id", "toggle", "handler",
+        Harness.clickOn(bob.html, "toggle"), "value", ""));
+      assertTrue(ran.await(5, TimeUnit.SECONDS), "it went on once the page stopped reading them");
+    }
+  }
+
   /** A message as the enhancer leaves a store bean: each read of a field is the store's (ADR 0036). */
   public static class TMessage implements j2act.internal.store.Tracked {
     private long id;

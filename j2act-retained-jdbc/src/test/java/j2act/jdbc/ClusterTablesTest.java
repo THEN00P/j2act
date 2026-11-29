@@ -51,6 +51,30 @@ class ClusterTablesTest {
     assertFalse(a.discoverPeers().contains(Node.at("http://b")));
   }
 
+  @Test void anInsertThatFailsForAnotherReasonSaysWhyOnH2() throws Exception {
+    insertFails(h2("failing"), "ALTER TABLE j2act_shared_lease ADD COLUMN extra VARCHAR(10) NOT NULL");
+  }
+
+  @Test void anInsertThatFailsForAnotherReasonSaysWhyOnSqlite() throws Exception {
+    // A constraint error that is no other server's row: SQLite reports RAISE(ABORT) as one.
+    insertFails(sqlite("failing"), "CREATE TRIGGER refuse BEFORE INSERT ON j2act_shared_lease"
+      + " BEGIN SELECT RAISE(ABORT, 'refused by the schema'); END");
+  }
+
+  /**
+   * Only another server's row first is passed over: an INSERT that fails for any other reason, even a constraint the
+   * schema has, is reported as the database said it, not as a lease that changed hands.
+   */
+  private static void insertFails(DataSource ds, String breaking) throws Exception {
+    try (java.sql.Connection c = ds.getConnection(); java.sql.Statement s = c.createStatement()) {
+      s.execute(breaking);
+    }
+    IllegalStateException failed = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+      () -> DatabaseLeases.of(ds).acquire("com.example.Room|\"lobby\"", new Node("a1", "http://a"),
+        Duration.ofSeconds(5)));
+    assertFalse(failed.getMessage().contains("changed hands"), failed.getMessage());
+  }
+
   @Test void oneHolderAtATimeAndAHolderThatLostItCannotRenewOnH2() throws Exception {
     leases(h2("leases"));
   }

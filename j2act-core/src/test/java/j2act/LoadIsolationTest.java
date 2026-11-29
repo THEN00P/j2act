@@ -50,6 +50,32 @@ class LoadIsolationTest {
       Harness.clickOn(page.html, label), "value", ""));
   }
 
+  /** However much waits for its turn, one check for overdue work is scheduled at a time, every half second. */
+  @Test
+  void waitingWorkSchedulesOneOverdueCheckAtATime() throws Exception {
+    ExecutorService pool = Executors.newFixedThreadPool(4);
+    CountDownLatch release = new CountDownLatch(1);
+    try (Harness h = new Harness(SlowPage::new, b -> b.withExecutor(pool))) {
+      long before = Work.overdueChecks.get();
+      Object owner = new Object();
+      for (int i = 0; i < 300; i++) {
+        h.engine.work.execute(owner, () -> {
+          try {
+            release.await(5, TimeUnit.SECONDS);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        }, () -> { });
+      }
+      Thread.sleep(1200);
+      long checks = Work.overdueChecks.get() - before;
+      assertTrue(checks >= 1 && checks <= 4, checks + " checks for 300 waiting runs in 1.2 s");
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+    }
+  }
+
   @Test
   void blockingWorkTakesItsShareAndTakesTurns() throws Exception {
     started.clear();

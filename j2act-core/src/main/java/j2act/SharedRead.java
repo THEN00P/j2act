@@ -110,8 +110,14 @@ final class SharedRead {
 
   /**
    * Null when every part is still what was seen; otherwise the revision each part that changed is at now, which the
-   * page has to have before it can tell whether its button still shows. Any thread.
+   * page has to have before it can tell whether its button still shows, or UNKNOWN. Any thread.
    */
+  /**
+   * The revision of a part whose source published nothing to compare with any more, as a store that ended or moved:
+   * no revision brings the page to it, and what the handler was rendered from cannot be told to hold.
+   */
+  static final long UNKNOWN = -1;
+
   static java.util.Map<Cell, Long> changed(java.util.List<SharedRead> reads) {
     java.util.Map<Cell, Long> changed = null;
     for (SharedRead read : reads) {
@@ -120,7 +126,8 @@ final class SharedRead {
           changed = new java.util.IdentityHashMap<>();
         }
         Published.State now = read.source.tab.host.lastState(read.source);
-        changed.merge(read.source, now == null ? Long.MAX_VALUE : now.revision, Math::max);
+        changed.merge(read.source, now == null ? UNKNOWN : now.revision, (a, b) -> a == UNKNOWN || b == UNKNOWN ? UNKNOWN
+          : Math.max(a, b));
       }
     }
     return changed;

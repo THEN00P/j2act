@@ -93,7 +93,16 @@ final class Remote {
   }
 
   private void renewLater(Owned o) {
-    engine.afterMillis(Math.max(200, peers.cluster.term().toMillis() / 3), () -> engine.work.execute(this, () -> {
+    renewLater(o, Math.max(200, peers.cluster.term().toMillis() / 3));
+  }
+
+  /**
+   * Renews the lease after delay. A renewal that fails, as on a database's or a home's blip, is tried again while the
+   * term lasts; the store ends here only when the lease is refused, or its term runs out first, after which another
+   * server may hold it (ADR 0037).
+   */
+  private void renewLater(Owned o, long delay) {
+    engine.afterMillis(delay, () -> engine.work.execute(this, () -> {
       if (owned.get(o.store) != o) {
         return;
       }
@@ -101,6 +110,15 @@ final class Remote {
       try {
         kept = engine.leases().renew(o.lease, peers.cluster.term());
       } catch (RuntimeException e) {
+        long left = o.lease.expiresAt - System.currentTimeMillis();
+        // Stop before the term ends, not at it: a clock that runs a little apart must not see two holders.
+        long margin = Math.min(1000, peers.cluster.term().toMillis() / 10);
+        if (left > margin) {
+          engine.log(System.Logger.Level.WARNING, "renewing the lease of " + o.entry.describe() + " failed; trying"
+            + " again while its term lasts", e);
+          renewLater(o, Math.max(100, Math.min((left - margin) / 3, peers.cluster.term().toMillis() / 3)));
+          return;
+        }
         engine.log(System.Logger.Level.WARNING, "renewing the lease of " + o.entry.describe() + " failed", e);
         kept = false;
       }
@@ -271,9 +289,27 @@ final class Remote {
       Map<String, Object> take = new LinkedHashMap<>(state);
       take.put("epoch", next.epoch);
       take.put("expires", next.expiresAt);
-      Map<String, Object> answer = peers.await(peers.ask(link, take));
-      if (!Boolean.TRUE.equals(answer.get("ok"))) {
-        throw new IllegalStateException(to + " did not take it: " + answer.get("error"));
+      RuntimeException failed = null;
+      try {
+        Map<String, Object> answer = peers.await(peers.ask(link, take));
+        if (!Boolean.TRUE.equals(answer.get("ok"))) {
+          failed = new IllegalStateException(to + " did not take it: " + answer.get("error"));
+        }
+      } catch (RuntimeException e) {
+        failed = e;
+      }
+      if (failed != null) {
+        // The lease comes back here, and the next server is asked: a lease where the store is not helps nobody.
+        SharedLeases.Lease back = engine.leases().handOver(next, peers.self, peers.cluster.term());
+        if (back != null) {
+          o.lease = back;
+          last = failed;
+          continue;
+        }
+        // It could not come back, so the server it went to has it: it took the store after all if it says it holds.
+        if (!holds(link, o.store)) {
+          throw failed;
+        }
       }
       owned.remove(o.store, o);
       o.entry.handedOff = true;
@@ -282,6 +318,15 @@ final class Remote {
       return null;
     }
     throw last != null ? last : new IllegalStateException("no other server answered");
+  }
+
+  /** Blocking. Whether the server at the end of link says it holds store. */
+  private boolean holds(Link link, String store) {
+    try {
+      return Boolean.TRUE.equals(peers.await(peers.ask(link, Peers.message("who", "store", store))).get("held"));
+    } catch (RuntimeException e) {
+      return false;
+    }
   }
 
   /**

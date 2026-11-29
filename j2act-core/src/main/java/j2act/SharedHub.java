@@ -74,12 +74,25 @@ final class SharedHub {
     this.browser = browser;
   }
 
-  /** The id its Retained State is saved under. */
+  /**
+   * The id its Retained State is saved under: its class and its key's, and the key as JSON, as the cluster names it
+   * (J2Act.sharedId), or, for a key the app's JSON cannot write, as it prints. With the key's class, keys that write or
+   * print alike, as 1L and "1", are kept apart, as they are on the server.
+   */
   String storageId() {
     if (browser != null) {
       return browser.storageId;
     }
-    return Retained.id("shared:" + type.getName() + ":" + (key == Store.APPLICATION ? "" : "k:" + key));
+    if (key == Store.APPLICATION) {
+      return Retained.id("shared:" + type.getName() + ":");
+    }
+    String written;
+    try {
+      written = engine.json.write(key);
+    } catch (RuntimeException e) {
+      written = String.valueOf(key);
+    }
+    return Retained.id("shared:" + type.getName() + ":k:" + key.getClass().getName() + ":" + written);
   }
 
   /** For logs and errors: the class and the key's type, never the key itself, which may say who it is for. */

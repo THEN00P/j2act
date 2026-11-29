@@ -36,6 +36,8 @@ class ClusterTest {
     final ExecutorService pool = Executors.newCachedThreadPool();
     /** Servers cut off, as by a crash: nothing they send arrives, and nothing reaches them. */
     final java.util.Set<String> cut = ConcurrentHashMap.newKeySet();
+    /** What a frame to a server becomes on its way, as a test has it: unchanged unless set. */
+    volatile java.util.function.BinaryOperator<String> rewrite = (to, frame) -> frame;
 
     @Override public void connect(Peers peers, Node node, Link link) {
       String from = peers.self.url();
@@ -60,7 +62,8 @@ class ClusterTest {
       link.over(new Peers.Socket() {
         @Override public void send(String frame) {
           if (!cut.contains(from) && !cut.contains(node.url())) {
-            toTarget.run(() -> target.onMessage(back, frame));
+            String arriving = rewrite.apply(node.url(), frame);
+            toTarget.run(() -> target.onMessage(back, arriving));
           }
         }
 
@@ -150,17 +153,123 @@ class ClusterTest {
   }
 
   private Harness server(String url, String secret) {
+    return server(url, c -> c.secret(secret));
+  }
+
+  /** A server of a and b, with the test's own settings of its cluster on top. */
+  private Harness server(String url, java.util.function.Consumer<Cluster.Builder> settings) {
+    Cluster.Builder cluster = Cluster.builder()
+      .self(url)
+      .discovery(new StaticDiscovery("http://a", "http://b"))
+      .secret("a shared secret for tests")
+      .term(Duration.ofSeconds(2));
+    settings.accept(cluster);
     Harness h = new Harness(RoomPage::new, b -> b
       .withReconnectGrace(Duration.ofMillis(300))
       .withJson(new FieldJson())
-      .withCluster(Cluster.builder()
-        .self(url)
-        .discovery(new StaticDiscovery("http://a", "http://b"))
-        .secret(secret)
-        .term(Duration.ofSeconds(2))
-        .build()));
+      .withCluster(cluster.build()));
     wires.engines.put(url, h.engine);
     return h;
+  }
+
+  /** Leases kept in memory, as one database would keep them for every server, whose renewals fail when told to. */
+  static final class FlakyLeases implements j2act.cluster.SharedLeases {
+    private final Map<String, Lease> leases = new java.util.HashMap<>();
+    final java.util.concurrent.atomic.AtomicInteger failRenewals = new java.util.concurrent.atomic.AtomicInteger();
+    final java.util.concurrent.atomic.AtomicInteger renewals = new java.util.concurrent.atomic.AtomicInteger();
+
+    @Override public synchronized Lease acquire(String store, Node candidate, Duration term) {
+      long now = System.currentTimeMillis();
+      Lease current = leases.get(store);
+      if (current != null && current.expiresAt > now) {
+        return current;
+      }
+      Lease next = new Lease(store, candidate, current == null ? 1 : current.epoch + 1, now + term.toMillis());
+      leases.put(store, next);
+      return next;
+    }
+
+    @Override public synchronized boolean renew(Lease lease, Duration term) {
+      renewals.incrementAndGet();
+      if (failRenewals.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+        throw new IllegalStateException("the database blinked");
+      }
+      Lease current = leases.get(lease.store);
+      if (current == null || current.epoch != lease.epoch || !current.holder.equals(lease.holder)) {
+        return false;
+      }
+      leases.put(lease.store, new Lease(lease.store, lease.holder, lease.epoch,
+        System.currentTimeMillis() + term.toMillis()));
+      return true;
+    }
+
+    @Override public synchronized void release(Lease lease) {
+      Lease current = leases.get(lease.store);
+      if (current != null && current.epoch == lease.epoch) {
+        leases.remove(lease.store);
+      }
+    }
+
+    @Override public synchronized Lease handOver(Lease lease, Node to, Duration term) {
+      Lease current = leases.get(lease.store);
+      if (current == null || current.epoch != lease.epoch || !current.holder.equals(lease.holder)) {
+        return null;
+      }
+      Lease next = new Lease(lease.store, to, lease.epoch + 1, System.currentTimeMillis() + term.toMillis());
+      leases.put(lease.store, next);
+      return next;
+    }
+  }
+
+  /** A renewal that fails, as on a database's blip, is tried again while the term lasts: the store stays as it is. */
+  @Test
+  void aRenewalThatFailsWhileTheTermLastsKeepsTheStore() {
+    FlakyLeases leases = new FlakyLeases();
+    try (Harness a = server("http://a", c -> c.leases(leases))) {
+      BrowserStoreTest.Page alice = new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      type(alice, "post", "kept");
+      String id = a.engine.sharedId(Room.class, "lobby");
+      Remote.Owned held = a.engine.peers.remote.owned(id);
+      assertNotNull(held);
+      leases.failRenewals.set(2);
+      int before = leases.renewals.get();
+      Harness.eventually(() -> leases.renewals.get() >= before + 4, "renewed again after the failures");
+      assertTrue(a.engine.peers.remote.owned(id) == held, "the store is still the one it was");
+      Room room = a.engine.sharedStore(Room.class, "lobby");
+      assertEquals("kept", room.messages.get().get(0).getText());
+    }
+  }
+
+  /**
+   * A store that moves is given only to a server that took it: one that refuses it, as one without its class would,
+   * gives the lease back, and the next server takes it with its values.
+   */
+  @Test
+  void aServerThatRefusesAStoreThatMovesDoesNotKeepItsLease() {
+    FlakyLeases leases = new FlakyLeases();
+    java.util.function.Consumer<Cluster.Builder> three = c -> c.leases(leases)
+      .discovery(new StaticDiscovery("http://a", "http://b", "http://c"));
+    Harness a = server("http://a", three);
+    try (Harness b = server("http://b", three); Harness c = server("http://c", three)) {
+      BrowserStoreTest.Page alice = new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      type(alice, "post", "before");
+      String id = a.engine.sharedId(Room.class, "lobby");
+      assertNotNull(a.engine.peers.remote.owned(id), "A holds it");
+      // The first server it goes to cannot make it: the class it names is not one it has.
+      java.util.concurrent.atomic.AtomicReference<String> refusing = new java.util.concurrent.atomic.AtomicReference<>();
+      wires.rewrite = (to, frame) -> frame.contains("\"peer\":\"take\"") && refusing.compareAndSet(null, to)
+        ? frame.replace(Room.class.getName(), "j2act.NoSuchRoom") : frame;
+      a.close();
+      assertNotNull(refusing.get(), "a take was refused");
+      Harness taking = refusing.get().equals("http://b") ? c : b;
+      Harness refused = taking == b ? c : b;
+      assertNotNull(taking.engine.peers.remote.owned(id), "the next server holds it");
+      assertTrue(refused.engine.peers.remote.owned(id) == null, "the one that refused it holds nothing");
+      Room room = taking.engine.sharedStore(Room.class, "lobby");
+      assertEquals("before", room.messages.get().get(0).getText());
+    } finally {
+      a.close();
+    }
   }
 
   private static int ids;
@@ -307,6 +416,53 @@ class ClusterTest {
       Link link = b.engine.peers.link(Node.at("http://a"));
       Harness.eventually(() -> link.gone, "A closed it");
       assertTrue(!link.authed);
+    }
+  }
+
+  /** A connection to a server's socket, as anyone on the network can open: what it got, and whether it was closed. */
+  private static final class Raw implements Connection {
+    final List<Map<String, String>> got = new java.util.concurrent.CopyOnWriteArrayList<>();
+    volatile boolean closed;
+
+    @Override public void send(String message) {
+      got.add(Json.parseFlat(message));
+    }
+
+    @Override public void close() {
+      closed = true;
+    }
+
+    String welcomed(String field) {
+      Harness.eventually(() -> got.stream().anyMatch(m -> "welcome".equals(m.get("peer"))), "a welcome");
+      return got.stream().filter(m -> "welcome".equals(m.get("peer"))).findFirst().get().get(field);
+    }
+  }
+
+  /**
+   * A welcome's proof can never stand for a proof: someone without the secret who has the server prove its own id
+   * against a nonce on one connection, and hands that back as the proof on another, gets no link.
+   */
+  @Test
+  void aProofTheServerGaveOnAnotherLinkIsRefused() {
+    try (Harness a = server("http://a")) {
+      Raw claiming = new Raw();
+      Raw asking = new Raw();
+      for (String claimed : java.util.Arrays.asList(a.engine.peers.self.id(), "someone")) {
+        claiming.got.clear();
+        asking.got.clear();
+        a.engine.onMessage(claiming, Json.object("peer", "hello", "node", claimed, "url", "http://evil", "nonce", "n1"));
+        String nonce = claiming.welcomed("nonce");
+        a.engine.onMessage(asking, Json.object("peer", "hello", "node", "x", "url", "http://evil2", "nonce", nonce));
+        String proof = asking.welcomed("proof");
+        a.engine.onMessage(claiming, Json.object("peer", "proof", "proof", proof));
+        Harness.eventually(() -> claiming.closed, "the claiming link is closed, as " + claimed);
+        a.engine.onClose(claiming);
+        a.engine.onClose(asking);
+      }
+      // Nor do parts come before a link proved itself.
+      Raw parts = new Raw();
+      a.engine.onMessage(parts, Json.object("peer", "part", "id", "1", "i", "0", "n", "10000", "text", "x"));
+      Harness.eventually(() -> parts.closed, "parts before the handshake close the link");
     }
   }
 

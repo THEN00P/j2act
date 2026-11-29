@@ -2243,6 +2243,13 @@ public final class Tab {
     while (!heldEvents.isEmpty() && !disposed) {
       HeldEvent event = heldEvents.peek();
       Map<Cell, Long> changed = changedFor(event.message);
+      if (changed != null && changed.containsValue(SharedRead.UNKNOWN)) {
+        // What it was rendered from is gone where it lived, and nothing the page could hear of says it still holds:
+        // refused, as a click on a button that is gone.
+        heldEvents.poll();
+        pendingAcks.add(Json.object("type", "ack", "id", event.ack, "ok", false));
+        continue;
+      }
       if (changed != null && event.waits++ < CATCH_UPS) {
         engine.stats.heldEvents.incrementAndGet();
         host.mirrors.whenCaughtUp(changed, () -> post(this::runEvents));

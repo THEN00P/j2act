@@ -28,6 +28,8 @@ final class Link {
   private final Deque<String> waiting = new ArrayDeque<>();
   /** Messages coming in parts, by their id. */
   private final Map<String, StringBuilder[]> parts = new HashMap<>();
+  /** How many messages may be under way in parts at once on one link. */
+  private static final int MAX_PARTIAL = 8;
   private long partIds;
 
   Link(Peers peers, Node node, boolean outbound) {
@@ -98,6 +100,11 @@ final class Link {
     }
     String type = (String) m.get("peer");
     if ("part".equals(type)) {
+      if (!authed) {
+        // A handshake's messages are small: parts come only from a server that proved it has the secret.
+        refused();
+        return;
+      }
       String whole = assemble(m);
       if (whole != null) {
         onText(whole);
@@ -117,13 +124,26 @@ final class Link {
 
   private synchronized String assemble(Map<String, Object> m) {
     String id = (String) m.get("id");
-    int n = Integer.parseInt((String) m.get("n"));
-    int i = Integer.parseInt((String) m.get("i"));
-    if (n > 10_000 || i < 0 || i >= n) {
+    int n;
+    int i;
+    try {
+      n = Integer.parseInt((String) m.get("n"));
+      i = Integer.parseInt((String) m.get("i"));
+    } catch (RuntimeException e) {
+      close();
+      return null;
+    }
+    // A server sends one long message at a time per link, in order: a few under way at once is already more than that.
+    if (id == null || n > 10_000 || i < 0 || i >= n || !(m.get("text") instanceof String)
+        || !parts.containsKey(id) && parts.size() >= MAX_PARTIAL) {
       close();
       return null;
     }
     StringBuilder[] got = parts.computeIfAbsent(id, k -> new StringBuilder[n]);
+    if (got.length != n) {
+      close();
+      return null;
+    }
     got[i] = new StringBuilder((String) m.get("text"));
     for (StringBuilder part : got) {
       if (part == null) {
@@ -138,25 +158,39 @@ final class Link {
     return whole.toString();
   }
 
+  /**
+   * Each end proves it has the secret with a keyed hash of what it answers as, the welcome or the proof, both ends'
+   * nonces in their order and its own id: a hash one end gives can never stand for another, nor on another link.
+   */
   private void handshake(String type, Map<String, Object> m) {
     if (!outbound && "hello".equals(type) && theirNonce == null) {
+      String nodeId = (String) m.get("node");
       theirNonce = (String) m.get("nonce");
-      node = new Node((String) m.get("node"), (String) m.get("url"));
-      write(Json.object("peer", "welcome", "node", peers.self.id(), "url", peers.self.url(), "nonce", nonce,
-        "proof", proof(theirNonce, peers.self.id())));
-    } else if (outbound && "welcome".equals(type) && theirNonce == null) {
-      String id = (String) m.get("node");
-      if (!proof(nonce, id).equals(m.get("proof"))) {
+      if (nodeId == null || theirNonce == null) {
         refused();
         return;
       }
-      theirNonce = (String) m.get("nonce");
+      node = new Node(nodeId, (String) m.get("url"));
+      write(Json.object("peer", "welcome", "node", peers.self.id(), "url", peers.self.url(), "nonce", nonce,
+        "proof", proof("welcome", theirNonce, nonce, peers.self.id())));
+    } else if (outbound && "welcome".equals(type) && theirNonce == null) {
+      String id = (String) m.get("node");
+      String theirs = (String) m.get("nonce");
+      if (id == null || theirs == null || !java.security.MessageDigest.isEqual(
+          proof("welcome", nonce, theirs, id).getBytes(StandardCharsets.UTF_8),
+          String.valueOf(m.get("proof")).getBytes(StandardCharsets.UTF_8))) {
+        refused();
+        return;
+      }
+      theirNonce = theirs;
       node = new Node(id, node.url());
-      write(Json.object("peer", "proof", "proof", proof(theirNonce, peers.self.id())));
+      write(Json.object("peer", "proof", "proof", proof("proof", nonce, theirNonce, peers.self.id())));
       opened();
       peers.authenticated(this);
     } else if (!outbound && "proof".equals(type) && theirNonce != null) {
-      if (!proof(nonce, node.id()).equals(m.get("proof"))) {
+      if (!java.security.MessageDigest.isEqual(
+          proof("proof", theirNonce, nonce, node.id()).getBytes(StandardCharsets.UTF_8),
+          String.valueOf(m.get("proof")).getBytes(StandardCharsets.UTF_8))) {
         refused();
         return;
       }
@@ -185,13 +219,16 @@ final class Link {
     close();
   }
 
-  /** A keyed hash of what the other end chose and who answers, with the cluster's secret. */
-  private String proof(String theirs, String who) {
+  /**
+   * A keyed hash, with the cluster's secret, of what is proved, the nonce of the end that connected, that of the end
+   * that answered, and who proves it.
+   */
+  private String proof(String role, String connecting, String answering, String who) {
     try {
       javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
       mac.init(new javax.crypto.spec.SecretKeySpec(peers.cluster.secret().getBytes(StandardCharsets.UTF_8),
         "HmacSHA256"));
-      byte[] out = mac.doFinal((theirs + "|" + who).getBytes(StandardCharsets.UTF_8));
+      byte[] out = mac.doFinal((role + "|" + connecting + "|" + answering + "|" + who).getBytes(StandardCharsets.UTF_8));
       return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(out);
     } catch (java.security.GeneralSecurityException e) {
       throw new IllegalStateException(e);

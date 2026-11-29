@@ -350,6 +350,11 @@ final class Mirrors implements Published.Reader {
     applyNow(updates);
   }
 
+  /** Lane-only. The values of other graphs this graph reads now: for tests. */
+  java.util.List<Cell> readCells() {
+    return new java.util.ArrayList<>(cells.keySet());
+  }
+
   /** Waiting for revisions, each with what runs once this graph has them. Lane-only. */
   private final java.util.List<java.util.Map.Entry<Map<Cell, Long>, Runnable>> catchingUp = new java.util.ArrayList<>();
 
@@ -389,6 +394,11 @@ final class Mirrors implements Published.Reader {
         mirror.accept(update.state);
       }
     }
+    runCaughtUp();
+  }
+
+  /** What waited for revisions this graph has now, or no longer reads: each in a job of its own. */
+  private void runCaughtUp() {
     for (java.util.Iterator<java.util.Map.Entry<Map<Cell, Long>, Runnable>> it = catchingUp.iterator(); it.hasNext(); ) {
       java.util.Map.Entry<Map<Cell, Long>, Runnable> waiting = it.next();
       if (caughtUp(waiting.getKey())) {
@@ -409,6 +419,8 @@ final class Mirrors implements Published.Reader {
     }
     ReactiveHost from = source.tab.host;
     from.job(() -> from.published().unsubscribe(source, this));
+    // What waited for its revisions has it, as a value no longer read counts.
+    runCaughtUp();
     // Not while the engine is unlinking it: at the end of this job.
     host.later(() -> ((Cell) mirror).dispose());
   }

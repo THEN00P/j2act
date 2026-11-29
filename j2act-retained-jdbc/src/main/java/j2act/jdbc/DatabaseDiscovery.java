@@ -100,7 +100,15 @@ public final class DatabaseDiscovery implements ClusterDiscovery, Cluster.Secret
           s.setLong(3, now);
           s.executeUpdate();
         } catch (SQLException duplicate) {
-          // Another start of this server wrote it meanwhile: the next round refreshes it.
+          // Another start of this server wrote it meanwhile, if its row is there now: the next round refreshes it.
+          try (PreparedStatement s = c.prepareStatement("SELECT 1 FROM j2act_cluster_node WHERE url = ?")) {
+            s.setString(1, node.url());
+            try (ResultSet r = s.executeQuery()) {
+              if (!r.next()) {
+                throw duplicate;
+              }
+            }
+          }
         }
       }
     } catch (SQLException e) {
@@ -124,7 +132,13 @@ public final class DatabaseDiscovery implements ClusterDiscovery, Cluster.Secret
           s.setString(1, Base64.getUrlEncoder().withoutPadding().encodeToString(bytes));
           s.executeUpdate();
         } catch (SQLException taken) {
-          // Another server made it first: read that one.
+          // Another server made it first, if it is there now: the next round reads that one.
+          try (PreparedStatement s = c.prepareStatement("SELECT val FROM j2act_cluster WHERE name = 'secret'");
+               ResultSet r = s.executeQuery()) {
+            if (!r.next()) {
+              throw taken;
+            }
+          }
         }
       } catch (SQLException e) {
         throw new IllegalStateException("the cluster's secret could not be read: " + e.getMessage(), e);

@@ -127,27 +127,39 @@ final class HomeLeases implements SharedLeases {
     }
   }
 
-  /** As the store's home: its holder, or candidate when it has none. */
+  /**
+   * As the store's home: its holder, or candidate when it has none. A home that has not heard of the store asks the
+   * other servers first, without holding the leases it grants: their answers can take a call's timeout, and renewals
+   * of other stores must not wait behind them.
+   */
   private Lease grant(String store, Node candidate, long term) {
+    synchronized (granted) {
+      Lease current = granted.get(store);
+      if (current != null) {
+        if (current.expiresAt > System.currentTimeMillis()) {
+          return current;
+        }
+        Lease next = new Lease(store, candidate, current.epoch + 1, System.currentTimeMillis() + term);
+        granted.put(store, next);
+        return next;
+      }
+    }
+    // A home that has not heard of the store asks whether a server holds it, as one may since the home changed.
+    Lease held = whoHolds(store);
     synchronized (granted) {
       long now = System.currentTimeMillis();
       Lease current = granted.get(store);
-      if (current != null && current.expiresAt > now) {
-        return current;
-      }
-      long epoch = current == null ? 0 : current.epoch;
-      if (current == null) {
-        // A home that has not heard of the store asks whether a server holds it, as one may since the home changed.
-        Lease held = whoHolds(store);
-        if (held != null && held.expiresAt > now) {
-          granted.put(store, held);
-          return held;
+      if (current != null) {
+        // Granted, renewed or handed over while the servers were asked: that decides.
+        if (current.expiresAt > now) {
+          return current;
         }
-        if (held != null) {
-          epoch = Math.max(epoch, held.epoch);
-        }
+        held = held == null || current.epoch > held.epoch ? current : held;
+      } else if (held != null && held.expiresAt > now) {
+        granted.put(store, held);
+        return held;
       }
-      Lease next = new Lease(store, candidate, epoch + 1, now + term);
+      Lease next = new Lease(store, candidate, (held == null ? 0 : held.epoch) + 1, now + term);
       granted.put(store, next);
       return next;
     }

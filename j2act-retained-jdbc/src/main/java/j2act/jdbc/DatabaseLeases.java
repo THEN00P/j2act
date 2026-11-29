@@ -44,6 +44,10 @@ public final class DatabaseLeases implements SharedLeases {
             s.executeUpdate();
             return new Lease(store, candidate, 1, now + term.toMillis());
           } catch (SQLException taken) {
+            // Another server's row first, if one is there now; anything else is the database's own error.
+            if (read(c, store, id) == null) {
+              throw taken;
+            }
             continue;
           }
         }

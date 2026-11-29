@@ -1843,11 +1843,6 @@ public final class J2Act implements AutoCloseable {
   }
 
   /**
-   * Discards every tab. With withSaveOnShutdown, their Retained State is saved first,
-   * waiting up to its timeout, and their sockets close without a word: the pages reconnect
-   * to the next server, hear "expired" and remount with their snapshots (ADR 0026).
-   */
-  /**
    * Leaves the cluster (ADR 0037): the shared stores this server holds move to the other servers with their values,
    * and it stops talking to them. close() does this first; a container calls it earlier, while this server's web
    * server still answers, since the other servers may reach this one over its socket. Nothing without a cluster.
@@ -1861,6 +1856,11 @@ public final class J2Act implements AutoCloseable {
     peers.close();
   }
 
+  /**
+   * Discards every tab. With withSaveOnShutdown, their Retained State is saved first,
+   * waiting up to its timeout, and their sockets close without a word: the pages reconnect
+   * to the next server, hear "expired" and remount with their snapshots (ADR 0026).
+   */
   @Override public void close() {
     // With a cluster, a browser held here for another server's tabs only is in no map of this one's but the cluster's.
     java.util.Set<Browser> everyBrowser = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());

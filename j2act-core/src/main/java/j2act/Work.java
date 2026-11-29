@@ -78,13 +78,29 @@ final class Work {
       }
       startWhatFits();
       if (!o.queue.isEmpty()) {
-        engine.afterMillis(OVERDUE_MILLIS, this::startOverdue);
+        checkOverdueLater();
       }
+    }
+  }
+
+  /** Whether a check for overdue work is scheduled: one at a time, however much waits. */
+  private boolean overdueCheck;
+
+  /** Checks for overdue work scheduled: for tests. */
+  static final java.util.concurrent.atomic.AtomicLong overdueChecks = new java.util.concurrent.atomic.AtomicLong();
+
+  /** Holding this: schedules the check for overdue work, unless one is scheduled already. */
+  private void checkOverdueLater() {
+    if (!overdueCheck) {
+      overdueCheck = true;
+      overdueChecks.incrementAndGet();
+      engine.afterMillis(OVERDUE_MILLIS, this::startOverdue);
     }
   }
 
   /** Starts what waited too long for its turn, over the limits if it has to. */
   private synchronized void startOverdue() {
+    overdueCheck = false;
     long now = System.nanoTime();
     for (Owner o : new java.util.ArrayList<>(owners.values())) {
       while (!o.queue.isEmpty() && now - o.queue.peek().queuedAt >= OVERDUE_NANOS) {
@@ -102,7 +118,7 @@ final class Work {
       waiting |= !o.queue.isEmpty();
     }
     if (waiting) {
-      engine.afterMillis(OVERDUE_MILLIS, this::startOverdue);
+      checkOverdueLater();
     }
   }
 
