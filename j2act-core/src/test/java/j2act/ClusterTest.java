@@ -667,6 +667,43 @@ class ClusterTest {
     }
   }
 
+  /**
+   * A link that goes while a stub's open is on its way fails the open and tells the stub, and both ask again: one
+   * open comes of it, so the holder counts one hold for the stub, and none once the stub lets go.
+   */
+  @Test
+  void aLinkLostDuringAnOpenLeavesOneHold() throws Exception {
+    FlakyLeases leases = new FlakyLeases();
+    try (Harness a = server("http://a", c -> c.leases(leases)); Harness b = server("http://b", c -> c.leases(leases))) {
+      new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      String id = a.engine.sharedId(Room.class, "lobby");
+      Remote.Owned held = a.engine.peers.remote.owned(id);
+      assertNotNull(held, "A holds it");
+      BrowserStoreTest.Page bob = new BrowserStoreTest.Page(b.engine, "/", Exchange.empty()).connect();
+      java.util.function.IntSupplier holds = () -> held.holds.values().stream().mapToInt(Integer::intValue).sum();
+      Harness.eventually(() -> holds.getAsInt() == 1, "B's stub holds it");
+      java.util.concurrent.CountDownLatch hold = new java.util.concurrent.CountDownLatch(1);
+      wires.hold = hold;
+      // The link goes: the stub opens it again on a new one, whose open waits on its way.
+      Link first = b.engine.peers.link(Node.at("http://a"));
+      first.close();
+      Harness.eventually(() -> {
+        Link now = b.engine.peers.link(Node.at("http://a"));
+        return now != first && !now.gone;
+      }, "B dials A again");
+      Thread.sleep(1_000);
+      // And that one goes too, with the open on it.
+      b.engine.peers.link(Node.at("http://a")).close();
+      wires.hold = null;
+      hold.countDown();
+      Harness.eventually(() -> holds.getAsInt() >= 1, "B opened it again");
+      Thread.sleep(2_000);
+      assertEquals(1, holds.getAsInt(), "one hold for B's one stub");
+      b.engine.onClose(bob.conn);
+      Harness.eventually(() -> holds.getAsInt() == 0, "none once B's stub let go");
+    }
+  }
+
   /** Keys that write alike, as 1 and 1L, are other stores in a cluster too, as they are on one server. */
   @Test
   void keysThatWriteAlikeAreOtherStoresInACluster() {

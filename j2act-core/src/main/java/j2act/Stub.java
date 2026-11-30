@@ -40,6 +40,10 @@ final class Stub {
   private volatile long epoch = -1;
   private volatile boolean live;
   private volatile boolean closed;
+  /** A retry is scheduled: the next failure waits for it, so one open at a time is ever asked (retryLater). */
+  private final java.util.concurrent.atomic.AtomicBoolean retrying = new java.util.concurrent.atomic.AtomicBoolean();
+  /** Which open is the current one: an answer to an older one is let go of again, so holds never pile up. */
+  private final java.util.concurrent.atomic.AtomicLong opens = new java.util.concurrent.atomic.AtomicLong();
   final Map<String, Stubbed> cells = new ConcurrentHashMap<>();
   /** What pages here read of it. Lane-only, the stub's. */
   private final Set<String> subscribed = new LinkedHashSet<>();
@@ -148,10 +152,18 @@ final class Stub {
       return;
     }
     link = l;
+    long attempt = opens.incrementAndGet();
     Map<String, Object> open = Peers.message("open", "store", store, "type", type, "key", key, "keyType", keyType);
     open.putAll(opening);
     peers.ask(l, open)
       .whenComplete((answer, error) -> {
+        if (attempt != opens.get()) {
+          // Another open went since: this one's hold, if it got one, is given back.
+          if (error == null && answer != null && Boolean.TRUE.equals(answer.get("ok"))) {
+            l.send(Peers.message("close", "store", store, "gen", answer.get("gen")));
+          }
+          return;
+        }
         if (error != null || answer == null) {
           retryLater();
           return;
@@ -235,7 +247,12 @@ final class Stub {
       return;
     }
     entry.hub.host.job(this::stale);
+    if (!retrying.compareAndSet(false, true)) {
+      // One is scheduled already: a link that goes fails its open and tells the stub, and both end here.
+      return;
+    }
     engine.afterMillis(Math.max(500, peers.cluster.term().toMillis() / 3), () -> engine.work.execute(this, () -> {
+      retrying.set(false);
       try {
         owner = engine.leases().acquire(store, peers.self, peers.cluster.term()).holder;
         if (owner.equals(peers.self)) {
@@ -245,7 +262,10 @@ final class Stub {
         engine.log(System.Logger.Level.WARNING, "asking who holds " + entry.describe() + " failed", e);
       }
       connect();
-    }, () -> { }));
+    }, () -> {
+      retrying.set(false);
+      retryLater();
+    }));
   }
 
   /** Lane-only. A page here reads the value at address: the holder sends it. */
