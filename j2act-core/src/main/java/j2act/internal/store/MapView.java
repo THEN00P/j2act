@@ -34,11 +34,19 @@ public final class MapView<K, V> extends AbstractMap<K, V> implements StoreView 
   }
 
   @Override public boolean containsKey(Object key) {
-    return shape.at(target, () -> shape.rt.storeHas(target, key));
+    return shape.at(target, () -> {
+      boolean has = shape.rt.storeHas(target, key);
+      shape.noted(target, key, JavaShape.Reads.HAS);
+      return has;
+    });
   }
 
   @Override public int size() {
-    return shape.at(target, () -> shape.rt.storeKeys(target).size());
+    return shape.at(target, () -> {
+      int size = shape.rt.storeKeys(target).size();
+      shape.noted(target, null, JavaShape.Reads.SIZE);
+      return size;
+    });
   }
 
   @Override public V put(K key, V value) {

@@ -1,5 +1,6 @@
 package j2act;
 
+import static j2act.Reactive.createSignal;
 import static j2act.Reactive.createStore;
 import static j2act.Reactive.useSharedStore;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -119,7 +120,18 @@ class SharedPermissionsTest {
       return () -> T.page("c", T.div(
         T.each(chat.messages.get().stream().map(Message::getId).collect(Collectors.toList()),
           id -> new MessageRow(id).withKey(id)),
-        T.span("count:" + chat.messages.get().size() + ";")));
+        new Count()));
+    }
+  }
+
+  /**
+   * How many messages, in a region of its own, as an enhanced build cuts a text child: a size read where the rows are
+   * would make a click in one wait for any post, as how many there are may decide what shows.
+   */
+  static final class Count extends LiveComponent {
+    @Override protected View setup() {
+      Chat chat = useSharedStore(Chat.class, "room");
+      return () -> T.span("count:" + chat.messages.get().size() + ";");
     }
   }
 
@@ -192,6 +204,41 @@ class SharedPermissionsTest {
       assertEquals(Arrays.asList(1L, 2L), ids(chat), "nothing was deleted");
       Harness.eventually(() -> alice.conn.since(0, m -> "patch".equals(m.get("type"))).size() >= 2,
         "the page catches up: both delete buttons go");
+    }
+  }
+
+  @SharedScoped
+  public static class Grants extends Store {
+    final Stored<java.util.Map<String, String>> permissions = createStore(new java.util.LinkedHashMap<>(
+      java.util.Map.of("alice", "admin")));
+    final Signal<Integer> resets = createSignal(0);
+  }
+
+  /** The button shows while the page's user has a key in the map: asking whether it is there decides it. */
+  static final class GrantsPage extends LiveComponent {
+    @Override protected View setup() {
+      Grants grants = useSharedStore(Grants.class, "room");
+      String user = Reactive.auth().name();
+      return () -> T.page("g", T.div(grants.permissions.get().containsKey(user)
+        ? T.button("reset").onClick(e -> grants.resets.update(n -> n + 1)) : T.span("no reset")));
+    }
+  }
+
+  /** A button that shows because a map has a key is refused once the key went, as one read with get(...) is. */
+  @Test
+  void aClickFromBeforeAKeyWentIsRefused() throws Exception {
+    try (Harness h = BrowserStoreTest.harness(GrantsPage::new)) {
+      BrowserStoreTest.Page alice = open(h, "alice");
+      assertTrue(alice.html.contains("reset"), alice.html);
+      Grants grants = h.engine.sharedStore(Grants.class, "room");
+      CountDownLatch release = block(h, alice);
+      String click = clickWithoutWaiting(alice, "reset");
+      grants.permissions.update(map -> map.remove("alice"));
+      Harness.eventually(() -> !grants.permissions.get().containsKey("alice"), "the store has it");
+      published(h);
+      release.countDown();
+      assertFalse(ran(alice, click), "the click waited for the page to catch up, and its button was gone");
+      assertEquals(0, grants.resets.get().intValue(), "nothing ran");
     }
   }
 

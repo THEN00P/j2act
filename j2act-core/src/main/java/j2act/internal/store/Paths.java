@@ -156,6 +156,7 @@ public final class Paths {
       return MISSING;
     }
     if (at instanceof Set) {
+      // A member is there, true, or not, MISSING, as a map's key is.
       Set<?> set = (Set<?>) at;
       if (set.contains(key)) {
         return true;
@@ -166,7 +167,7 @@ public final class Paths {
           return true;
         }
       }
-      return false;
+      return MISSING;
     }
     if (at instanceof List) {
       return MISSING;

@@ -50,13 +50,17 @@ public final class JavaShape implements StoreShape {
 
   /**
    * Told of each tracked read by what it read (ADR 0037): an element of a list or a map that is an object, which a
-   * reader needs to be there; one value, a field, a scalar element or whether a set holds something; or a whole
-   * object, as a reader of a class that does not track its fields reads it.
+   * reader needs to be there; one value, a field, a scalar element or whether a set holds something; a whole object,
+   * as a reader of a class that does not track its fields reads it; whether a map or a set holds a key, by asking or
+   * by walking it; or how many a list, a map or a set holds. Every read of a view says which: ViewReadsTest fails for
+   * one that says nothing.
    */
   public interface Reads {
     int ELEMENT = 1;
     int VALUE = 2;
     int WHOLE = 3;
+    int HAS = 4;
+    int SIZE = 5;
 
     void read(StoreTarget target, Object key, int kind);
   }
@@ -71,6 +75,13 @@ public final class JavaShape implements StoreShape {
   void noted(StoreTarget target, Object key, Object value, boolean element) {
     if (reads != null && rt.getObserver() != null) {
       reads.read(target, key, element && value instanceof StoreView ? Reads.ELEMENT : Reads.VALUE);
+    }
+  }
+
+  /** A tracked read of key in target, of this kind; null key for the whole of target, as its size. */
+  void noted(StoreTarget target, Object key, int kind) {
+    if (reads != null && rt.getObserver() != null) {
+      reads.read(target, key, kind);
     }
   }
 

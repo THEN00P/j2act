@@ -40,9 +40,40 @@ public final class SetView<E> extends AbstractSet<E> implements StoreView {
   }
 
   @Override public int size() {
+    return shape.at(target, () -> {
+      int size = shape.rt.storeKeys(target).size();
+      shape.noted(target, null, JavaShape.Reads.SIZE);
+      return size;
+    });
+  }
+
+  /** As many as it holds, without saying so to a check of what a page rendered: a copy or a walk reads its members. */
+  private int length() {
     return shape.at(target, () -> shape.rt.storeKeys(target).size());
   }
 
+  @Override public Object[] toArray() {
+    return new java.util.ArrayList<>(quiet()).toArray();
+  }
+
+  @Override public <T> T[] toArray(T[] a) {
+    return new java.util.ArrayList<>(quiet()).toArray(a);
+  }
+
+  /** This set, as what copies or walks it sees it: every member it holds read, its size not. */
+  private java.util.Collection<E> quiet() {
+    return new java.util.AbstractCollection<E>() {
+      @Override public Iterator<E> iterator() {
+        return SetView.this.iterator();
+      }
+
+      @Override public int size() {
+        return length();
+      }
+    };
+  }
+
+  /** Walking it reads each member it holds: a member that goes is a change to what was walked. */
   @Override public Iterator<E> iterator() {
     List<Object> keys = shape.at(target, () -> shape.rt.storeKeys(target));
     Iterator<Object> it = keys.iterator();
@@ -55,6 +86,7 @@ public final class SetView<E> extends AbstractSet<E> implements StoreView {
 
       @Override @SuppressWarnings("unchecked") public E next() {
         last = it.next();
+        shape.noted(target, last, JavaShape.Reads.HAS);
         return (E) last;
       }
 

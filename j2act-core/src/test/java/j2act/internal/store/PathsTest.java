@@ -95,7 +95,7 @@ class PathsTest {
     Object[] member = overTheWire(Paths.steps(members, new Object[] {3}), 1);
     assertEquals(true, Paths.at(members, member, 1));
     members.remove(3);
-    assertEquals(false, Paths.at(members, member, 1));
+    assertEquals(Paths.MISSING, Paths.at(members, member, 1), "a member that went is not there, as a map's key");
   }
 
   @Test

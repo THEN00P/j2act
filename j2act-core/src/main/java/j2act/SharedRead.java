@@ -76,11 +76,20 @@ final class SharedRead {
     }
     Object was = steps[steps.length - 1];
     Object is = Paths.at(value, steps, steps.length - 1);
-    if (kind == JavaShape.Reads.ELEMENT) {
-      // An element is there or not: what changed inside it, a read inside its region says.
+    if (kind == JavaShape.Reads.ELEMENT || kind == JavaShape.Reads.HAS) {
+      // An element or a key is there or not: what changed inside an element, a read inside its region says.
       return (was == Paths.MISSING) == (is == Paths.MISSING);
     }
+    if (kind == JavaShape.Reads.SIZE) {
+      return sizeOf(was) == sizeOf(is);
+    }
     return Paths.same(is, was);
+  }
+
+  /** How many a list, a map or a set holds; -1 for anything else, or nothing there. */
+  private static int sizeOf(Object part) {
+    return part instanceof java.util.Collection ? ((java.util.Collection<?>) part).size()
+      : part instanceof java.util.Map ? ((java.util.Map<?, ?>) part).size() : -1;
   }
 
   /**
