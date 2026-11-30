@@ -36,6 +36,8 @@ class ClusterTest {
     final ExecutorService pool = Executors.newCachedThreadPool();
     /** Servers cut off, as by a crash: nothing they send arrives, and nothing reaches them. */
     final java.util.Set<String> cut = ConcurrentHashMap.newKeySet();
+    /** While set, frames wait for it on their way, in order: what both ends send meanwhile crosses. */
+    volatile java.util.concurrent.CountDownLatch hold;
     /** What a frame to a server becomes on its way, as a test has it: unchanged unless set. */
     volatile java.util.function.BinaryOperator<String> rewrite = (to, frame) -> frame;
 
@@ -51,7 +53,11 @@ class ClusterTest {
       Connection back = new Connection() {
         @Override public void send(String message) {
           if (!cut.contains(from) && !cut.contains(node.url())) {
-            toLink.run(() -> link.onText(message));
+            java.util.concurrent.CountDownLatch h = hold;
+            toLink.run(() -> {
+              awaitHold(h);
+              link.onText(message);
+            });
           }
         }
 
@@ -63,7 +69,11 @@ class ClusterTest {
         @Override public void send(String frame) {
           if (!cut.contains(from) && !cut.contains(node.url())) {
             String arriving = rewrite.apply(node.url(), frame);
-            toTarget.run(() -> target.onMessage(back, arriving));
+            java.util.concurrent.CountDownLatch h = hold;
+            toTarget.run(() -> {
+              awaitHold(h);
+              target.onMessage(back, arriving);
+            });
           }
         }
 
@@ -72,6 +82,16 @@ class ClusterTest {
         }
       });
       link.hello();
+    }
+
+    private static void awaitHold(java.util.concurrent.CountDownLatch h) {
+      if (h != null) {
+        try {
+          h.await(10, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      }
     }
   }
 
@@ -525,6 +545,70 @@ class ClusterTest {
       Raw parts = new Raw();
       a.engine.onMessage(parts, Json.object("peer", "part", "id", "1", "i", "0", "n", "10000", "text", "x"));
       Harness.eventually(() -> parts.closed, "parts before the handshake close the link");
+    }
+  }
+
+  /**
+   * Two servers that connect to each other at once have two links between them, one opened by each: both ends keep the
+   * same one, so a link stays up and neither counts the other as down.
+   */
+  @Test
+  void twoServersThatConnectAtOnceKeepOneLink() throws Exception {
+    java.util.concurrent.CountDownLatch hold = new java.util.concurrent.CountDownLatch(1);
+    wires.hold = hold;
+    try (Harness a = server("http://a"); Harness b = server("http://b")) {
+      Link fromA = a.engine.peers.link(Node.at("http://b"));
+      Link fromB = b.engine.peers.link(Node.at("http://a"));
+      // Both hellos are on their way before either handshake goes on.
+      wires.hold = null;
+      hold.countDown();
+      Harness.eventually(() -> fromA.gone || fromA.authed, "A's link settled");
+      Harness.eventually(() -> fromB.gone || fromB.authed, "B's link settled");
+      Thread.sleep(300);
+      Link aToB = a.engine.peers.link(Node.at("http://b"));
+      Link bToA = b.engine.peers.link(Node.at("http://a"));
+      Thread.sleep(300);
+      assertTrue(aToB.authed && !aToB.gone, "A has a link to B");
+      assertTrue(bToA.authed && !bToA.gone, "B has a link to A");
+      assertTrue(aToB == a.engine.peers.link(Node.at("http://b")) && bToA == b.engine.peers.link(Node.at("http://a")),
+        "and it stays the one");
+      assertTrue(aToB.outbound != bToA.outbound, "the two ends of one connection");
+      assertTrue(a.engine.peers.live().contains(Node.at("http://b")) && b.engine.peers.live().contains(Node.at("http://a")),
+        "neither counts the other as down");
+    } finally {
+      hold.countDown();
+    }
+  }
+
+  /**
+   * A stub's value goes pending when its link to the holder goes; the holder's state at the very revision it had, as
+   * a resubscription answers when nothing changed meanwhile, ends that.
+   */
+  @Test
+  void aValuePendingForALostLinkTakesTheSameRevisionBack() {
+    try (Harness a = server("http://a")) {
+      BrowserStoreTest.Page page = new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      Tab tab = a.engine.tab(page.tab);
+      Object[] read = new Object[3];
+      tab.host.hop(() -> {
+        Feed feed = new Feed(tab.host, () -> { });
+        Published.State had = new Published.State(true, "v", false, null, false, 5);
+        feed.accept(had);
+        feed.stale();
+        try {
+          read[0] = feed.read();
+          feed.accept(new Published.State(true, "v", false, null, false, 5));
+          read[1] = feed.read();
+          // An older one, late, still changes nothing.
+          feed.accept(new Published.State(true, "old", false, null, false, 4));
+          read[2] = feed.read();
+        } catch (Exception e) {
+          throw new IllegalStateException(e);
+        }
+      });
+      assertTrue(read[0] instanceof java.util.concurrent.CompletableFuture, "pending while the link is gone");
+      assertEquals("v", read[1], "the same revision, said again, ends it");
+      assertEquals("v", read[2]);
     }
   }
 

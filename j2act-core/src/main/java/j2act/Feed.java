@@ -21,6 +21,11 @@ final class Feed {
   private Published.State state;
   /** The revision of that state, so an older one arriving late changes nothing. */
   private long revision = -1;
+  /**
+   * Pending since its link to the source went (stale), not by the source's word: the source's state at the very
+   * revision this has ends that, as a resubscription answers when nothing changed meanwhile.
+   */
+  private boolean staleHere;
   /** What a read gets while the source is pending, completed when its next state comes. */
   private CompletableFuture<Object> waiting;
   /** The version the last read saw. */
@@ -76,7 +81,15 @@ final class Feed {
 
   /** A state the source published; one older than what this has changes nothing. */
   void accept(Published.State next) {
-    if (state != null && next.revision <= revision) {
+    if (state != null && (next.revision < revision || next.revision == revision && !staleHere)) {
+      return;
+    }
+    boolean again = state != null && next.revision == revision;
+    staleHere = false;
+    if (again) {
+      // The state it had, said again: the history up to it still holds.
+      state = next;
+      settle();
       return;
     }
     if (state != null && next.changes != null && next.changesFrom == revision && !state.pending) {
@@ -167,6 +180,7 @@ final class Feed {
       return;
     }
     state = new Published.State(s.hasValue, s.value, true, s.error, s.failed, s.revision);
+    staleHere = true;
     if (waiting == null) {
       rt.write(version, ++versions);
     }
@@ -175,6 +189,7 @@ final class Feed {
   /** The source started anew and numbers its revisions from the start again: its next state is taken. */
   void restart() {
     revision = -1;
+    staleHere = false;
     history.clear();
   }
 

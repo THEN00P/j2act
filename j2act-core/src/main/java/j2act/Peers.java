@@ -209,23 +209,45 @@ final class Peers {
     }
   }
 
-  /** An inbound link proved itself: it is the link to its server from now on. */
+  /**
+   * A link proved itself: it is the link to its server from now on, unless another to the same server is up. Two
+   * servers that connect to each other at once each have two, one opened by each; both ends keep the one opened by the
+   * server whose URL sorts first, so they keep the same one, and the other goes.
+   */
   void authenticated(Link link) {
     if (link.node.equals(self)) {
       // The two ends of the loopback: neither is a link to another server.
       return;
     }
     down.remove(link.node.url());
-    Link previous = links.put(link.node.url(), link);
-    if (previous != null && previous != link) {
-      previous.close();
+    Link loser;
+    synchronized (links) {
+      Link previous = links.get(link.node.url());
+      if (previous == null || previous == link || previous.gone || previous.outbound == link.outbound
+          || preferred(link)) {
+        links.put(link.node.url(), link);
+        loser = previous == link ? null : previous;
+      } else {
+        loser = link;
+      }
     }
+    if (loser != null) {
+      loser.superseded = true;
+      loser.close();
+    }
+  }
+
+  /** Whether link is the one of two crossed links both ends keep: the one opened by the server whose URL sorts first. */
+  private boolean preferred(Link link) {
+    String opener = link.outbound ? self.url() : link.node.url();
+    String other = link.outbound ? link.node.url() : self.url();
+    return opener.compareTo(other) < 0;
   }
 
   void lost(Link link) {
     if (link.node != null) {
       links.remove(link.node.url(), link);
-      if (!link.node.equals(self) && !closed) {
+      if (!link.node.equals(self) && !closed && !link.superseded) {
         down.put(link.node.url(), System.currentTimeMillis());
       }
     }

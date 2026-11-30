@@ -19,6 +19,8 @@ final class Link {
   /** The server at the other end; for a link that came in, known once it said hello. */
   volatile Node node;
   final boolean outbound;
+  /** Closed for another link to the same server, which stays: its server is not down for it (Peers.authenticated). */
+  volatile boolean superseded;
   private volatile Peers.Socket socket;
   volatile boolean authed;
   volatile boolean gone;
