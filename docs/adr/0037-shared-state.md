@@ -94,6 +94,19 @@ A page whose tab is hidden, or which lost its socket, is skipped by the graphs i
 
 A server that stops (`leaveCluster()`, which Spring calls before its web server stops and `close()` calls otherwise) hands each store it holds to another server that answers: the lease goes over (`SharedLeases.handOver`), and the store's plain values go as JSON beside its Retained State, with its generation, its revision number and the batches it applied, each with how it went: one that comes again there is answered as it was here, a failure as a failure. A server that does not take it gives the lease back, and the next one is asked. Batches that reach it after it froze are answered as moved and sent again where it went; its readers hear where and go on there. A crash still loses what was not saved.
 
+What a held store has, and how each part reaches the server that holds it next, as it is handed over and after a crash. Everything a hand-off carries is one object, `SharedHub.Handed`, written whole and read whole; `HandedTest` fails for a field the message does not carry. A part held anywhere else must have a row here.
+
+| Part | Handed over | After a crash |
+|---|---|---|
+| Its key, or a browser's id, storage, principal and auth | in `Handed` | from the lookup or the open that starts it there |
+| Plain values, Retained State | in `Handed` | Retained State as last saved; plain values start anew |
+| Generation, revision | in `Handed`: the same instance, revisions go on | a new generation: stubs start over, and their unanswered batches fail as unknown |
+| Batches applied, with how each went | in `Handed`, answered there as here | not needed: a batch is for one generation |
+| The lease | `handOver`, epoch fenced | taken once it lapsed, epoch fenced |
+| What reads it and what holds it on other servers | each stub hears `moved` and opens and subscribes again | each stub finds the link gone or the store `gone`, asks the lease and opens again |
+| Batches in flight | answered as moved, sent again where it went | fail as unknown past `callTimeout`, or at once with the new generation |
+| What is computed from its values | computes again | computes again |
+
 ## Security
 
 The graph is the boundary between users. A tab's graph holds one tab under one user: its component state, tab stores and field values, including what someone typed into a password field, live there and nowhere else. A shared store's graph holds no user at all, and its code cannot read `user`, a tab store or anything else that differs between readers. So a render can only ever run as the user of the tab it belongs to, and nothing private enters a shared store unless the application's own code writes it there. This is stricter than ADR 0033's one graph per browser, where code that runs later has to say which tab it belongs to (`Tracking.in`).

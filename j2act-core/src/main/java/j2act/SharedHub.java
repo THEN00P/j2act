@@ -36,21 +36,80 @@ final class SharedHub {
    */
   final java.util.Set<Tab> tabs = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-  /** What a store has as it moves from a server that stops (ADR 0037). */
+  /**
+   * All that moves with a store from a server that stops to the one that takes it (ADR 0037), in one message: the
+   * server that stops writes it whole and the one that takes it reads it whole, so nothing is handed over piece by
+   * piece. A field added here travels with it; HandedTest fails for one the message does not carry.
+   */
   static final class Handed {
+    /** The store's class, or BROWSER for a browser's hub. */
+    final String type;
+    /** The store's key as JSON, null for the application's; or the browser's id. */
+    final String key;
+    /** The class the key is read back as; null for the application's and a browser's. */
+    final String keyType;
+    /** A browser's: where its Retained State is kept, who it is bound to, and its auth as JSON; else null. */
+    final String storage;
+    final String principal;
+    final String auth;
+    /** The store's generation: the same instance to the servers that read it, so their stubs go on with it. */
     final String generation;
     /** The last revision it published there: here it goes on from the next. */
     final long revision;
     /** Its plain values as JSON, by address. */
     final java.util.Map<String, String> values;
+    /** Its Retained State, by name. */
     final java.util.Map<String, String> retained;
+    /**
+     * The batches it applied there, by id, each with the error of the write that threw or null: one that comes again
+     * is answered here as it was there, and not applied again.
+     */
+    final java.util.Map<String, String> applied;
 
-    Handed(String generation, long revision, java.util.Map<String, String> values,
-        java.util.Map<String, String> retained) {
+    static final String BROWSER = "browser";
+
+    Handed(String type, String key, String keyType, String storage, String principal, String auth, String generation,
+        long revision, java.util.Map<String, String> values, java.util.Map<String, String> retained,
+        java.util.Map<String, String> applied) {
+      this.type = type;
+      this.key = key;
+      this.keyType = keyType;
+      this.storage = storage;
+      this.principal = principal;
+      this.auth = auth;
       this.generation = generation;
       this.revision = revision;
       this.values = values;
       this.retained = retained;
+      this.applied = applied;
+    }
+
+    boolean browser() {
+      return BROWSER.equals(type);
+    }
+
+    /** The take message, as JSON values: the lease's epoch and expiry go beside it once a server is chosen. */
+    java.util.Map<String, Object> wire() {
+      return Peers.message("take", "type", type, "key", key, "keyType", keyType, "storage", storage, "principal",
+        principal, "auth", auth, "gen", generation, "revision", revision, "values", values, "retained", retained,
+        "applied", applied);
+    }
+
+    /** What wire() wrote, read back. */
+    @SuppressWarnings("unchecked")
+    static Handed read(java.util.Map<String, Object> m) {
+      return new Handed((String) m.get("type"), (String) m.get("key"), (String) m.get("keyType"),
+        (String) m.get("storage"), (String) m.get("principal"), (String) m.get("auth"), (String) m.get("gen"),
+        ((Number) m.get("revision")).longValue(), strings(m.get("values")),
+        new java.util.concurrent.ConcurrentHashMap<>(strings(m.get("retained"))), strings(m.get("applied")));
+    }
+
+    /** A JSON object of strings or nulls, in its order. */
+    @SuppressWarnings("unchecked")
+    private static java.util.Map<String, String> strings(Object json) {
+      java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+      ((java.util.Map<String, Object>) json).forEach((k, v) -> out.put(k, (String) v));
+      return out;
     }
   }
 

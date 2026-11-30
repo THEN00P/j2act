@@ -502,7 +502,7 @@ final class Remote {
     for (Reader reader : o.readers.values()) {
       host.published().forget(reader);
     }
-    Map<String, Object> values = new LinkedHashMap<>();
+    Map<String, String> values = new LinkedHashMap<>();
     for (Cell cell : hub.cells.values()) {
       Object value;
       if (cell.disposed || cell.owner == null || cell.owner.store == null) {
@@ -523,28 +523,25 @@ final class Remote {
           + " JSON, so it starts from its initial value on the server the store moves to", e);
       }
     }
-    Map<String, Object> retained = new LinkedHashMap<>(hub.snapshot.values());
+    Map<String, String> applied = new LinkedHashMap<>();
+    o.applied.forEach((id, a) -> applied.put(id, a.error));
     SharedHub e = o.entry;
-    Map<String, Object> m;
+    SharedHub.Handed handed;
     if (e.browser != null) {
       String principal;
       synchronized (e.browser) {
         principal = e.browser.principal;
       }
-      m = Peers.message("take", "store", o.store, "type", "browser", "key", e.browser.id, "storage",
-        e.browser.storageId, "principal", principal, "auth", authJson(hub.currentAuth()), "gen", e.generation,
-        "revision", host.published().revision);
+      handed = new SharedHub.Handed(SharedHub.Handed.BROWSER, e.browser.id, null, e.browser.storageId, principal,
+        authJson(hub.currentAuth()), e.generation, host.published().revision, values,
+        new LinkedHashMap<>(hub.snapshot.values()), applied);
     } else {
-      m = Peers.message("take", "store", o.store, "type", e.type.getName(), "key",
-        e.key == Store.APPLICATION ? null : engine.json.write(e.key), "keyType",
-        e.key == Store.APPLICATION ? null : e.key.getClass().getName(), "gen", e.generation, "revision",
-        host.published().revision);
+      handed = new SharedHub.Handed(e.type.getName(), e.key == Store.APPLICATION ? null : engine.json.write(e.key),
+        e.key == Store.APPLICATION ? null : e.key.getClass().getName(), null, null, null, e.generation,
+        host.published().revision, values, new LinkedHashMap<>(hub.snapshot.values()), applied);
     }
-    m.put("values", values);
-    m.put("retained", retained);
-    List<Object> applied = new ArrayList<>(o.applied.size());
-    o.applied.forEach((id, a) -> applied.add(java.util.Arrays.asList(id, a.error)));
-    m.put("applied", applied);
+    Map<String, Object> m = handed.wire();
+    m.put("store", o.store);
     return m;
   }
 
@@ -559,28 +556,11 @@ final class Remote {
   }
 
   /** Another server stops and hands this one a store it held, with its values (ADR 0037). */
-  @SuppressWarnings("unchecked")
   private void take(Link link, Map<String, Object> m) {
     try {
       SharedLeases.Lease lease = new SharedLeases.Lease((String) m.get("store"), peers.self,
         ((Number) m.get("epoch")).longValue(), ((Number) m.get("expires")).longValue());
-      Map<String, String> values = new LinkedHashMap<>();
-      ((Map<String, Object>) m.get("values")).forEach((k, v) -> values.put(k, (String) v));
-      Map<String, String> retained = new java.util.concurrent.ConcurrentHashMap<>();
-      ((Map<String, Object>) m.get("retained")).forEach((k, v) -> retained.put(k, (String) v));
-      Map<String, String> applied = new LinkedHashMap<>();
-      for (Object a : (List<Object>) m.get("applied")) {
-        applied.put((String) ((List<Object>) a).get(0), (String) ((List<Object>) a).get(1));
-      }
-      SharedHub.Handed handed = new SharedHub.Handed((String) m.get("gen"), ((Number) m.get("revision")).longValue(),
-        values, retained);
-      if ("browser".equals(m.get("type"))) {
-        engine.takeBrowser(lease, (String) m.get("key"), (String) m.get("storage"), (String) m.get("principal"),
-          authOf(m.get("auth")), handed, applied);
-      } else {
-        engine.takeShared(lease, (String) m.get("type"), (String) m.get("key"), (String) m.get("keyType"), handed,
-          applied);
-      }
+      engine.take(lease, SharedHub.Handed.read(m));
       link.send(Peers.answer(m, "ok", true));
     } catch (RuntimeException e) {
       engine.log(System.Logger.Level.WARNING, "a store another server handed this one could not start here", e);

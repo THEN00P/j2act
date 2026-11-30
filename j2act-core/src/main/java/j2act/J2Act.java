@@ -484,20 +484,29 @@ public final class J2Act implements AutoCloseable {
     }
   }
 
+  /** A store another server held and handed this one as it stopped (ADR 0037), with all it had there. */
+  void take(j2act.cluster.SharedLeases.Lease lease, SharedHub.Handed handed) {
+    if (handed.browser()) {
+      takeBrowser(lease, handed);
+    } else {
+      takeShared(lease, handed);
+    }
+  }
+
   /**
    * A browser's stores another server held and handed this one as it stopped (ADR 0037): they go on here with their
    * plain values and Retained State, each made when one of its tabs asks for it again.
    */
-  void takeBrowser(j2act.cluster.SharedLeases.Lease lease, String browserId, String storageId, String principal,
-      AuthCtx auth, SharedHub.Handed handed, java.util.Map<String, String> applied) {
+  private void takeBrowser(j2act.cluster.SharedLeases.Lease lease, SharedHub.Handed handed) {
+    String browserId = handed.key;
     String storeId = lease.store;
     synchronized (BROWSER_LOCKS[Math.floorMod(browserId.hashCode(), BROWSER_LOCKS.length)]) {
       if (peers.remote.owned(storeId) != null) {
         throw new IllegalStateException("this server holds that browser's stores already");
       }
       Tab hub = new Tab(this, new ReactiveHost(this), "browser:" + newSecret(9), newSecret(18), Exchange.empty(), "/");
-      hub.presetAuth(auth);
-      Browser browser = new Browser(this, null, browserId, storageId, hub, principal);
+      hub.presetAuth(Remote.authOf(handed.auth));
+      Browser browser = new Browser(this, null, browserId, handed.storage, hub, handed.principal);
       hub.hubFor = browser;
       hub.snapshot.restore(new ConcurrentHashMap<>(handed.retained));
       // Its stores are made when a tab asks for them again: each takes its values from here then.
@@ -508,7 +517,7 @@ public final class J2Act implements AutoCloseable {
       if (here == null) {
         browsers.put(browserId, browser);
       }
-      peers.remote.own(storeId, browser.cluster, lease, applied);
+      peers.remote.own(storeId, browser.cluster, lease, handed.applied);
     }
   }
 
@@ -923,8 +932,10 @@ public final class J2Act implements AutoCloseable {
    * the servers that read it, with its plain values and its Retained State, and its revisions numbered on from there.
    */
   @SuppressWarnings("unchecked")
-  void takeShared(j2act.cluster.SharedLeases.Lease lease, String typeName, String keyJson, String keyType,
-      SharedHub.Handed handed, java.util.Map<String, String> applied) {
+  private void takeShared(j2act.cluster.SharedLeases.Lease lease, SharedHub.Handed handed) {
+    String typeName = handed.type;
+    String keyJson = handed.key;
+    String keyType = handed.keyType;
     Class<? extends Store> type;
     Object key;
     try {
@@ -947,7 +958,7 @@ public final class J2Act implements AutoCloseable {
       if (here == null) {
         shared.put(new SharedId(type, key), entry);
       }
-      peers.remote.own(id, entry, lease, applied);
+      peers.remote.own(id, entry, lease, handed.applied);
     }
   }
 
