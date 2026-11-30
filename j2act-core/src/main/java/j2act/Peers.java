@@ -152,7 +152,10 @@ final class Peers {
   Set<Node> live() {
     Set<Node> all = new LinkedHashSet<>();
     for (Node node : members) {
-      if (!down.containsKey(node.url())) {
+      // Up while a link to it is, whatever a link that went said: of two links crossing, the one that goes can tell
+      // after the one that stays proved itself.
+      Link link = links.get(node.url());
+      if (!down.containsKey(node.url()) || link != null && link.authed && !link.gone) {
         all.add(node);
       }
     }

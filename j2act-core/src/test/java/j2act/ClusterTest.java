@@ -970,6 +970,53 @@ class ClusterTest {
     }
   }
 
+  /** The same page with its row function as the enhancer leaves one that captures: a bridge kept by what it holds. */
+  static final class BridgedRowsPage extends LiveComponent {
+    @Override protected View setup() {
+      Room room = useSharedStore(Room.class, "lobby");
+      String held = "held";
+      return () -> {
+        // A new row function on every run of the view, as a capturing lambda is: its rows are kept by what it holds.
+        java.util.function.Function<Message, DomContent> row =
+          (java.util.function.Function<Message, DomContent> & j2act.internal.regions.Regions.Bridged) m ->
+            j2act.internal.regions.Regions.row(new Object[] {held, m}, () -> {
+              if (Tab.current().engine == countOn) {
+                ROWS.incrementAndGet();
+              }
+              return T.div(T.span(held + ":" + m.getText()));
+            });
+        return T.page("r", T.div(KeyedListTest.keyed(room.messages.get(), Message::getId, row)),
+          T.span("posts:" + room.posts.get() + ";"));
+      };
+    }
+  }
+
+  /** The same, with rows the enhancer's bridge keeps: a row the stopped run made is kept as the bridge finds it. */
+  @Test
+  void bridgedRowsOnAStubsServerRunOnceAsThePageLoads() {
+    FlakyLeases leases = new FlakyLeases();
+    try (Harness a = server("http://a", c -> c.leases(leases), BridgedRowsPage::new);
+         Harness b = server("http://b", c -> c.leases(leases), BridgedRowsPage::new)) {
+      new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      Room room = a.engine.sharedStore(Room.class, "lobby");
+      for (int i = 1; i <= 3; i++) {
+        room.post("m" + i);
+      }
+      Harness.eventually(() -> room.messages.get().size() == 3, "the room has its lines");
+      ROWS.set(0);
+      countOn = b.engine;
+      BrowserStoreTest.Page bob = new BrowserStoreTest.Page(b.engine, "/", Exchange.empty()).connect();
+      Harness.eventually(() -> bob.html.contains("held:m3")
+        || !bob.conn.since(0, m -> m.toString().contains("held:m3")).isEmpty(), "Bob's page shows the lines");
+      try {
+        Thread.sleep(500);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      assertEquals(3, ROWS.get(), "one run of each row as the page loads");
+    }
+  }
+
   /** Keys that write alike, as 1 and 1L, are other stores in a cluster too, as they are on one server. */
   @Test
   void keysThatWriteAlikeAreOtherStoresInACluster() {
