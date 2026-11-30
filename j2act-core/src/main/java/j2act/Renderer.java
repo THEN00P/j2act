@@ -485,7 +485,8 @@ final class Renderer {
           now.add(s);
           continue;
         }
-        if (again != null) {
+        // Made anew only when another scope shows it: a row never shown, as one a run that stopped made, is placed.
+        if (again != null && row.shownIn != null) {
           row = again.get();
         }
         String local = "/k" + row.listKey + "@" + RegionTag.class.getName();
@@ -855,7 +856,9 @@ final class Renderer {
       Scope was = kept.shownIn;
       java.util.function.Supplier<RegionTag> again = kept.again;
       kept.again = null;
-      if (was == null || was.disposed || was.parent != parent || !local.equals(was.localPath)
+      if (was == null) {
+        // Never shown, as a row a run that stopped made: it is placed as it is.
+      } else if (was.disposed || was.parent != parent || !local.equals(was.localPath)
           || !(was.instance instanceof CutTag) || ((CutTag) was.instance).node != kept.node
           || parent.children.containsKey(was.address)) {
         component = again.get();

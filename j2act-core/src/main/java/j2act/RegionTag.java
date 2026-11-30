@@ -59,7 +59,9 @@ final class RegionTag extends CutTag {
         RegionTag r = (RegionTag) cut;
         if (r.rowArgs == null) {
           others.add(r);
-        } else if (r.placed && r.node != null && !tab.rt.isDisposed(r.node)) {
+        } else if (r.node != null && !tab.rt.isDisposed(r.node)) {
+          // Placed, or made by a run that stopped before anything placed it, as for a value not come yet: what the
+          // last run made goes only after this one took what it keeps (Renderer.renderComponent).
           rows.computeIfAbsent(new RowKey(r.site, r.rowArgs), k -> new ArrayDeque<>()).add(r);
         }
       }
