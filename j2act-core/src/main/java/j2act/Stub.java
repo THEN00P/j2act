@@ -275,6 +275,14 @@ final class Stub {
     }
   }
 
+  /** A page here reset an errored(...) around the value at address, which failed to load: the holder loads it again. */
+  void retry(String address) {
+    Link l = link;
+    if (live && l != null) {
+      l.send(Peers.message("retry", "store", store, "gen", generation, "addr", address));
+    }
+  }
+
   /** Lane-only. Nothing here reads it any more. */
   void unsubscribe(String address) {
     if (subscribed.remove(address) && live) {

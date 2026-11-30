@@ -13,7 +13,8 @@ final class StubValueCell extends ValueCell implements Stub.Stubbed {
   private final Feed feed;
 
   static StubValueCell of(Tab tab, String address, Stub stub) {
-    Feed feed = new Feed(tab.host, () -> { });
+    // A reset errored(...) here loads it again where it lives.
+    Feed feed = new Feed(tab.host, () -> stub.retry(address));
     return new StubValueCell(tab, address, stub, feed);
   }
 

@@ -549,6 +549,9 @@ final class Remote {
       case "sub":
         subscribe(link, m);
         return;
+      case "retry":
+        retry(m);
+        return;
       case "unsub":
         unsubscribe(link, m);
         return;
@@ -634,6 +637,14 @@ final class Remote {
       }
     }
     o.holds.merge(link, 1, Integer::sum);
+    if (link.gone) {
+      // The link went while this open was on its way: what lost() let go of did not have this hold yet.
+      Integer holds = o.holds.remove(link);
+      for (int i = 0; holds != null && i < holds; i++) {
+        engine.letGoShared(o.entry);
+      }
+      return;
+    }
     link.send(Peers.answer(m, "ok", true, "gen", o.entry.generation, "epoch", o.lease.epoch, "principal", bound));
   }
 
@@ -834,6 +845,13 @@ final class Remote {
     Reader reader = o.readers.computeIfAbsent(link, l -> new Reader(o, l));
     ReactiveHost host = o.entry.hub.host;
     host.job(() -> {
+      if (link.gone) {
+        // Gone before this ran: lost() forgot what it read, and nothing is to read for it from now on.
+        if (o.readers.remove(link, reader)) {
+          host.published().forget(reader);
+        }
+        return;
+      }
       Cell cell = o.entry.cellAt(address);
       // A store moving sends nothing more: the server it moves to starts from what it had (ADR 0037).
       if (cell == null || o.moving) {
@@ -843,6 +861,30 @@ final class Remote {
       List<Published.Update> updates = new ArrayList<>();
       updates.add(new Published.Update(cell, first));
       reader.deliver(host, first.revision, updates);
+    });
+  }
+
+  /**
+   * A page on another server reset an errored(...) around a value of the store that failed to load: it loads again
+   * here, as a page's mirror on this server asks it to (Feed's retry), and what it gives goes out as a revision.
+   */
+  private void retry(Map<String, Object> m) {
+    Owned o = live(m);
+    if (o == null) {
+      return;
+    }
+    String address = (String) m.get("addr");
+    ReactiveHost host = o.entry.hub.host;
+    host.job(() -> {
+      Cell cell = o.entry.cellAt(address);
+      Tracking.in(o.entry.hub, null, () -> {
+        if (cell instanceof StoreCell && ((StoreCell) cell).deriveNode() != null) {
+          host.rt.refresh(((StoreCell) cell).deriveNode());
+        } else if (cell instanceof ValueCell) {
+          host.rt.refresh(((ValueCell) cell).node);
+        }
+        return null;
+      });
     });
   }
 

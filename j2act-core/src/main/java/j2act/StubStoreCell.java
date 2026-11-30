@@ -16,7 +16,8 @@ final class StubStoreCell extends StoreCell implements Stub.Stubbed {
   final StoreMirror.Copying copying;
 
   static StubStoreCell of(Tab tab, String address, Stub stub, java.lang.reflect.Type type, boolean optimistic) {
-    Feed feed = new Feed(tab.host, () -> { });
+    // A reset errored(...) here loads it again where it lives.
+    Feed feed = new Feed(tab.host, () -> stub.retry(address));
     return new StubStoreCell(tab, address, stub, feed, seed(type), optimistic,
       new StoreMirror.Copying(tab, address, feed));
   }

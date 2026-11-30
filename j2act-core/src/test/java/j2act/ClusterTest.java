@@ -118,6 +118,22 @@ class ClusterTest {
 
   @SharedScoped
   public static class Room extends Store {
+    /** While set, the room made this many-th waits for it to open, as one whose making takes a while. */
+    static volatile java.util.concurrent.CountDownLatch making;
+    static volatile int waitAt;
+    static final java.util.concurrent.atomic.AtomicInteger made = new java.util.concurrent.atomic.AtomicInteger();
+
+    public Room() {
+      java.util.concurrent.CountDownLatch m = making;
+      if (m != null && made.incrementAndGet() == waitAt) {
+        try {
+          m.await(10, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      }
+    }
+
     /** A value a lambda captures in a test. */
     static final class Lambda {
       final int step = 2;
@@ -178,13 +194,19 @@ class ClusterTest {
 
   /** A server of a and b, with the test's own settings of its cluster on top. */
   private Harness server(String url, java.util.function.Consumer<Cluster.Builder> settings) {
+    return server(url, settings, RoomPage::new);
+  }
+
+  /** The same, serving page. */
+  private Harness server(String url, java.util.function.Consumer<Cluster.Builder> settings,
+      java.util.function.Supplier<LiveComponent> page) {
     Cluster.Builder cluster = Cluster.builder()
       .self(url)
       .discovery(new StaticDiscovery("http://a", "http://b"))
       .secret("a shared secret for tests")
       .term(Duration.ofSeconds(2));
     settings.accept(cluster);
-    Harness h = new Harness(RoomPage::new, b -> b
+    Harness h = new Harness(page, b -> b
       .withReconnectGrace(Duration.ofMillis(300))
       .withJson(new FieldJson())
       .withCluster(cluster.build()));
@@ -701,6 +723,91 @@ class ClusterTest {
       assertEquals(1, holds.getAsInt(), "one hold for B's one stub");
       b.engine.onClose(bob.conn);
       Harness.eventually(() -> holds.getAsInt() == 0, "none once B's stub let go");
+    }
+  }
+
+  /**
+   * A link that goes while its open is still being made on the holder leaves no hold behind: the open that finishes
+   * after the link went gives its hold back, so the store can retire once nothing else holds it.
+   */
+  @Test
+  void anOpenThatFinishesAfterItsLinkWentLeavesNoHold() throws Exception {
+    FlakyLeases leases = new FlakyLeases();
+    java.util.concurrent.CountDownLatch making = new java.util.concurrent.CountDownLatch(1);
+    try (Harness a = server("http://a", c -> c.leases(leases)); Harness b = server("http://b", c -> c.leases(leases))) {
+      String id = a.engine.sharedId(Room.class, "lobby");
+      // A holds the lease, and has not made the room yet.
+      leases.acquire(id, a.engine.peers.self, Duration.ofSeconds(30));
+      Room.made.set(0);
+      // The first room made is B's stub's, the second A's own, which waits.
+      Room.waitAt = 2;
+      Room.making = making;
+      // Code on B looks it up, outside any page: B's stub opens it on A.
+      Thread looking = new Thread(() -> b.engine.sharedStore(Room.class, "lobby"));
+      looking.setDaemon(true);
+      looking.start();
+      Harness.eventually(() -> Room.made.get() >= 2, "A makes the room for B's open");
+      b.engine.peers.link(Node.at("http://a")).close();
+      Thread.sleep(200);
+      making.countDown();
+      Harness.eventually(() -> a.engine.peers.remote.owned(id) != null, "A holds the room");
+      Remote.Owned held = a.engine.peers.remote.owned(id);
+      Thread.sleep(1_500);
+      assertTrue(held.holds.keySet().stream().noneMatch(l -> l.gone), "no hold for a link that went: " + held.holds);
+      assertTrue(held.readers.keySet().stream().noneMatch(l -> l.gone), "nor a reader");
+    } finally {
+      Room.making = null;
+      making.countDown();
+    }
+  }
+
+  @SharedScoped
+  public static class Loads extends Store {
+    static final java.util.concurrent.atomic.AtomicInteger ATTEMPTS = new java.util.concurrent.atomic.AtomicInteger();
+    static volatile java.util.concurrent.CompletableFuture<String> landing;
+    private static final AsyncSupplier<String> LOAD = () -> {
+      ATTEMPTS.incrementAndGet();
+      return landing;
+    };
+    final Memo<String> value = Reactive.createMemo(LOAD);
+  }
+
+  static final class RetriesLoad extends LiveComponent {
+    @Override protected View setup() {
+      Loads loads = useSharedStore(Loads.class, "loads");
+      return () -> T.page("l", T.div(
+        Reactive.errored(() -> T.span("value:" + loads.value.get() + ";"))
+          .withFallback((e, reset) -> T.button("again").onClick(click -> reset.run()))));
+    }
+  }
+
+  /**
+   * A reset errored(...) on a server with a stub of the store loads it again where the store lives, as it does on the
+   * server holding it: the holder runs the load, and its value reaches the page.
+   */
+  @Test
+  void aResetOnAStubsServerLoadsAgainOnTheHolder() {
+    FlakyLeases leases = new FlakyLeases();
+    Loads.ATTEMPTS.set(0);
+    Loads.landing = java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("fails on purpose"));
+    try (Harness a = server("http://a", c -> c.leases(leases), RetriesLoad::new);
+         Harness b = server("http://b", c -> c.leases(leases), RetriesLoad::new)) {
+      new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      BrowserStoreTest.Page bob = new BrowserStoreTest.Page(b.engine, "/", Exchange.empty()).connect();
+      assertTrue(a.engine.peers.remote.owned(a.engine.sharedId(Loads.class, "loads")) != null, "A holds it");
+      Harness.eventually(() -> bob.html.contains(">again<")
+        || !bob.conn.since(0, m -> "patch".equals(m.get("type")) && m.get("html").contains(">again<")).isEmpty(),
+        "Bob's page shows the failure");
+      int attempts = Loads.ATTEMPTS.get();
+      Loads.landing = java.util.concurrent.CompletableFuture.completedFuture("there");
+      List<Map<String, String>> shown = bob.conn.since(0, m -> "patch".equals(m.get("type"))
+        && m.get("html").contains(">again<"));
+      String html = shown.isEmpty() ? bob.html : shown.get(shown.size() - 1).get("html");
+      int from = bob.conn.size();
+      bob.engine.onMessage(bob.conn, Json.object("type", "event", "id", "again", "handler",
+        Harness.clickOn(html, "again"), "value", ""));
+      Harness.eventually(() -> Loads.ATTEMPTS.get() > attempts, "the holder loads it again");
+      bob.awaitPatch(from, "value:there;");
     }
   }
 
