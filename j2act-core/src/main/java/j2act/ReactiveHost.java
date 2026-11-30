@@ -333,10 +333,20 @@ final class ReactiveHost {
     if (isStoreHost()) {
       // Each completion runs on its target's lane, so two can count down at once.
       java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(batches.size());
+      java.util.Queue<CompletableFuture<Void>> remote = new java.util.concurrent.ConcurrentLinkedQueue<>();
       for (Batch batch : batches) {
-        batch.to.applyBatch(this, batch.writes, () -> {
+        batch.to.applyBatch(this, batch.writes, sent -> {
+          if (sent != null) {
+            // A stub sent them on to the server holding its store: done waits for that server too (ADR 0037).
+            remote.add(sent);
+          }
           if (left.decrementAndGet() == 0 && done != null) {
-            job(() -> done.accept(null));
+            if (remote.isEmpty()) {
+              job(() -> done.accept(null));
+            } else {
+              CompletableFuture.allOf(remote.toArray(new CompletableFuture<?>[0]))
+                .whenComplete((v, e) -> job(() -> done.accept(e)));
+            }
           }
         });
       }
@@ -401,23 +411,32 @@ final class ReactiveHost {
    * Applies writes from another graph in one job, in their order, so that they are one revision; then runs done, after
    * that revision went out. From any thread.
    */
-  void applyBatch(ReactiveHost from, List<Runnable> writes, Runnable done) {
-    job(() -> {
-      Tab owner = tab;
-      if (owner == null || owner.disposed) {
-        return;
-      }
-      writing = from;
-      Tracking.in(owner, null, () -> {
-        for (Runnable write : writes) {
-          runQuietly(write);
+  void applyBatch(ReactiveHost from, List<Runnable> writes,
+      java.util.function.Consumer<CompletableFuture<Void>> done) {
+    lane.execute(() -> {
+      // What a stub of this graph sends as this job ends is this batch's, and nothing before it.
+      Stub.takeSent();
+      try {
+        Tab owner = tab;
+        if (owner != null && !owner.disposed) {
+          writing = from;
+          Tracking.in(owner, null, () -> {
+            for (Runnable write : writes) {
+              runQuietly(write);
+            }
+            return null;
+          });
         }
-        return null;
-      });
+      } catch (RuntimeException | Error e) {
+        engine.log(System.Logger.Level.ERROR, "lane task failed", e);
+      }
+      endJob();
+      // On this thread, as the job's end sent it: what the server holding the store answers, if it went there.
+      CompletableFuture<Void> sent = Stub.takeSent();
+      if (done != null) {
+        done.accept(sent);
+      }
     });
-    if (done != null) {
-      job(done);
-    }
   }
 
   /** Runs a step for one tab as that tab's, so a failure is logged as its own. */

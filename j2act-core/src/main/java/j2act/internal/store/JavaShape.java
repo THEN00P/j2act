@@ -660,6 +660,19 @@ public final class JavaShape implements StoreShape {
   }
 
   /**
+   * An empty value of a record's type as the store holds it, a copy of its components with none set yet, for a store
+   * that has no value of it yet, as another server's copy before the holder's first answer (ADR 0037); null for any
+   * other type. A record exists only once built, so an instance of it cannot stand in.
+   */
+  public static Object emptyRecord(Class<?> type) {
+    if (Kinds.of(type) != Kinds.Kind.RECORD) {
+      return null;
+    }
+    Kinds.Layout l = Kinds.layout(type);
+    return l == null ? null : new Copy(l, new Object[l.fields.length]);
+  }
+
+  /**
    * An empty value of the kind a store's view holds, for a copy of it whose first answer has not come: a list, a map
    * or a set, or the store's own copy of an object of the bean's class with nothing in it.
    */

@@ -44,6 +44,11 @@ final class StubStoreCell extends StoreCell implements Stub.Stubbed {
     if (java.util.Collection.class.isAssignableFrom(raw) || raw == Object.class) {
       return new java.util.ArrayList<>();
     }
+    // A record has no instance until built: the store's own empty copy of one, so the view is a record's, not a list's.
+    Object record = j2act.internal.store.JavaShape.emptyRecord(raw);
+    if (record != null) {
+      return record;
+    }
     try {
       java.lang.reflect.Constructor<?> make = raw.getDeclaredConstructor();
       make.setAccessible(true);
