@@ -24,7 +24,8 @@ abstract class CutTag extends ComponentTag {
   final Tab tab;
   /** The scope whose view made it, and the computation that was running there. */
   final Scope creator;
-  final Owner running;
+  /** Until a scope shows it: its slot is made as if this were running then. */
+  Owner running;
   /** A scope shows it, or showed it: from then on that scope says when its node goes. */
   boolean placed;
 
@@ -68,6 +69,7 @@ abstract class CutTag extends ComponentTag {
 
   /** Its node goes: its scope took a newer one, or went itself. */
   void release() {
+    tab.slotsRunning.remove(node);
     tab.rt.disposeNode(node);
   }
 
