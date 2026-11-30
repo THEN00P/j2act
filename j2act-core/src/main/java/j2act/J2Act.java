@@ -819,9 +819,12 @@ public final class J2Act implements AutoCloseable {
     return configured != null ? configured : peers.homeLeases;
   }
 
-  /** A store's id in the cluster: its class and its key as JSON. */
+  /**
+   * A store's id in the cluster: its class, and its key's class and JSON. With the key's class, keys that write alike,
+   * as 1 and 1L, are other stores here, as they are on one server (SharedId).
+   */
   String sharedId(Class<?> type, Object key) {
-    return type.getName() + "|" + (key == Store.APPLICATION ? "" : json.write(key));
+    return type.getName() + "|" + (key == Store.APPLICATION ? "" : key.getClass().getName() + ":" + json.write(key));
   }
 
   /**

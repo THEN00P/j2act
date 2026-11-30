@@ -612,6 +612,38 @@ class ClusterTest {
     }
   }
 
+  /**
+   * A stub made again for a store the holder kept numbers its batches on from the last one this server sent: the
+   * holder still answers ids it saw as applied, so a new stub reusing them would lose its writes.
+   */
+  @Test
+  void aStubMadeAgainSendsBatchesTheHolderHasNotSeen() {
+    try (Harness a = server("http://a"); Harness b = server("http://b")) {
+      BrowserStoreTest.Page alice = new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      BrowserStoreTest.Page bob = new BrowserStoreTest.Page(b.engine, "/", Exchange.empty()).connect();
+      int fromAlice = alice.conn.size();
+      type(bob, "post", "one");
+      alice.awaitPatch(fromAlice, "messages:one;");
+      // Bob leaves: B's tab, and with it its stub of the room, ends; A's page keeps the room.
+      b.engine.onClose(bob.conn);
+      Harness.eventually(() -> b.engine.shared.isEmpty(), "B's stub of the room ended");
+      BrowserStoreTest.Page again = new BrowserStoreTest.Page(b.engine, "/", Exchange.empty()).connect();
+      fromAlice = alice.conn.size();
+      type(again, "post", "two");
+      alice.awaitPatch(fromAlice, "messages:one,two;");
+    }
+  }
+
+  /** Keys that write alike, as 1 and 1L, are other stores in a cluster too, as they are on one server. */
+  @Test
+  void keysThatWriteAlikeAreOtherStoresInACluster() {
+    try (Harness a = server("http://a")) {
+      assertTrue(!a.engine.sharedId(Room.class, 1).equals(a.engine.sharedId(Room.class, 1L)),
+        a.engine.sharedId(Room.class, 1));
+      assertEquals(a.engine.sharedId(Room.class, "lobby"), a.engine.sharedId(Room.class, "lobby"));
+    }
+  }
+
   @Test
   void aBatchThatComesTwiceIsAppliedOnce() throws Exception {
     try (Harness a = server("http://a"); Harness b = server("http://b")) {

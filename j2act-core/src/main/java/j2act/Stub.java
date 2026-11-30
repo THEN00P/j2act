@@ -50,7 +50,6 @@ final class Stub {
    * thread, holding the stub's lane, and takes it right after.
    */
   private static final ThreadLocal<CompletableFuture<Void>> SENT = new ThreadLocal<>();
-  private long batches;
 
   Stub(Peers peers, SharedHub entry, String store, String type, String key, String keyType) {
     this.peers = peers;
@@ -500,7 +499,9 @@ final class Stub {
     }
     List<Map<String, Object>> batch = ops;
     ops = new ArrayList<>();
-    String id = peers.self.id() + ":" + store + ":" + (++batches);
+    // Numbered for this server's life, not the stub's: a stub made again for a store the holder kept must not reuse
+    // an id it still answers as applied.
+    String id = peers.self.id() + ":" + store + ":" + peers.batchIds.incrementAndGet();
     CompletableFuture<Void> answered = new CompletableFuture<>();
     SENT.set(answered);
     long deadline = System.currentTimeMillis() + peers.cluster.callTimeout().toMillis();

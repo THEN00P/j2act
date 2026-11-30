@@ -35,6 +35,8 @@ final class Peers {
   private final Map<String, Link> links = new ConcurrentHashMap<>();
   /** Links that came in, by the socket they came on. */
   private final Map<Connection, Link> inbound = new ConcurrentHashMap<>();
+  /** The numbers of the batches this server's stubs send, one count for all of them as long as it runs. */
+  final java.util.concurrent.atomic.AtomicLong batchIds = new java.util.concurrent.atomic.AtomicLong();
   private volatile Set<Node> members = Collections.emptySet();
   /** Servers a link to failed or fell silent, by URL: counted out until one reaches them again. */
   private final Map<String, Long> down = new ConcurrentHashMap<>();
