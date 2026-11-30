@@ -267,9 +267,9 @@ final class Stub {
     engine.afterMillis(Math.max(500, peers.cluster.term().toMillis() / 3), () -> engine.work.execute(this, () -> {
       retrying.set(false);
       try {
-        owner = engine.leases().acquire(store, peers.self, peers.cluster.term()).holder;
+        owner = peers.remote.acquire(store).holder;
         if (owner.equals(peers.self)) {
-          engine.openOwned(store, type, key, keyType, engine.leases().acquire(store, peers.self, peers.cluster.term()));
+          engine.openOwned(store, type, key, keyType, peers.remote.acquire(store));
         }
       } catch (RuntimeException e) {
         engine.log(System.Logger.Level.WARNING, "asking who holds " + entry.describe() + " failed", e);

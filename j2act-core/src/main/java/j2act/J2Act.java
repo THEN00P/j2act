@@ -383,7 +383,7 @@ public final class J2Act implements AutoCloseable {
   private Browser newClusteredBrowser(String cookie, Tab tab, String principal) {
     String id = Browser.idOf(cookie);
     String storeId = browserStoreId(id);
-    j2act.cluster.SharedLeases.Lease lease = leases().acquire(storeId, peers.self, peers.cluster.term());
+    j2act.cluster.SharedLeases.Lease lease = peers.remote.acquire(storeId);
     if (lease.holder.equals(peers.self)) {
       Remote.Owned held = peers.remote.owned(storeId);
       if (held != null) {
@@ -656,6 +656,11 @@ public final class J2Act implements AutoCloseable {
           end = closing || browser.retired && browser.saved == saved;
           if (end) {
             browser.ended = true;
+            SharedHub c = browser.cluster;
+            if (c != null && c.stub == null && !c.handedOff) {
+              // Before it leaves the map: a tab that comes now waits for its lease's release (Remote.acquire).
+              peers.remote.ended(c);
+            }
             browsers.remove(browser.id, browser);
           }
         }
@@ -664,8 +669,6 @@ public final class J2Act implements AutoCloseable {
           if (c != null && c.stub != null) {
             c.stub.close();
             peers.stubs.remove(c.stub.store, c.stub);
-          } else if (c != null && !c.handedOff) {
-            peers.remote.ended(c);
           }
           hub.post(() -> hub.dispose(null));
         }
@@ -858,7 +861,7 @@ public final class J2Act implements AutoCloseable {
    */
   private SharedHub newClustered(Class<? extends Store> type, Object key) {
     String id = sharedId(type, key);
-    j2act.cluster.SharedLeases.Lease lease = leases().acquire(id, peers.self, peers.cluster.term());
+    j2act.cluster.SharedLeases.Lease lease = peers.remote.acquire(id);
     if (lease.holder.equals(peers.self)) {
       Remote.Owned held = peers.remote.owned(id);
       if (held != null) {
@@ -1160,6 +1163,10 @@ public final class J2Act implements AutoCloseable {
           end = closing || entry.retired && entry.saved == saved;
           if (end) {
             entry.ended = true;
+            if (entry.stub == null && peers != null) {
+              // Before it leaves the map: a lookup that comes now waits for its lease's release (Remote.acquire).
+              peers.remote.ended(entry);
+            }
             shared.remove(new SharedId(entry.type, entry.key), entry);
           }
         }
@@ -1167,8 +1174,6 @@ public final class J2Act implements AutoCloseable {
           if (entry.stub != null) {
             entry.stub.close();
             peers.stubs.remove(entry.stub.store, entry.stub);
-          } else if (peers != null) {
-            peers.remote.ended(entry);
           }
           hub.post(() -> hub.dispose(null));
         }

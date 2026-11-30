@@ -266,7 +266,22 @@ class ClusterTest {
       return true;
     }
 
-    @Override public synchronized void release(Lease lease) {
+    /** While set, a release waits for it, as a database that answers late would. */
+    volatile java.util.concurrent.CountDownLatch slowRelease;
+
+    @Override public void release(Lease lease) {
+      java.util.concurrent.CountDownLatch slow = slowRelease;
+      if (slow != null) {
+        try {
+          slow.await(30, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      }
+      releaseNow(lease);
+    }
+
+    private synchronized void releaseNow(Lease lease) {
       Lease current = leases.get(lease.store);
       if (current != null && current.epoch == lease.epoch) {
         leases.remove(lease.store);
@@ -1038,6 +1053,46 @@ class ClusterTest {
       leases.refuse = true;
       alice.conn.await(from, m -> "expired".equals(m.get("type")));
       assertTrue(a.engine.peers.remote.owned(id) == null, "the store ended here");
+    }
+  }
+
+  /**
+   * A store that ended here and is opened here again before its lease's release landed gets a lease of its own, once
+   * the release landed: never the old one, which the release would end under it.
+   */
+  @Test
+  void aStoreOpenedAgainWhileItsLeaseIsReleasedHoldsALeaseOfItsOwn() throws Exception {
+    FlakyLeases leases = new FlakyLeases();
+    java.util.concurrent.CountDownLatch slow = new java.util.concurrent.CountDownLatch(1);
+    try (Harness a = server("http://a", c -> c.leases(leases))) {
+      BrowserStoreTest.Page alice = new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      String id = a.engine.sharedId(Room.class, "lobby");
+      long first = a.engine.peers.remote.owned(id).lease.epoch;
+      leases.slowRelease = slow;
+      // Alice leaves: after the grace window the room ends, and its lease's release waits.
+      a.engine.onClose(alice.conn);
+      Harness.eventually(() -> a.engine.peers.remote.owned(id) == null, "the room ended here");
+      new Thread(() -> {
+        try {
+          Thread.sleep(500);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+        slow.countDown();
+      }).start();
+      // Code here opens it again meanwhile, and keeps it.
+      a.engine.sharedStore(Room.class, "lobby");
+      a.engine.holdShared(a.engine.shared.values().iterator().next());
+      Remote.Owned now = a.engine.peers.remote.owned(id);
+      assertNotNull(now, "A holds it again");
+      // The release landed by now: the lease it held is not the one it released, so it renews and keeps it.
+      slow.countDown();
+      int renewals = leases.renewals.get();
+      Harness.eventually(() -> leases.renewals.get() >= renewals + 2, "renewed since");
+      assertTrue(a.engine.peers.remote.owned(id) == now, "it keeps its lease, epoch " + now.lease.epoch + " (first "
+        + first + ")");
+    } finally {
+      slow.countDown();
     }
   }
 

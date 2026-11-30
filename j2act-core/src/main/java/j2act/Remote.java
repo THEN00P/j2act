@@ -246,17 +246,48 @@ final class Remote {
   void ended(SharedHub entry) {
     for (Owned o : new ArrayList<>(owned.values())) {
       if (o.entry == entry) {
+        // Pending from now on: a store opened here again meanwhile gets its lease once this one let go of it, anew,
+        // and never the lease this release would end under it.
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        releasing.put(o.store, done);
         owned.remove(o.store, o);
+        Runnable finished = () -> {
+          releasing.remove(o.store, done);
+          done.complete(null);
+        };
         engine.work.execute(this, () -> {
           try {
             engine.leases().release(o.lease);
           } catch (RuntimeException e) {
             engine.log(System.Logger.Level.WARNING, "releasing a lease failed", e);
+          } finally {
+            finished.run();
           }
-        }, () -> { });
+        }, finished);
         tellGone(o);
       }
     }
+  }
+
+  /** Releases of leases of stores that ended here, by store, while they are on their way. */
+  private final Map<String, CompletableFuture<Void>> releasing = new ConcurrentHashMap<>();
+
+  /**
+   * Blocking. The lease of store, for this server if nobody holds it: once a release of it this server has on its way
+   * landed, so a store made here again holds a lease of its own, not one about to be released (ADR 0037).
+   */
+  SharedLeases.Lease acquire(String store) {
+    CompletableFuture<Void> pending = releasing.get(store);
+    if (pending != null) {
+      try {
+        pending.get(peers.cluster.callTimeout().toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
+      } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException e) {
+        // It still goes on: the lease it gets then is that one, which the release ends; renewing it says so.
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
+    return engine.leases().acquire(store, peers.self, peers.cluster.term());
   }
 
   private void lose(Owned o) {
@@ -590,7 +621,7 @@ final class Remote {
     String store = (String) m.get("store");
     Owned o = owned.get(store);
     if (o == null) {
-      SharedLeases.Lease lease = engine.leases().acquire(store, peers.self, peers.cluster.term());
+      SharedLeases.Lease lease = acquire(store);
       if (!lease.holder.equals(peers.self)) {
         link.send(Peers.answer(m, "ok", false, "holder", lease.holder.url()));
         return;
