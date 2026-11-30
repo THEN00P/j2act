@@ -334,18 +334,22 @@ final class ReactiveHost {
       // Each completion runs on its target's lane, so two can count down at once.
       java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(batches.size());
       java.util.Queue<CompletableFuture<Void>> remote = new java.util.concurrent.ConcurrentLinkedQueue<>();
+      java.util.concurrent.atomic.AtomicReference<Throwable> failed = new java.util.concurrent.atomic.AtomicReference<>();
       for (Batch batch : batches) {
-        batch.to.applyBatch(this, batch.writes, sent -> {
+        batch.to.applyBatch(this, batch.writes, (sent, failure) -> {
+          if (failure != null) {
+            failed.compareAndSet(null, failure);
+          }
           if (sent != null) {
             // A stub sent them on to the server holding its store: done waits for that server too (ADR 0037).
             remote.add(sent);
           }
           if (left.decrementAndGet() == 0 && done != null) {
             if (remote.isEmpty()) {
-              job(() -> done.accept(null));
+              job(() -> done.accept(failed.get()));
             } else {
               CompletableFuture.allOf(remote.toArray(new CompletableFuture<?>[0]))
-                .whenComplete((v, e) -> job(() -> done.accept(e)));
+                .whenComplete((v, e) -> job(() -> done.accept(failed.get() != null ? failed.get() : e)));
             }
           }
         });
@@ -360,9 +364,13 @@ final class ReactiveHost {
     }
     targets.sort(java.util.Comparator.comparingLong(h -> h.seq));
     List<CompletableFuture<Void>> remote = new ArrayList<>();
+    Throwable[] failed = new Throwable[1];
     Runnable body = () -> {
       for (Batch batch : batches) {
-        batch.to.applyHere(this, batch.writes);
+        Throwable failure = batch.to.applyHere(this, batch.writes);
+        if (failed[0] == null) {
+          failed[0] = failure;
+        }
       }
     };
     for (int i = targets.size() - 1; i >= 0; i--) {
@@ -382,29 +390,40 @@ final class ReactiveHost {
     }
     body.run();
     if (done != null) {
+      // A write that threw where it was applied fails what made it, as one the holder refused does: the writes cannot
+      // be taken back, but what waits on them hears they did not all land.
+      Throwable local = failed[0];
       if (remote.isEmpty()) {
         // After the revisions the targets posted while this lane waited for them.
-        job(() -> done.accept(null));
+        job(() -> done.accept(local));
       } else {
         CompletableFuture.allOf(remote.toArray(new CompletableFuture<?>[0]))
-          .whenComplete((v, e) -> job(() -> done.accept(e)));
+          .whenComplete((v, e) -> job(() -> done.accept(local != null ? local : e)));
       }
     }
   }
 
-  /** On this lane, held by a page's delivery: another graph's writes, applied as its, in their order. */
-  void applyHere(ReactiveHost from, List<Runnable> writes) {
+  /**
+   * On this lane, held by a page's delivery: another graph's writes, applied as its, in their order. Each runs, whatever
+   * one before it threw; the first that threw is answered, or null.
+   */
+  Throwable applyHere(ReactiveHost from, List<Runnable> writes) {
     Tab owner = tab;
     if (owner == null || owner.disposed) {
-      return;
+      return null;
     }
     writing = from;
+    Throwable[] failed = new Throwable[1];
     Tracking.in(owner, null, () -> {
       for (Runnable write : writes) {
-        runQuietly(write);
+        Throwable failure = runCaught(write);
+        if (failed[0] == null) {
+          failed[0] = failure;
+        }
       }
       return null;
     });
+    return failed[0];
   }
 
   /**
@@ -412,29 +431,22 @@ final class ReactiveHost {
    * that revision went out. From any thread.
    */
   void applyBatch(ReactiveHost from, List<Runnable> writes,
-      java.util.function.Consumer<CompletableFuture<Void>> done) {
+      java.util.function.BiConsumer<CompletableFuture<Void>, Throwable> done) {
     lane.execute(() -> {
       // What a stub of this graph sends as this job ends is this batch's, and nothing before it.
       Stub.takeSent();
+      Throwable failure = null;
       try {
-        Tab owner = tab;
-        if (owner != null && !owner.disposed) {
-          writing = from;
-          Tracking.in(owner, null, () -> {
-            for (Runnable write : writes) {
-              runQuietly(write);
-            }
-            return null;
-          });
-        }
+        failure = applyHere(from, writes);
       } catch (RuntimeException | Error e) {
         engine.log(System.Logger.Level.ERROR, "lane task failed", e);
+        failure = e;
       }
       endJob();
       // On this thread, as the job's end sent it: what the server holding the store answers, if it went there.
       CompletableFuture<Void> sent = Stub.takeSent();
       if (done != null) {
-        done.accept(sent);
+        done.accept(sent, failure);
       }
     });
   }
@@ -478,10 +490,17 @@ final class ReactiveHost {
   }
 
   private void runQuietly(Runnable task) {
+    runCaught(task);
+  }
+
+  /** Runs task, logging what it throws, which it answers, or null. */
+  private Throwable runCaught(Runnable task) {
     try {
       task.run();
+      return null;
     } catch (RuntimeException | Error e) {
       engine.log(System.Logger.Level.WARNING, "a reactive task failed", e);
+      return e;
     }
   }
 }

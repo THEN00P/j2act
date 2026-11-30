@@ -986,8 +986,10 @@ final class Remote {
         return;
       }
       o.applied(id);
-      host.applyHere(null, writes);
-      host.job(() -> done.complete(Peers.message("result", "ok", true, "error", null)));
+      Throwable failed = host.applyHere(null, writes);
+      // A write that threw here did not land, though those around it did: the sender's action fails, as it would here.
+      host.job(() -> done.complete(failed == null ? Peers.message("result", "ok", true, "error", null)
+        : Peers.message("result", "ok", false, "error", String.valueOf(failed.getMessage()))));
     });
   }
 

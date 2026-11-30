@@ -1096,6 +1096,51 @@ class ClusterTest {
     }
   }
 
+  static final java.util.Map<String, java.util.concurrent.CompletableFuture<String>> FAILING =
+    new java.util.concurrent.ConcurrentHashMap<>();
+
+  /** An action whose write to the room throws where the room is. */
+  static final class FailingWritePage extends LiveComponent {
+    @Override protected View setup() {
+      Room room = useSharedStore(Room.class, "lobby");
+      String server = Tab.current().engine.peers.self.url();
+      var fails = action(() -> {
+        onStore(room, r -> {
+          throw new IllegalStateException("this write fails on purpose");
+        });
+        return "landed";
+      });
+      return () -> T.page("f", T.div(T.span("posts:" + room.posts.get() + ";"),
+        T.button("fail").onClick(e -> FAILING.put(server, fails.run()))));
+    }
+  }
+
+  /**
+   * An action whose write throws where the store is fails, on the server holding the store and on another: the writes
+   * around it cannot be taken back, but the action does not say they all landed.
+   */
+  @Test
+  void anActionWhoseWriteThrowsWhereTheStoreIsFails() throws Exception {
+    FlakyLeases leases = new FlakyLeases();
+    FAILING.clear();
+    try (Harness a = server("http://a", c -> c.leases(leases), FailingWritePage::new);
+         Harness b = server("http://b", c -> c.leases(leases), FailingWritePage::new)) {
+      BrowserStoreTest.Page alice = new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      BrowserStoreTest.Page bob = new BrowserStoreTest.Page(b.engine, "/", Exchange.empty()).connect();
+      assertNotNull(a.engine.peers.remote.owned(a.engine.sharedId(Room.class, "lobby")), "A holds it");
+      for (BrowserStoreTest.Page page : java.util.Arrays.asList(alice, bob)) {
+        page.engine.onMessage(page.conn, Json.object("type", "event", "id", "f", "handler",
+          Harness.clickOn(page.html, "fail"), "value", ""));
+      }
+      for (String server : java.util.Arrays.asList("http://a", "http://b")) {
+        Harness.eventually(() -> FAILING.containsKey(server), "the action ran on " + server);
+        java.util.concurrent.ExecutionException failed = assertThrows(java.util.concurrent.ExecutionException.class,
+          () -> FAILING.get(server).get(10, java.util.concurrent.TimeUnit.SECONDS), "it fails on " + server);
+        assertTrue(String.valueOf(failed.getCause()).contains("fails on purpose"), String.valueOf(failed.getCause()));
+      }
+    }
+  }
+
   /** Keys that write alike, as 1 and 1L, are other stores in a cluster too, as they are on one server. */
   @Test
   void keysThatWriteAlikeAreOtherStoresInACluster() {
