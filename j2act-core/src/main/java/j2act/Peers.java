@@ -248,8 +248,14 @@ final class Peers {
 
   void lost(Link link) {
     if (link.node != null) {
-      links.remove(link.node.url(), link);
-      if (!link.node.equals(self) && !closed && !link.superseded) {
+      Link kept;
+      synchronized (links) {
+        links.remove(link.node.url(), link);
+        kept = links.get(link.node.url());
+      }
+      // Down only when no other link to it is up: the loser of two crossed links closes at both ends, and only one
+      // of them knows it was superseded.
+      if (!link.node.equals(self) && !closed && !link.superseded && (kept == null || kept.gone)) {
         down.put(link.node.url(), System.currentTimeMillis());
       }
     }
