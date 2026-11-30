@@ -92,7 +92,7 @@ A shared store's code cannot use what differs between its readers: `auth()`, `pa
 
 A page whose tab is hidden, or which lost its socket, is skipped by the graphs it reads, and gets the state each value is in once it is shown; a server whose pages are all hidden stops hearing that value from the holder. A click on a hidden page that has to catch up gets the revisions it waits for. `liveWhileHidden()` keeps a page getting every change, for an unread count in its title.
 
-A server that stops (`leaveCluster()`, which Spring calls before its web server stops and `close()` calls otherwise) hands each store it holds to another server that answers: the lease goes over (`SharedLeases.handOver`), and the store's plain values go as JSON beside its Retained State, with its generation, its revision number and the batches it applied, each with how it went: one that comes again there is answered as it was here, a failure as a failure. A server that does not take it gives the lease back, and the next one is asked. Batches that reach it after it froze are answered as moved and sent again where it went; its readers hear where and go on there. A crash still loses what was not saved.
+A server that stops (`leaveCluster()`, which Spring calls before its web server stops and `close()` calls otherwise) hands each store it holds to another server that answers: the lease goes over (`SharedLeases.handOver`), and the store's plain values go as JSON beside its Retained State, with its generation, its revision number and the batches it applied, each with how it went: one that comes again there is answered as it was here, a failure as a failure. A server that does not take it gives the lease back, and the next one is asked. A take with no answer is not a refusal: the server that stops asks whether it took the store (`untake`), which also makes it refuse that take if it has not started it. Only a no takes the lease back; with no answer, or while it is still taking it, the lease stays there and the store ends here with its Retained State saved, as after a crash there, so two servers never hold it. Batches that reach it after it froze are answered as moved and sent again where it went; its readers hear where and go on there. A crash still loses what was not saved.
 
 What a held store has, and how each part reaches the server that holds it next, as it is handed over and after a crash. Everything a hand-off carries is one object, `SharedHub.Handed`, written whole and read whole; `HandedTest` fails for a field the message does not carry. A part held anywhere else must have a row here.
 
@@ -100,11 +100,13 @@ What a held store has, and how each part reaches the server that holds it next, 
 |---|---|---|
 | Its key, or a browser's id, storage, principal and auth | in `Handed` | from the lookup or the open that starts it there |
 | Plain values, Retained State | in `Handed` | Retained State as last saved; plain values start anew |
+| Values that came with it and were not asked for yet (a browser's stores no tab opened since) | in `Handed`, under what is here now | Retained State as last saved |
 | Generation, revision | in `Handed`: the same instance, revisions go on | a new generation: stubs start over, and their unanswered batches fail as unknown |
 | Batches applied, with how each went | in `Handed`, answered there as here | not needed: a batch is for one generation |
 | The lease | `handOver`, epoch fenced | taken once it lapsed, epoch fenced |
 | What reads it and what holds it on other servers | each stub hears `moved` and opens and subscribes again | each stub finds the link gone or the store `gone`, asks the lease and opens again |
 | Batches in flight | answered as moved, sent again where it went | fail as unknown past `callTimeout`, or at once with the new generation |
+| Writes from this server's own pages and code once it froze | refused: the action they came from fails (`Cell.refuseWhileMoving`) | lost with the server |
 | What is computed from its values | computes again | computes again |
 
 ## Security

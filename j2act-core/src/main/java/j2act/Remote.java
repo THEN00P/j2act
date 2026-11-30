@@ -43,9 +43,6 @@ final class Remote {
      */
     final java.util.LinkedHashMap<String, Applied> applied = new java.util.LinkedHashMap<>();
     private final long keepMillis;
-    /** Moving to another server (ADR 0037): what comes for it meanwhile is told to try again there. */
-    volatile boolean moving;
-
     Owned(String store, SharedHub entry, SharedLeases.Lease lease, long keepMillis) {
       this.store = store;
       this.entry = entry;
@@ -380,7 +377,7 @@ final class Remote {
       moves.add(moveToOneOf(o, new ArrayList<>(others)).exceptionally(e -> {
         engine.log(System.Logger.Level.WARNING, o.entry.describe() + " could not move to another server; it ends"
           + " here with its Retained State", e);
-        o.moving = false;
+        o.entry.moving = false;
         return null;
       }));
     }
@@ -456,7 +453,17 @@ final class Remote {
           failed = new IllegalStateException(to + " did not take it: " + answer.get("error"));
         }
       } catch (RuntimeException e) {
-        failed = e;
+        // No answer: it may have taken the store. It says now, and if it has not started to, it never will.
+        Boolean took = untake(link, o.store, next.epoch);
+        if (took == null) {
+          // Not known: the lease stays where it went, and the store ends here as after a crash there, its
+          // Retained State saved. Were it given to another server, two could hold it.
+          throw new IllegalStateException(to + " did not say whether it took " + o.entry.describe() + ", so it"
+            + " goes nowhere else", e);
+        }
+        if (!took) {
+          failed = e;
+        }
       }
       if (failed != null) {
         // The lease comes back here, and the next server is asked: a lease where the store is not helps nobody.
@@ -480,6 +487,60 @@ final class Remote {
     throw last != null ? last : new IllegalStateException("no other server answered");
   }
 
+  /**
+   * Blocking. Asks the server a take went to without an answer whether it took the store at epoch, and makes it refuse
+   * that take from now on if it has not started it: true when it took it, false when it never will, null when it is
+   * taking it still or did not answer.
+   */
+  private Boolean untake(Link link, String store, long epoch) {
+    try {
+      Map<String, Object> answer = peers.await(peers.ask(link, Peers.message("untake", "store", store, "epoch",
+        epoch)));
+      return Boolean.TRUE.equals(answer.get("taking")) ? null : Boolean.TRUE.equals(answer.get("held"));
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Takes that were called off, by store, with the epoch each came with and when: one that arrives late is refused.
+   * Guarded by the store's lock in takeLocks.
+   */
+  private final Map<String, long[]> untaken = new ConcurrentHashMap<>();
+  /** The stores being taken here now. Guarded by the store's lock in takeLocks. */
+  private final java.util.Set<String> taking = ConcurrentHashMap.newKeySet();
+  /** A take's start and the question whether it came are one at a time per store. */
+  private final Object[] takeLocks = new Object[64];
+
+  {
+    for (int i = 0; i < takeLocks.length; i++) {
+      takeLocks[i] = new Object();
+    }
+  }
+
+  private Object takeLock(String store) {
+    return takeLocks[Math.floorMod(store.hashCode(), takeLocks.length)];
+  }
+
+  /** The other end of untake(...). */
+  private void untake(Link link, Map<String, Object> m) {
+    String store = (String) m.get("store");
+    long epoch = ((Number) m.get("epoch")).longValue();
+    boolean held;
+    boolean busy;
+    synchronized (takeLock(store)) {
+      Owned o = owned.get(store);
+      held = o != null && o.lease.epoch >= epoch;
+      busy = !held && taking.contains(store);
+      if (!held && !busy) {
+        long now = System.currentTimeMillis();
+        untaken.values().removeIf(e -> e[1] < now - keepMillis());
+        untaken.put(store, new long[] {epoch, now});
+      }
+    }
+    link.send(Peers.answer(m, "held", held, "taking", busy));
+  }
+
   /** Blocking. Whether the server at the end of link says it holds store. */
   private boolean holds(Link link, String store) {
     try {
@@ -495,7 +556,7 @@ final class Remote {
    * computes again where it goes.
    */
   private Map<String, Object> freeze(Owned o) {
-    o.moving = true;
+    o.entry.moving = true;
     Tab hub = o.entry.hub;
     ReactiveHost host = hub.host;
     hub.snapshot.persisting();
@@ -503,6 +564,12 @@ final class Remote {
       host.published().forget(reader);
     }
     Map<String, String> values = new LinkedHashMap<>();
+    // What came with it from a server before and was not asked for yet, as a browser's store no tab here opened: it
+    // goes on as it came; what is here now goes over it.
+    Map<String, String> notYetAsked = hub.handed;
+    if (notYetAsked != null) {
+      values.putAll(notYetAsked);
+    }
     for (Cell cell : hub.cells.values()) {
       Object value;
       if (cell.disposed || cell.owner == null || cell.owner.store == null) {
@@ -560,7 +627,20 @@ final class Remote {
     try {
       SharedLeases.Lease lease = new SharedLeases.Lease((String) m.get("store"), peers.self,
         ((Number) m.get("epoch")).longValue(), ((Number) m.get("expires")).longValue());
-      engine.take(lease, SharedHub.Handed.read(m));
+      synchronized (takeLock(lease.store)) {
+        long[] off = untaken.get(lease.store);
+        if (off != null && off[0] >= lease.epoch) {
+          throw new IllegalStateException("the server that stopped called this take off");
+        }
+        taking.add(lease.store);
+      }
+      try {
+        engine.take(lease, SharedHub.Handed.read(m));
+      } finally {
+        synchronized (takeLock(lease.store)) {
+          taking.remove(lease.store);
+        }
+      }
       link.send(Peers.answer(m, "ok", true));
     } catch (RuntimeException e) {
       engine.log(System.Logger.Level.WARNING, "a store another server handed this one could not start here", e);
@@ -600,6 +680,9 @@ final class Remote {
         return;
       case "take":
         engine.work.execute(this, () -> take(link, m), () -> { });
+        return;
+      case "untake":
+        engine.work.execute(this, () -> untake(link, m), () -> { });
         return;
       case "btabs":
       case "bpause":
@@ -647,7 +730,7 @@ final class Remote {
       link.send(Peers.answer(m, "ok", false, "error", "the store could not start here"));
       return;
     }
-    if (o.moving) {
+    if (o.entry.moving) {
       link.send(Peers.answer(m, "ok", false, "error", "the store is moving to another server"));
       return;
     }
@@ -893,7 +976,7 @@ final class Remote {
       }
       Cell cell = o.entry.cellAt(address);
       // A store moving sends nothing more: the server it moves to starts from what it had (ADR 0037).
-      if (cell == null || o.moving) {
+      if (cell == null || o.entry.moving) {
         return;
       }
       Published.State first = host.published().subscribe(cell, reader);
@@ -978,11 +1061,11 @@ final class Remote {
     }
     ReactiveHost host = o.entry.hub.host;
     host.job(() -> {
-      if (o.moving || !leaseLasts(o)) {
+      if (o.entry.moving || !leaseLasts(o)) {
         // Not applied here: it goes again to the server the store moves to, or that holds it once this lease lapsed,
         // which has what this one applied.
         o.batches.remove(id, done);
-        done.complete(Peers.message("result", "ok", false, "moved", true, "error", o.moving ? "the store is moving"
+        done.complete(Peers.message("result", "ok", false, "moved", true, "error", o.entry.moving ? "the store is moving"
           : "the store's lease ran out here"));
         return;
       }
@@ -1002,7 +1085,7 @@ final class Remote {
   @SuppressWarnings("unchecked")
   private void check(Link link, Map<String, Object> m) {
     Owned o = live(m);
-    if (o == null || o.moving) {
+    if (o == null || o.entry.moving) {
       link.send(Peers.answer(m, "changed", null));
       return;
     }

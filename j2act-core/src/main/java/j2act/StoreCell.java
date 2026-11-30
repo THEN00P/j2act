@@ -189,14 +189,17 @@ class StoreCell extends Cell {
   /** On this cell's lane: the change itself, on a draft of what the store has now. A copy on another server sends it. */
   @SuppressWarnings("unchecked")
   void applyChange(Consumer<?> change) {
+    refuseWhileMoving();
     shape.update(view, (Consumer<Object>) change);
   }
 
   void applySet(Object value) {
+    refuseWhileMoving();
     shape.set(view, value);
   }
 
   void applyPath(String[] path, Object value) {
+    refuseWhileMoving();
     shape.writePath(view, path, value);
   }
 

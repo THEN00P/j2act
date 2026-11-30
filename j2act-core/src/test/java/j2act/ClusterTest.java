@@ -1183,6 +1183,108 @@ class ClusterTest {
     }
   }
 
+  /** A room whose making waits while making is set, as a store that loads something first would. */
+  @SharedScoped
+  public static class SlowRoom extends Store {
+    static volatile java.util.concurrent.CountDownLatch making;
+    final Signal<Integer> posts = createSignal(0);
+
+    public SlowRoom() {
+      java.util.concurrent.CountDownLatch m = making;
+      if (m != null) {
+        try {
+          m.await(5, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      }
+    }
+  }
+
+  /**
+   * A server that stops and hears nothing back from the one it hands a store to, here since that one takes longer
+   * than callTimeout to make it, asks whether it took it before taking the lease back: it is taking it still, so the
+   * lease stays there, nobody else is given the store, and it goes on there.
+   */
+  @Test
+  void aHandOffWithNoAnswerAsksBeforeTakingTheLeaseBack() {
+    FlakyLeases leases = new FlakyLeases();
+    Harness a = server("http://a", c -> c.leases(leases).callTimeout(Duration.ofMillis(300)));
+    try (Harness b = server("http://b", c -> c.leases(leases).callTimeout(Duration.ofMillis(300)))) {
+      SlowRoom room = a.engine.sharedStore(SlowRoom.class, "slow");
+      SharedHub held = a.engine.shared.values().iterator().next();
+      a.engine.holdShared(held);
+      String id = a.engine.sharedId(SlowRoom.class, "slow");
+      assertNotNull(a.engine.peers.remote.owned(id), "A holds it");
+      held.hub.host.job(() -> room.posts.set(4));
+      Harness.eventually(() -> room.posts.get() == 4, "set on A");
+
+      java.util.concurrent.CountDownLatch making = new java.util.concurrent.CountDownLatch(1);
+      SlowRoom.making = making;
+      new Thread(() -> {
+        try {
+          Thread.sleep(1000);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+        making.countDown();
+      }).start();
+      a.close();
+      Harness.eventually(() -> b.engine.peers.remote.owned(id) != null, "B took it once it made it");
+      Remote.Owned there = b.engine.peers.remote.owned(id);
+      j2act.cluster.SharedLeases.Lease lease;
+      synchronized (leases) {
+        lease = leases.leases.get(id);
+      }
+      assertEquals(Node.at("http://b"), lease.holder, "the lease is B's, where the store is");
+      assertEquals(lease.epoch, there.lease.epoch);
+      assertEquals(4, b.engine.sharedStore(SlowRoom.class, "slow").posts.get().intValue(), "with its value");
+    } finally {
+      SlowRoom.making = null;
+      a.close();
+    }
+  }
+
+  static final java.util.Map<String, java.util.concurrent.CompletableFuture<String>> POSTED =
+    new java.util.concurrent.ConcurrentHashMap<>();
+
+  /** An action that posts to the room. */
+  static final class PostingPage extends LiveComponent {
+    @Override protected View setup() {
+      Room room = useSharedStore(Room.class, "lobby");
+      String server = Tab.current().engine.peers.self.url();
+      var posts = action(() -> {
+        room.post("from an action");
+        return "posted";
+      });
+      return () -> T.page("p", T.div(T.span("posts:" + room.posts.get() + ";"),
+        T.button("post").onClick(e -> POSTED.put(server, posts.run()))));
+    }
+  }
+
+  /**
+   * A store frozen to move takes no write from this server's own pages: what it had has gone, so a write would be lost
+   * there. The action fails instead of saying it landed.
+   */
+  @Test
+  void aStoreThatIsMovingRefusesWritesHere() throws Exception {
+    POSTED.clear();
+    try (Harness a = server("http://a", c -> { }, PostingPage::new)) {
+      BrowserStoreTest.Page alice = new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      String id = a.engine.sharedId(Room.class, "lobby");
+      SharedHub held = a.engine.peers.remote.owned(id).entry;
+      held.hub.host.job(() -> held.moving = true);
+      alice.engine.onMessage(alice.conn, Json.object("type", "event", "id", "p", "handler",
+        Harness.clickOn(alice.html, "post"), "value", ""));
+      Harness.eventually(() -> POSTED.containsKey("http://a"), "the action ran");
+      java.util.concurrent.ExecutionException failed = assertThrows(java.util.concurrent.ExecutionException.class,
+        () -> POSTED.get("http://a").get(10, java.util.concurrent.TimeUnit.SECONDS));
+      assertTrue(String.valueOf(failed.getCause()).contains("moving"), String.valueOf(failed.getCause()));
+      assertEquals(0, ((Room) held.store).posts.get().intValue(), "nothing landed");
+      held.moving = false;
+    }
+  }
+
   /** Keys that write alike, as 1 and 1L, are other stores in a cluster too, as they are on one server. */
   @Test
   void keysThatWriteAlikeAreOtherStoresInACluster() {
@@ -1422,6 +1524,10 @@ class ClusterTest {
   }
 
   private Harness browserServer(String url) {
+    return browserServer(url, "http://a", "http://b");
+  }
+
+  private Harness browserServer(String url, String... cluster) {
     Harness h = new Harness(CartPage::new, b -> b
       .withReconnectGrace(Duration.ofMillis(300))
       .withJson(new FieldJson())
@@ -1429,7 +1535,7 @@ class ClusterTest {
         .orElse(AuthCtx.anonymous()))
       .withCluster(Cluster.builder()
         .self(url)
-        .discovery(new StaticDiscovery("http://a", "http://b"))
+        .discovery(new StaticDiscovery(cluster))
         .secret("a shared secret for tests")
         .term(Duration.ofSeconds(2))
         .build()));
@@ -1493,6 +1599,39 @@ class ClusterTest {
 
   private static Exchange userOnly(String user) {
     return Exchange.of(java.util.Collections.singletonMap("user", user), java.util.Collections.emptyMap());
+  }
+
+  /**
+   * A browser's stores move twice before any tab asks for them on the server between: what came with them there goes
+   * on to the next, though no store of it was made in between.
+   */
+  @Test
+  void aBrowsersValuesNotAskedForMoveOnAgain() {
+    Harness a = browserServer("http://a", "http://a", "http://b", "http://c");
+    Harness b = browserServer("http://b", "http://a", "http://b", "http://c");
+    Harness c = browserServer("http://c", "http://a", "http://b", "http://c");
+    try {
+      BrowserStoreTest.Page first = new BrowserStoreTest.Page(a.engine, "/", Exchange.empty());
+      String cookie = BrowserStoreTest.cookieValue(first.result.setCookies());
+      first.connect();
+      int from = first.conn.size();
+      type(first, "add", "7");
+      first.awaitPatch(from, "items:7;");
+      String storeId = J2Act.browserStoreId(browserOn(a).id());
+
+      a.close();
+      Harness between = b.engine.peers.remote.owned(storeId) != null ? b : c;
+      Harness last = between == b ? c : b;
+      assertNotNull(between.engine.peers.remote.owned(storeId), "one of B and C holds it");
+      between.close();
+      assertNotNull(last.engine.peers.remote.owned(storeId), "the other holds it next");
+      BrowserStoreTest.Page later = new BrowserStoreTest.Page(last.engine, "/", BrowserStoreTest.withCookie(cookie));
+      assertTrue(later.html.contains("items:7;"), later.html);
+    } finally {
+      a.close();
+      b.close();
+      c.close();
+    }
   }
 
   @Test

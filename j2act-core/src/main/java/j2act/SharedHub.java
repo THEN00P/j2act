@@ -28,6 +28,12 @@ final class SharedHub {
   boolean retired;
   /** Gone: the next lookup for the key makes another. Guarded by this. */
   boolean ended;
+  /**
+   * Moving to another server as this one stops (ADR 0037), from the job that froze it until it moved or could not: a
+   * batch from another server is told to go where it went, and a write here fails (Cell.refuseWhileMoving), since
+   * what it had has gone.
+   */
+  volatile boolean moving;
   /** It moved to another server as this one stopped (ADR 0037): it ends here saving nothing. */
   volatile boolean handedOff;
   /**

@@ -364,6 +364,7 @@ class ValueCell extends Cell {
 
   /** On this cell's lane: the write itself. A copy of a store on another server sends it there (ADR 0037). */
   void applyWrite(Object next) {
+    refuseWhileMoving();
     markRetainedDirty();
     rt.write(node, next);
   }
@@ -371,6 +372,7 @@ class ValueCell extends Cell {
   /** On this cell's lane: the read-modify-write itself, fn on what the value is now. */
   @SuppressWarnings("unchecked")
   void applyUpdate(UnaryOperator fn) {
+    refuseWhileMoving();
     markRetainedDirty();
     rt.update(node, fn);
   }
