@@ -310,12 +310,20 @@ final class Scope {
     this.address = address;
     this.anchor = tab.nextAnchor();
     this.codeEpoch = tab.engine.codeEpoch;
+    Owner running = region.running;
+    if (running instanceof Node && tab.rt.isDisposed((Node) running) && parent.instance instanceof CutTag) {
+      // The list's node it was made under went before it was placed, and the rows running under that one moved to
+      // the list's node now: so does this one, or it would run under a node that went, keeping it and every row of
+      // its value, and of theirs, alive.
+      Node now = ((CutTag) parent.instance).node;
+      running = now != null && !tab.rt.isDisposed(now) ? now : null;
+    }
     this.slot = region.creator == parent || region.creator.disposed ? tab.rt.createSlotOwner(parent.slot)
-      : tab.rt.createSlotOwner(region.creator.slot, region.running);
-    if (region.running instanceof Node && region.creator != parent && !region.creator.disposed) {
+      : tab.rt.createSlotOwner(region.creator.slot, running);
+    if (running instanceof Node && region.creator != parent && !region.creator.disposed) {
       // A row of a list region runs as if that region's node were running: when the region's node is replaced, the
       // row goes on under the new one, and the old one is not kept by every row made while it ran.
-      runsUnder = region.running;
+      runsUnder = running;
       tab.slotsRunning.computeIfAbsent(runsUnder, n -> java.util.Collections.newSetFromMap(
         new java.util.IdentityHashMap<>())).add(this);
     }
@@ -547,6 +555,9 @@ final class Scope {
       // No setup and no primitives: a later description only brings what the view's new run made.
       CutTag cut = (CutTag) component;
       cut.placed = true;
+      // What ran as it was made is only for a scope made for it (the constructor): kept, it would keep that node,
+      // and with it whatever that node's value holds, as a list's node its rows, for as long as this lives.
+      cut.running = null;
       if (cut instanceof RegionTag) {
         // Whichever of its objects comes, its node is this scope's from now on.
         ((RegionTag) cut).shownIn = this;
