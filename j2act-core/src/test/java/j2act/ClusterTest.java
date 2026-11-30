@@ -634,6 +634,39 @@ class ClusterTest {
     }
   }
 
+  /**
+   * A page's first lookup of a store and another server opening it here, at once, make one store: both take the
+   * same lock, so the second finds what the first made.
+   */
+  @Test
+  void aLookupAndAnOpenAtOnceMakeOneStore() throws Exception {
+    try (Harness a = server("http://a")) {
+      java.util.concurrent.ExecutorService two = Executors.newFixedThreadPool(2);
+      try {
+        for (int i = 0; i < 60; i++) {
+          String key = "room" + i;
+          String id = a.engine.sharedId(Room.class, key);
+          j2act.cluster.SharedLeases.Lease lease = a.engine.leases().acquire(id, a.engine.peers.self, Duration.ofSeconds(5));
+          java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(2);
+          java.util.concurrent.Future<Room> looked = two.submit(() -> {
+            start.await();
+            return a.engine.sharedStore(Room.class, key);
+          });
+          java.util.concurrent.Future<?> opened = two.submit(() -> {
+            start.await();
+            a.engine.openOwned(id, Room.class.getName(), a.engine.json.write(key), String.class.getName(), lease);
+            return null;
+          });
+          Room room = looked.get(10, java.util.concurrent.TimeUnit.SECONDS);
+          opened.get(10, java.util.concurrent.TimeUnit.SECONDS);
+          assertTrue(a.engine.peers.remote.owned(id).entry.store == room, "one store for " + key);
+        }
+      } finally {
+        two.shutdownNow();
+      }
+    }
+  }
+
   /** Keys that write alike, as 1 and 1L, are other stores in a cluster too, as they are on one server. */
   @Test
   void keysThatWriteAlikeAreOtherStoresInACluster() {

@@ -785,6 +785,14 @@ public final class J2Act implements AutoCloseable {
     }
   }
 
+  /**
+   * The lock under which a store is made here, by its class and key: a page's first lookup, another server opening
+   * it, and a takeover all take the same one, so only one of them makes it.
+   */
+  private static Object sharedLock(SharedId id) {
+    return SHARED_LOCKS[Math.floorMod(id.hashCode(), SHARED_LOCKS.length)];
+  }
+
   /** The live hub for the key, made or revived, with one more holder. */
   private SharedHub joinShared(Class<? extends Store> type, Object key) {
     SharedId id = new SharedId(type, key);
@@ -792,7 +800,7 @@ public final class J2Act implements AutoCloseable {
       SharedHub entry = shared.get(id);
       if (entry == null) {
         // One maker per key, so the hub that consumes the snapshot is the one that stays.
-        synchronized (SHARED_LOCKS[Math.floorMod(id.hashCode(), SHARED_LOCKS.length)]) {
+        synchronized (sharedLock(id)) {
           entry = shared.get(id);
           if (entry == null) {
             entry = newShared(type, key);
@@ -876,7 +884,7 @@ public final class J2Act implements AutoCloseable {
       throw new IllegalStateException(e.getMessage() + " is not on this server: every server runs the same build", e);
     }
     requireShared(type);
-    synchronized (SHARED_LOCKS[Math.floorMod(id.hashCode(), SHARED_LOCKS.length)]) {
+    synchronized (sharedLock(new SharedId(type, key))) {
       if (peers.remote.owned(id) != null) {
         return;
       }
@@ -907,7 +915,7 @@ public final class J2Act implements AutoCloseable {
     }
     requireShared(type);
     String id = lease.store;
-    synchronized (SHARED_LOCKS[Math.floorMod(id.hashCode(), SHARED_LOCKS.length)]) {
+    synchronized (sharedLock(new SharedId(type, key))) {
       if (peers.remote.owned(id) != null) {
         throw new IllegalStateException("this server holds " + id + " already");
       }
