@@ -331,10 +331,11 @@ final class ReactiveHost {
    */
   void deliver(List<Batch> batches, java.util.function.Consumer<Throwable> done) {
     if (isStoreHost()) {
-      int[] left = {batches.size()};
+      // Each completion runs on its target's lane, so two can count down at once.
+      java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(batches.size());
       for (Batch batch : batches) {
         batch.to.applyBatch(this, batch.writes, () -> {
-          if (--left[0] == 0 && done != null) {
+          if (left.decrementAndGet() == 0 && done != null) {
             job(() -> done.accept(null));
           }
         });
