@@ -28,8 +28,11 @@ final class Remote {
     volatile SharedLeases.Lease lease;
     /** Per server, what reads its values here. */
     final Map<Link, Reader> readers = new ConcurrentHashMap<>();
-    /** Per server, how often it opened the store and did not close it. */
-    final Map<Link, Integer> holds = new ConcurrentHashMap<>();
+    /**
+     * Per server, the stubs there that opened the store and did not close it, by the id each opens it with: an open
+     * that comes again, as after one whose answer came too late, holds nothing more.
+     */
+    final Map<Link, java.util.Set<String>> holds = new ConcurrentHashMap<>();
     /** Batches by id, applied or being applied, with their answer, while their sender may send them again. */
     final Recent batches;
 
@@ -542,7 +545,7 @@ final class Remote {
       case "close": {
         Owned o = live(m);
         if (o != null) {
-          letGo(o, link, 1);
+          letGo(o, link, (String) m.get("opener"));
         }
         return;
       }
@@ -636,11 +639,15 @@ final class Remote {
         return;
       }
     }
-    o.holds.merge(link, 1, Integer::sum);
+    String opener = String.valueOf(m.get("opener"));
+    if (!o.holds.computeIfAbsent(link, l -> ConcurrentHashMap.newKeySet()).add(opener)) {
+      // That stub holds it already: this open, as one sent again after a late answer, holds nothing more.
+      engine.letGoShared(o.entry);
+    }
     if (link.gone) {
       // The link went while this open was on its way: what lost() let go of did not have this hold yet.
-      Integer holds = o.holds.remove(link);
-      for (int i = 0; holds != null && i < holds; i++) {
+      java.util.Set<String> holds = o.holds.remove(link);
+      for (int i = 0; holds != null && i < holds.size(); i++) {
         engine.letGoShared(o.entry);
       }
       return;
@@ -803,13 +810,11 @@ final class Remote {
     }
   }
 
-  private void letGo(Owned o, Link link, int times) {
-    for (int i = 0; i < times; i++) {
-      Integer left = o.holds.computeIfPresent(link, (l, n) -> n > 1 ? n - 1 : null);
+  /** The stub there that opened it as opener closes it: its hold goes, once. */
+  private void letGo(Owned o, Link link, String opener) {
+    java.util.Set<String> held = o.holds.get(link);
+    if (held != null && held.remove(opener)) {
       engine.letGoShared(o.entry);
-      if (left == null) {
-        break;
-      }
     }
   }
 
@@ -828,8 +833,8 @@ final class Remote {
       if (reader != null) {
         o.entry.hub.host.job(() -> o.entry.hub.host.published().forget(reader));
       }
-      Integer holds = o.holds.remove(link);
-      for (int i = 0; holds != null && i < holds; i++) {
+      java.util.Set<String> holds = o.holds.remove(link);
+      for (int i = 0; holds != null && i < holds.size(); i++) {
         engine.letGoShared(o.entry);
       }
     }

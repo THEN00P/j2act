@@ -143,10 +143,30 @@ public final class Paths {
     }
     if (at instanceof Map) {
       Map<?, ?> map = (Map<?, ?>) at;
-      return map.containsKey(key) ? map.get(key) : MISSING;
+      if (map.containsKey(key)) {
+        return map.get(key);
+      }
+      // A key that came over the wire as JSON has it, a Long for an Integer key: the key of its kind.
+      Object kind = sameKind(key);
+      for (Map.Entry<?, ?> e : map.entrySet()) {
+        if (kind != null && kind.equals(sameKind(e.getKey()))) {
+          return e.getValue();
+        }
+      }
+      return MISSING;
     }
     if (at instanceof Set) {
-      return ((Set<?>) at).contains(key);
+      Set<?> set = (Set<?>) at;
+      if (set.contains(key)) {
+        return true;
+      }
+      Object kind = sameKind(key);
+      for (Object member : set) {
+        if (kind != null && kind.equals(sameKind(member))) {
+          return true;
+        }
+      }
+      return false;
     }
     if (at instanceof List) {
       return MISSING;
@@ -217,7 +237,8 @@ public final class Paths {
     if (key instanceof Index) {
       return java.util.Collections.singletonMap("$at", ((Index) key).at);
     }
-    return key;
+    // A map's key or a set's member as JSON can write it, and as the holder compares it (sameKind).
+    return sameKind(key);
   }
 
   /** A key of a path as it came from another server. */

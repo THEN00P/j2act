@@ -8,6 +8,7 @@ import j2act.internal.json.Json;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -79,6 +80,22 @@ class PathsTest {
     List<Note> notes = Arrays.asList(new Note(UUID.randomUUID(), "a"), new Note(id, "b"));
     Object[] steps = Paths.steps(notes, new Object[] {1, "text"});
     assertEquals("b", Paths.at(notes, overTheWire(steps, 2), 2));
+  }
+
+  @Test
+  void aMapsIntegerKeyAndASetsMemberAreFoundAfterTheWire() {
+    Map<Integer, Boolean> allowed = new java.util.HashMap<>();
+    allowed.put(7, true);
+    Object[] steps = Paths.steps(allowed, new Object[] {7});
+    Object[] there = overTheWire(steps, 1);
+    assertEquals(true, Paths.at(allowed, there, 1), "the entry is found by its key");
+    allowed.put(7, false);
+    assertEquals(false, Paths.at(allowed, there, 1), "and its change shows");
+    java.util.Set<Integer> members = new java.util.HashSet<>(Arrays.asList(3));
+    Object[] member = overTheWire(Paths.steps(members, new Object[] {3}), 1);
+    assertEquals(true, Paths.at(members, member, 1));
+    members.remove(3);
+    assertEquals(false, Paths.at(members, member, 1));
   }
 
   @Test

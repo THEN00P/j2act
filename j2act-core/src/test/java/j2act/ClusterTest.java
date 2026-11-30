@@ -702,7 +702,7 @@ class ClusterTest {
       Remote.Owned held = a.engine.peers.remote.owned(id);
       assertNotNull(held, "A holds it");
       BrowserStoreTest.Page bob = new BrowserStoreTest.Page(b.engine, "/", Exchange.empty()).connect();
-      java.util.function.IntSupplier holds = () -> held.holds.values().stream().mapToInt(Integer::intValue).sum();
+      java.util.function.IntSupplier holds = () -> held.holds.values().stream().mapToInt(java.util.Set::size).sum();
       Harness.eventually(() -> holds.getAsInt() == 1, "B's stub holds it");
       java.util.concurrent.CountDownLatch hold = new java.util.concurrent.CountDownLatch(1);
       wires.hold = hold;
@@ -852,6 +852,74 @@ class ClusterTest {
       assertTrue(!TAGGING[0].isDone());
     } finally {
       TAGGING[0].complete(null);
+    }
+  }
+
+  /**
+   * An open whose answer comes after its call timed out, and the open the stub sends again, hold the store once: the
+   * holder counts one hold per stub, however often it opens.
+   */
+  @Test
+  void anOpenAskedAgainAfterATimeoutHoldsOnce() throws Exception {
+    FlakyLeases leases = new FlakyLeases();
+    java.util.concurrent.CountDownLatch making = new java.util.concurrent.CountDownLatch(1);
+    java.util.function.Consumer<Cluster.Builder> quick = c -> c.leases(leases).callTimeout(Duration.ofMillis(400));
+    try (Harness a = server("http://a", quick); Harness b = server("http://b", quick)) {
+      String id = a.engine.sharedId(Room.class, "lobby");
+      leases.acquire(id, a.engine.peers.self, Duration.ofSeconds(30));
+      Room.made.set(0);
+      Room.waitAt = 2;
+      Room.making = making;
+      // Code on B looks it up and keeps it, as a page would: B's stub opens it on A, and asks again when it must.
+      Thread looking = new Thread(() -> {
+        b.engine.sharedStore(Room.class, "lobby");
+        b.engine.holdShared(b.engine.shared.values().iterator().next());
+      });
+      looking.setDaemon(true);
+      looking.start();
+      Harness.eventually(() -> Room.made.get() >= 2, "A makes the room for B's open");
+      // Longer than B waits for the answer, and then for its retry: B asks again meanwhile.
+      Thread.sleep(4_000);
+      making.countDown();
+      Harness.eventually(() -> a.engine.peers.remote.owned(id) != null, "A holds the room");
+      Remote.Owned held = a.engine.peers.remote.owned(id);
+      java.util.function.IntSupplier holds = () -> held.holds.values().stream().mapToInt(java.util.Set::size).sum();
+      Harness.eventually(() -> holds.getAsInt() >= 1, "B holds it");
+      Thread.sleep(1_500);
+      assertEquals(1, holds.getAsInt(), "one hold for B's one stub");
+    } finally {
+      Room.making = null;
+      making.countDown();
+    }
+  }
+
+  /**
+   * What waits on a stub for a revision of a store that then starts anew, as after its holder died, goes on: no
+   * revision of the start before ever comes, and a click waiting on it would hold its tab's events for good.
+   */
+  @Test
+  void whatWaitsForARevisionOfAStartThatEndedGoesOn() throws Exception {
+    Harness a = server("http://a");
+    try (Harness b = server("http://b")) {
+      new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      BrowserStoreTest.Page bob = new BrowserStoreTest.Page(b.engine, "/", Exchange.empty()).connect();
+      String id = b.engine.sharedId(Room.class, "lobby");
+      Stub stub = b.engine.peers.stubs.get(id);
+      assertNotNull(stub, "B has a stub of it");
+      java.util.concurrent.CountDownLatch went = new java.util.concurrent.CountDownLatch(1);
+      Map<String, Long> far = new java.util.HashMap<>();
+      for (String address : stub.cells.keySet()) {
+        far.put(address, 1_000_000L);
+      }
+      stub.whenAt(far, went::countDown);
+      wires.engines.remove("http://a");
+      wires.cut.add("http://a");
+      a.close();
+      Harness.eventually(() -> b.engine.peers.remote.owned(id) != null, "B holds it now");
+      assertTrue(went.await(10, java.util.concurrent.TimeUnit.SECONDS), "what waited went on");
+      assertTrue(bob != null);
+    } finally {
+      a.close();
     }
   }
 

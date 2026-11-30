@@ -42,8 +42,13 @@ final class Stub {
   private volatile boolean closed;
   /** A retry is scheduled: the next failure waits for it, so one open at a time is ever asked (retryLater). */
   private final java.util.concurrent.atomic.AtomicBoolean retrying = new java.util.concurrent.atomic.AtomicBoolean();
-  /** Which open is the current one: an answer to an older one is let go of again, so holds never pile up. */
+  /** Which open is the current one: an answer to an older one changes nothing here. */
   private final java.util.concurrent.atomic.AtomicLong opens = new java.util.concurrent.atomic.AtomicLong();
+  /**
+   * Who opens the store, the same for every open and close of this stub: the holder counts one hold for it however
+   * often it opens, as after an open whose answer came too late and was asked again.
+   */
+  private final String opener;
   final Map<String, Stubbed> cells = new ConcurrentHashMap<>();
   /** What pages here read of it. Lane-only, the stub's. */
   private final Set<String> subscribed = new LinkedHashSet<>();
@@ -63,6 +68,7 @@ final class Stub {
     this.type = type;
     this.key = key;
     this.keyType = keyType;
+    this.opener = peers.self.id() + ":" + peers.batchIds.incrementAndGet();
   }
 
   /** For a browser's stub (ADR 0037): what its open says besides the store, the identity of its tabs here. */
@@ -153,15 +159,13 @@ final class Stub {
     }
     link = l;
     long attempt = opens.incrementAndGet();
-    Map<String, Object> open = Peers.message("open", "store", store, "type", type, "key", key, "keyType", keyType);
+    Map<String, Object> open = Peers.message("open", "store", store, "type", type, "key", key, "keyType", keyType,
+      "opener", opener);
     open.putAll(opening);
     peers.ask(l, open)
       .whenComplete((answer, error) -> {
         if (attempt != opens.get()) {
-          // Another open went since: this one's hold, if it got one, is given back.
-          if (error == null && answer != null && Boolean.TRUE.equals(answer.get("ok"))) {
-            l.send(Peers.message("close", "store", store, "gen", answer.get("gen")));
-          }
+          // Another open went since, as this stub: the holder counts the one hold for both.
           return;
         }
         if (error != null || answer == null) {
@@ -196,7 +200,7 @@ final class Stub {
   /** Lane-only. The holder has the store: what pages here read, it sends from now on. */
   private void opened(Link l, String gen, long leaseEpoch) {
     if (closed) {
-      l.send(Peers.message("close", "store", store, "gen", gen));
+      l.send(Peers.message("close", "store", store, "gen", gen, "opener", opener));
       return;
     }
     boolean restarted = generation != null && !generation.equals(gen);
@@ -207,6 +211,15 @@ final class Stub {
       if (restarted) {
         // Another start of the store numbers its revisions anew.
         cell.feed().restart();
+      }
+    }
+    if (restarted) {
+      // What waited for revisions of the start before never gets them: it goes on, and a click is checked again
+      // against the store as it is now.
+      List<Map.Entry<Map<String, Long>, Runnable>> waited = new ArrayList<>(waitingFor);
+      waitingFor.clear();
+      for (Map.Entry<Map<String, Long>, Runnable> w : waited) {
+        w.getValue().run();
       }
     }
     for (String address : subscribed) {
@@ -488,8 +501,11 @@ final class Stub {
   /** Waiting for revisions of the holder's, with what runs once the stub has them. Lane-only. */
   private final List<Map.Entry<Map<String, Long>, Runnable>> waitingFor = new ArrayList<>();
 
-  /** Runs then once the stub has these revisions of its values, on its own lane. */
-  private void whenAt(Map<String, Long> revisions, Runnable then) {
+  /**
+   * Runs then once the stub has these revisions of its values, on its own lane, or once the store started anew and
+   * no revision of the start before will come.
+   */
+  void whenAt(Map<String, Long> revisions, Runnable then) {
     entry.hub.host.job(() -> {
       if (has(revisions)) {
         then.run();
@@ -584,7 +600,7 @@ final class Stub {
     closed = true;
     Link l = link;
     if (live && l != null) {
-      l.send(Peers.message("close", "store", store, "gen", generation));
+      l.send(Peers.message("close", "store", store, "gen", generation, "opener", opener));
     }
   }
 
