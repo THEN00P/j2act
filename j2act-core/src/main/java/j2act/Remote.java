@@ -263,6 +263,8 @@ final class Remote {
     owned.remove(o.store, o);
     tellGone(o);
     engine.endShared(o.entry);
+    // Its pages here mount again, and find the store where its lease is now.
+    engine.remountUsers(o.entry);
   }
 
   private void tellGone(Owned o) {

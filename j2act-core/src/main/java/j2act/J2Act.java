@@ -757,7 +757,24 @@ public final class J2Act implements AutoCloseable {
       // It holds the store already: the lookup's count goes again.
       releaseShared(entry);
     }
+    if (entry.tabs.add(tab)) {
+      tab.ended.whenComplete((v, e) -> entry.tabs.remove(tab));
+    }
     return type.cast(entry.store);
+  }
+
+  /**
+   * A store this server held ended here while it lives on elsewhere, as when its lease went (ADR 0037): the pages here
+   * that use it hold this object, from their components' setup(), and it no longer changes. Each mounts again, its
+   * Retained State saved first as on a shutdown (ADR 0026), so its components look the store up where it lives now.
+   */
+  void remountUsers(SharedHub entry) {
+    for (Tab tab : new java.util.ArrayList<>(entry.tabs)) {
+      if (tabs.get(tab.id) == tab && !tab.disposed) {
+        retire(tab, "expired");
+      }
+    }
+    entry.tabs.clear();
   }
 
   /**

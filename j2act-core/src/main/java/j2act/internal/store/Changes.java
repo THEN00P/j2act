@@ -194,9 +194,34 @@ public final class Changes {
       }
     }
     // A map keeps its keys in the order they came, which a copy keeps too: a changed order is the whole map's.
-    if (!sameOrder(before, after)) {
+    if (!sameOrder(before, after) || insertionOrdered(after) && !keptInOrder(before.keySet(), after.keySet())) {
       throw WHOLE;
     }
+  }
+
+  /** A map or set whose order is the order its keys came in, which a copy applying puts and removes changes. */
+  private static boolean insertionOrdered(Object c) {
+    return c instanceof java.util.LinkedHashMap || c instanceof java.util.LinkedHashSet;
+  }
+
+  /**
+   * Whether a copy that removes what went and adds what came, at the end, as a put does, has after's order: what
+   * stayed in before's order, then what came in after's. A key that came before one that stayed, or a reordering,
+   * says no: the whole value goes then.
+   */
+  private static boolean keptInOrder(java.util.Collection<?> before, java.util.Collection<?> after) {
+    java.util.Iterator<?> want = after.iterator();
+    for (Object k : before) {
+      if (after.contains(k) && (!want.hasNext() || !Objects.equals(want.next(), k))) {
+        return false;
+      }
+    }
+    for (Object k : after) {
+      if (!before.contains(k) && (!want.hasNext() || !Objects.equals(want.next(), k))) {
+        return false;
+      }
+    }
+    return !want.hasNext();
   }
 
   private static boolean sameOrder(Map<?, ?> before, Map<?, ?> after) {
@@ -230,6 +255,10 @@ public final class Changes {
       if (!before.contains(e)) {
         ops.add(new Put(e, Boolean.TRUE, false));
       }
+    }
+    // An ordered set's order is the order its members came in: one the puts cannot give is the whole set's.
+    if (insertionOrdered(after) && !keptInOrder(before, after)) {
+      throw WHOLE;
     }
   }
 

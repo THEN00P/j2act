@@ -30,6 +30,11 @@ final class SharedHub {
   boolean ended;
   /** It moved to another server as this one stopped (ADR 0037): it ends here saving nothing. */
   volatile boolean handedOff;
+  /**
+   * The tabs on this server that looked the store up, while they live: the store they hold, as their components
+   * hold it from setup(), is this object, so if it ends here while the store lives on, they mount again (ADR 0037).
+   */
+  final java.util.Set<Tab> tabs = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
   /** What a store has as it moves from a server that stops (ADR 0037). */
   static final class Handed {

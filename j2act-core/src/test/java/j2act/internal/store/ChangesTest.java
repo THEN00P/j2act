@@ -185,6 +185,38 @@ class ChangesTest {
     }
   }
 
+  /**
+   * An insertion-ordered map or set keeps its order on a copy that applies the changes, or the changes are the whole
+   * value: a key that came before one that stayed, or a reordering, cannot be given by puts and removes.
+   */
+  @Test
+  void orderedMapsAndSetsKeepTheirOrderOrGoWhole() {
+    java.util.function.Function<Object, Object> id = r -> null;
+    java.util.LinkedHashMap<String, String> map = new java.util.LinkedHashMap<>();
+    map.put("a", "1");
+    map.put("c", "3");
+    java.util.LinkedHashMap<String, String> inserted = new java.util.LinkedHashMap<>();
+    inserted.put("a", "1");
+    inserted.put("b", "2");
+    inserted.put("c", "3");
+    assertEquals(null, Changes.between(map, inserted, id), "a key before one that stayed: the whole map");
+    java.util.LinkedHashMap<String, String> appended = new java.util.LinkedHashMap<>(map);
+    appended.put("d", "4");
+    Changes changes = Changes.between(map, appended, id);
+    assertNotNull(changes, "a key at the end is a change");
+    Object copy = shape.create(new java.util.LinkedHashMap<>(map));
+    shape.<java.util.Map<String, String>>update(copy, d -> changes.applyTo(shape, d, new Changes.Run(shape)));
+    rt.flush();
+    assertEquals(List.of("a", "c", "d"), new ArrayList<>(((java.util.Map<?, ?>) shape.value(copy)).keySet()));
+
+    java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>(List.of("a", "c"));
+    assertEquals(null, Changes.between(set, new java.util.LinkedHashSet<>(List.of("a", "b", "c")), id),
+      "a member before one that stayed: the whole set");
+    assertEquals(null, Changes.between(set, new java.util.LinkedHashSet<>(List.of("c", "a")), id),
+      "a reordering: the whole set");
+    assertNotNull(Changes.between(set, new java.util.LinkedHashSet<>(List.of("a", "c", "d")), id));
+  }
+
   /** A post and a delete: one splice each, and what read other rows runs not at all. */
   @Test
   void aPostAndADeleteAreASpliceEach() {

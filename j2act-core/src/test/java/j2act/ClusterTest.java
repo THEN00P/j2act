@@ -234,7 +234,13 @@ class ClusterTest {
     /** While set, a renewal waits for it, as a call that hangs would. */
     volatile java.util.concurrent.CountDownLatch hang;
 
+    /** While set, a renewal is refused, as when another server took the lease. */
+    volatile boolean refuse;
+
     @Override public boolean renew(Lease lease, Duration term) {
+      if (refuse) {
+        return false;
+      }
       java.util.concurrent.CountDownLatch h = hang;
       if (h != null) {
         try {
@@ -1014,6 +1020,24 @@ class ClusterTest {
         Thread.currentThread().interrupt();
       }
       assertEquals(3, ROWS.get(), "one run of each row as the page loads");
+    }
+  }
+
+  /**
+   * A server that loses a store's lease while its own pages use the store has those pages mount again: their
+   * components hold the store object that ended here, and look it up anew where it lives now.
+   */
+  @Test
+  void pagesOnAServerThatLostTheLeaseMountAgain() {
+    FlakyLeases leases = new FlakyLeases();
+    try (Harness a = server("http://a", c -> c.leases(leases))) {
+      BrowserStoreTest.Page alice = new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      String id = a.engine.sharedId(Room.class, "lobby");
+      assertNotNull(a.engine.peers.remote.owned(id), "A holds it");
+      int from = alice.conn.size();
+      leases.refuse = true;
+      alice.conn.await(from, m -> "expired".equals(m.get("type")));
+      assertTrue(a.engine.peers.remote.owned(id) == null, "the store ended here");
     }
   }
 
