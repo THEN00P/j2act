@@ -906,10 +906,11 @@ final class Scope {
     value = withLatestChildren(value);
     html = value;
     if (value == embedded) {
-      // What is around it brings this along, in its own patch. A list's patch is its rows as they showed when it went,
-      // which a hold can have kept this from yet: one more goes, unless the page has this already.
+      // What is around it brings this along, in its own patch. A list's patch, a keyed list's or a region of rows', is
+      // its rows as they showed when it went, which a hold can have kept this from yet: one more goes, unless the page
+      // has this already.
       sent = value;
-      if (parent != null && parent.isList() && !value.equals(onPage())) {
+      if (parent != null && (parent.isList() || parent.pageRows != null) && !value.equals(onPage())) {
         tab.queuePatch(parent);
       }
     } else if (value.equals(sent)) {
