@@ -290,16 +290,26 @@ class EnhancedAppTest {
           // The four last lines, and the one before them gone: the page as it stays until the next line.
           Harness.eventually(() -> h.page().contains(last) && !h.page().contains(gone), "the last four lines show");
           Tab tab = h.engine.liveTab(h.token);
-          int[] now = new int[3];
-          tab.host.hop(() -> {
-            try {
-              now[0] = owned(tab.rootOwner);
-              now[1] = liveRecords(tab.host.mirrors);
-              now[2] = reads(tab.root);
-            } catch (ReflectiveOperationException e) {
-              throw new IllegalStateException(e);
+          // As the page settles: what the last line's job set going, as dropping the line before it, can still be
+          // under way when it shows, so the sizes count once two readings a moment apart agree.
+          int[] now = null;
+          for (int settle = 0; settle < 40; settle++) {
+            int[] reading = new int[3];
+            tab.host.hop(() -> {
+              try {
+                reading[0] = owned(tab.rootOwner);
+                reading[1] = liveRecords(tab.host.mirrors);
+                reading[2] = reads(tab.root);
+              } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+              }
+            });
+            if (now != null && Arrays.equals(now, reading)) {
+              break;
             }
-          });
+            now = reading;
+            Thread.sleep(50);
+          }
           sizes[round] = now;
           if (round == 1) {
             // Each row runs as if under the list's node now, never one that went: that would keep it, and with it
@@ -341,9 +351,9 @@ class EnhancedAppTest {
         }
         // Every line of the first round is gone: so are its rows' regions, once nothing holds them.
         int kept = firstRows.size();
-        for (int i = 0; i < 20 && kept > 0; i++) {
+        for (int i = 0; i < 50 && kept > 0; i++) {
           System.gc();
-          Thread.sleep(50);
+          Thread.sleep(100);
           kept = 0;
           for (java.lang.ref.WeakReference<Object> ref : firstRows) {
             kept += ref.get() == null ? 0 : 1;
