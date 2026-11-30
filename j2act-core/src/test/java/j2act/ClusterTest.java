@@ -923,6 +923,53 @@ class ClusterTest {
     }
   }
 
+  static final java.util.concurrent.atomic.AtomicInteger ROWS = new java.util.concurrent.atomic.AtomicInteger();
+  /** The server whose pages' rows ROWS counts. */
+  static volatile J2Act countOn;
+
+  static final class RowsPage extends LiveComponent {
+    @Override protected View setup() {
+      Room room = useSharedStore(Room.class, "lobby");
+      return () -> T.page("r", T.div(KeyedListTest.keyed(room.messages.get(), Message::getId, m -> {
+        // Captures nothing, so it is the same row function on every run of the view, as a plain build keeps rows.
+        if (Tab.current().engine == countOn) {
+          ROWS.incrementAndGet();
+        }
+        return T.div(T.span(m.getText()));
+      })), T.span("posts:" + room.posts.get() + ";"));
+    }
+  }
+
+  /**
+   * A page on a stub's server runs each row once as it loads, as one on the holder's does, though its view runs once
+   * for each value of the store that comes: a run that stopped for a value not come yet made the list and its rows,
+   * which the next run's list takes over (ADR 0036).
+   */
+  @Test
+  void aPageOnAStubsServerRunsEachRowOnceAsItLoads() {
+    FlakyLeases leases = new FlakyLeases();
+    try (Harness a = server("http://a", c -> c.leases(leases), RowsPage::new);
+         Harness b = server("http://b", c -> c.leases(leases), RowsPage::new)) {
+      new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      Room room = a.engine.sharedStore(Room.class, "lobby");
+      for (int i = 1; i <= 3; i++) {
+        room.post("m" + i);
+      }
+      Harness.eventually(() -> room.messages.get().size() == 3, "the room has its lines");
+      ROWS.set(0);
+      countOn = b.engine;
+      BrowserStoreTest.Page bob = new BrowserStoreTest.Page(b.engine, "/", Exchange.empty()).connect();
+      Harness.eventually(() -> bob.html.contains(">m3<")
+        || !bob.conn.since(0, m -> m.toString().contains(">m3<")).isEmpty(), "Bob's page shows the lines");
+      try {
+        Thread.sleep(500);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      assertEquals(3, ROWS.get(), "one run of each row as the page loads");
+    }
+  }
+
   /** Keys that write alike, as 1 and 1L, are other stores in a cluster too, as they are on one server. */
   @Test
   void keysThatWriteAlikeAreOtherStoresInACluster() {

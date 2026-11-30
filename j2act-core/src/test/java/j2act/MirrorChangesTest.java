@@ -64,6 +64,36 @@ class MirrorChangesTest {
     }
   }
 
+  static final java.util.concurrent.atomic.AtomicInteger ROWS = new java.util.concurrent.atomic.AtomicInteger();
+
+  static final class CountingPage extends LiveComponent {
+    @Override protected View setup() {
+      Room room = Reactive.useSharedStore(Room.class, "counted");
+      return () -> T.page("room", T.div(KeyedListTest.keyed(room.lines.get(), Line::getId, line -> {
+        ROWS.incrementAndGet();
+        return T.div(T.span(line.getText()));
+      })).withId("messages"));
+    }
+  }
+
+  /** A page of a shared store that has lines already runs each line's row once as it loads, not once more after. */
+  @Test
+  void aPageThatLoadsRunsEachRowOnce() {
+    try (Harness h = new Harness(CountingPage::new)) {
+      Room room = h.engine.sharedStore(Room.class, "counted");
+      for (int i = 1; i <= 3; i++) {
+        room.post("m" + i);
+      }
+      Harness.eventually(() -> room.lines.get().size() == 3, "the room has its lines");
+      ROWS.set(0);
+      h.load();
+      h.connect();
+      room.post("m4");
+      Harness.eventually(() -> h.page().contains("<span>m4</span>"), "m4 shows");
+      assertEquals(4, ROWS.get(), "three rows as the page loads and one for the line that came: " + ROWS.get());
+    }
+  }
+
   private static StoreMirror.Copying copying(Harness h) {
     Tab tab = h.engine.liveTab(h.token);
     StoreMirror.Copying[] out = new StoreMirror.Copying[1];
