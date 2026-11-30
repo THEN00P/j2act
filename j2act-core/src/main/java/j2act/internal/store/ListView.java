@@ -70,7 +70,7 @@ public final class ListView<E> extends AbstractList<E> implements StoreView, Ran
   @Override public int size() {
     return shape.at(target, () -> {
       int size = shape.rt.storeLength(target);
-      shape.noted(target, null, JavaShape.Reads.SIZE);
+      shape.noted(target, Paths.WHOLE, JavaShape.Reads.SIZE);
       return size;
     });
   }
@@ -109,36 +109,127 @@ public final class ListView<E> extends AbstractList<E> implements StoreView, Ran
     }
   }
 
+  /** A walk: each element read as get(i) reads it, and its end, once reached, as a read of how many (END). */
   @Override public java.util.Iterator<E> iterator() {
-    return quiet.iterator();
+    return new java.util.Iterator<E>() {
+      private int next;
+      private int last = -1;
+
+      @Override public boolean hasNext() {
+        if (next < length()) {
+          return true;
+        }
+        shape.noted(target, Paths.WHOLE, JavaShape.Reads.END);
+        return false;
+      }
+
+      @Override public E next() {
+        if (!hasNext()) {
+          throw new java.util.NoSuchElementException();
+        }
+        last = next;
+        return get(next++);
+      }
+
+      @Override public void remove() {
+        if (last < 0) {
+          throw new IllegalStateException();
+        }
+        ListView.this.remove(last);
+        next = last;
+        last = -1;
+      }
+    };
   }
 
+  /** A walk either way: each element read as get(i) reads it, and the end, once reached going forward (END). */
   @Override public java.util.ListIterator<E> listIterator(int index) {
-    return quiet.listIterator(index);
+    java.util.ListIterator<E> walk = quiet.listIterator(index);
+    return new java.util.ListIterator<E>() {
+      @Override public boolean hasNext() {
+        if (walk.hasNext()) {
+          return true;
+        }
+        shape.noted(target, Paths.WHOLE, JavaShape.Reads.END);
+        return false;
+      }
+
+      @Override public E next() {
+        if (!hasNext()) {
+          throw new java.util.NoSuchElementException();
+        }
+        return walk.next();
+      }
+
+      @Override public boolean hasPrevious() {
+        return walk.hasPrevious();
+      }
+
+      @Override public E previous() {
+        return walk.previous();
+      }
+
+      @Override public int nextIndex() {
+        return walk.nextIndex();
+      }
+
+      @Override public int previousIndex() {
+        return walk.previousIndex();
+      }
+
+      @Override public void remove() {
+        walk.remove();
+      }
+
+      @Override public void set(E e) {
+        walk.set(e);
+      }
+
+      @Override public void add(E e) {
+        walk.add(e);
+      }
+    };
   }
 
   @Override public java.util.Spliterator<E> spliterator() {
-    return quiet.spliterator();
+    return java.util.Spliterators.spliterator(iterator(), length(), java.util.Spliterator.ORDERED);
   }
 
   @Override public Object[] toArray() {
-    return quiet.toArray();
+    return walked().toArray();
   }
 
   @Override public <T> T[] toArray(T[] a) {
-    return quiet.toArray(a);
+    return walked().toArray(a);
   }
 
+  /** What a walk gives. */
+  private java.util.List<E> walked() {
+    java.util.List<E> out = new java.util.ArrayList<>();
+    iterator().forEachRemaining(out::add);
+    return out;
+  }
+
+  /**
+   * A search: each element it looked at read, and when it found none, how many there are (SIZE), since one more could
+   * be it. It decides what shows, as contains(...) in a condition does, so it counts from regions further out too.
+   */
   @Override public int indexOf(Object o) {
-    return quiet.indexOf(o);
+    int i = quiet.indexOf(o);
+    if (i < 0) {
+      shape.noted(target, Paths.WHOLE, JavaShape.Reads.SIZE);
+    }
+    return i;
   }
 
+  /** A search from the end, which one more element changes wherever it finds one: how many there are (SIZE). */
   @Override public int lastIndexOf(Object o) {
+    shape.noted(target, Paths.WHOLE, JavaShape.Reads.SIZE);
     return quiet.lastIndexOf(o);
   }
 
   @Override public boolean contains(Object o) {
-    return quiet.contains(o);
+    return indexOf(o) >= 0;
   }
 
   @Override public java.util.List<E> subList(int from, int to) {
@@ -152,6 +243,7 @@ public final class ListView<E> extends AbstractList<E> implements StoreView, Ran
       if (index < 0 || index >= size) {
         // Out of range now, and worth knowing when the list grows to it.
         shape.rt.storeLength(target);
+        shape.noted(target, Paths.WHOLE, JavaShape.Reads.SIZE);
         throw new IndexOutOfBoundsException("Index: " + index + ", Size: " + size);
       }
       Object value = shape.rt.storeGet(target, index);

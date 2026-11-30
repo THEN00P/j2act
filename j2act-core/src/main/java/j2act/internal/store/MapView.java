@@ -41,10 +41,24 @@ public final class MapView<K, V> extends AbstractMap<K, V> implements StoreView 
     });
   }
 
+  /** A search of the values: each it looked at read, and when none was it, how many there are (SIZE). */
+  @Override public boolean containsValue(Object value) {
+    for (Entry<K, V> e : entrySet()) {
+      if (java.util.Objects.equals(e.getValue(), value)) {
+        return true;
+      }
+    }
+    shape.at(target, () -> {
+      shape.noted(target, Paths.WHOLE, JavaShape.Reads.SIZE);
+      return null;
+    });
+    return false;
+  }
+
   @Override public int size() {
     return shape.at(target, () -> {
       int size = shape.rt.storeKeys(target).size();
-      shape.noted(target, null, JavaShape.Reads.SIZE);
+      shape.noted(target, Paths.WHOLE, JavaShape.Reads.SIZE);
       return size;
     });
   }
@@ -91,7 +105,12 @@ public final class MapView<K, V> extends AbstractMap<K, V> implements StoreView 
           private Object last;
 
           @Override public boolean hasNext() {
-            return it.hasNext();
+            if (it.hasNext()) {
+              return true;
+            }
+            // The end of a walk: what it found depends on how many there are.
+            shape.noted(target, Paths.WHOLE, JavaShape.Reads.END);
+            return false;
           }
 
           @Override @SuppressWarnings("unchecked") public Entry<K, V> next() {

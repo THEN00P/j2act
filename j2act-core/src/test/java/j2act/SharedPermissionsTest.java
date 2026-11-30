@@ -212,6 +212,8 @@ class SharedPermissionsTest {
     final Stored<java.util.Map<String, String>> permissions = createStore(new java.util.LinkedHashMap<>(
       java.util.Map.of("alice", "admin")));
     final Signal<Integer> resets = createSignal(0);
+    final Stored<List<String>> blocked = createStore(new ArrayList<>());
+    final Signal<Integer> posts = createSignal(0);
   }
 
   /** The button shows while the page's user has a key in the map: asking whether it is there decides it. */
@@ -220,7 +222,27 @@ class SharedPermissionsTest {
       Grants grants = useSharedStore(Grants.class, "room");
       String user = Reactive.auth().name();
       return () -> T.page("g", T.div(grants.permissions.get().containsKey(user)
-        ? T.button("reset").onClick(e -> grants.resets.update(n -> n + 1)) : T.span("no reset")));
+        ? T.button("reset").onClick(e -> grants.resets.update(n -> n + 1)) : T.span("no reset"),
+        !grants.blocked.get().contains(user)
+        ? T.button("post").onClick(e -> grants.posts.update(n -> n + 1)) : T.span("blocked")));
+    }
+  }
+
+  /** A button that shows because a list does not hold the user is refused once it does: the search read its end. */
+  @Test
+  void aClickFromBeforeTheUserWasBlockedIsRefused() throws Exception {
+    try (Harness h = BrowserStoreTest.harness(GrantsPage::new)) {
+      BrowserStoreTest.Page alice = open(h, "alice");
+      assertTrue(alice.html.contains("post"), alice.html);
+      Grants grants = h.engine.sharedStore(Grants.class, "room");
+      CountDownLatch release = block(h, alice);
+      String click = clickWithoutWaiting(alice, "post");
+      grants.blocked.update(list -> list.add("alice"));
+      Harness.eventually(() -> grants.blocked.get().contains("alice"), "the store has it");
+      published(h);
+      release.countDown();
+      assertFalse(ran(alice, click), "the click waited for the page to catch up, and its button was gone");
+      assertEquals(0, grants.posts.get().intValue(), "nothing ran");
     }
   }
 

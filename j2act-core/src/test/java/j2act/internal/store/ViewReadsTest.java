@@ -41,16 +41,19 @@ class ViewReadsTest {
     map.put("a", "1");
     map.put("b", "2");
     everyRead(shape.value(shape.create(map)), Map.class, "a");
+    everyRead(shape.value(shape.create(new LinkedHashMap<>())), Map.class, "z");
   }
 
   @Test
   void everyReadOfASetSaysWhatItRead() {
     everyRead(shape.value(shape.create(new LinkedHashSet<>(List.of("a", "b")))), Set.class, "a");
+    everyRead(shape.value(shape.create(new LinkedHashSet<>())), Set.class, "z");
   }
 
   @Test
   void everyReadOfAListSaysWhatItRead() {
     everyRead(shape.value(shape.create(new ArrayList<>(List.of("a", "b")))), List.class, "a");
+    everyRead(shape.value(shape.create(new ArrayList<>())), List.class, "z");
   }
 
   /** What each read says: asking for a key says whether it is there, size() says how many, a walk each it gave. */
@@ -61,37 +64,60 @@ class ViewReadsTest {
     assertEquals(List.of(JavaShape.Reads.HAS), kinds(() -> view.containsKey("a")));
     assertEquals(List.of(JavaShape.Reads.SIZE), kinds(view::size));
     Set<?> set = (Set<?>) shape.value(shape.create(new LinkedHashSet<>(List.of("a", "b"))));
-    assertEquals(List.of(JavaShape.Reads.HAS, JavaShape.Reads.HAS), kinds(() -> new ArrayList<>(set)),
-      "a copy reads each member, not how many");
+    assertEquals(List.of(JavaShape.Reads.HAS, JavaShape.Reads.HAS, JavaShape.Reads.END),
+      kinds(() -> new ArrayList<>(set)), "a copy reads each member and its end, not how many");
     List<?> list = (List<?>) shape.value(shape.create(new ArrayList<>(List.of("a", "b"))));
-    assertEquals(List.of(JavaShape.Reads.VALUE, JavaShape.Reads.VALUE), kinds(() -> new ArrayList<>(list)),
-      "a copy reads each element, not how many: a post holds up no click on another message");
-    assertEquals(List.of(JavaShape.Reads.VALUE, JavaShape.Reads.VALUE), kinds(() -> {
+    assertEquals(List.of(JavaShape.Reads.VALUE, JavaShape.Reads.VALUE, JavaShape.Reads.END),
+      kinds(() -> new ArrayList<>(list)), "a copy reads each element and its end, which counts only where it was read:"
+      + " a post holds up no click on another message");
+    assertEquals(List.of(JavaShape.Reads.VALUE, JavaShape.Reads.VALUE, JavaShape.Reads.END), kinds(() -> {
       for (Object e : list) {
         e.hashCode();
       }
     }));
     assertEquals(List.of(JavaShape.Reads.SIZE), kinds(list::isEmpty));
+    assertTrue(kinds(() -> list.contains("z")).contains(JavaShape.Reads.SIZE),
+      "a search that found nothing reads how many there are: one more could be it");
+    assertEquals(List.of(JavaShape.Reads.VALUE), kinds(() -> list.contains("a")), "one that found it, only what it saw");
+    List<?> none = (List<?>) shape.value(shape.create(new ArrayList<>()));
+    assertEquals(List.of(JavaShape.Reads.END), kinds(() -> none.forEach(e -> { })), "a walk reads its end");
+    assertEquals(List.of(JavaShape.Reads.SIZE), kinds(() -> none.contains("z")));
   }
 
-  private void everyRead(Object view, Class<?> api, Object present) {
+  /**
+   * Calls each read of api on view with arg, on a full collection and on an empty one, where a search finds nothing and
+   * a walk ends at once: what it gave then depends on what is there as much as when it found something.
+   */
+  private void everyRead(Object view, Class<?> api, Object arg) {
+    boolean empty = view instanceof Map ? ((Map<?, ?>) view).isEmpty() : ((Collection<?>) view).isEmpty();
     List<String> checked = new ArrayList<>();
     for (Method m : api.getMethods()) {
       if (Modifier.isStatic(m.getModifiers()) || NOT_READS.contains(m.getName())) {
         continue;
       }
+      if (empty && m.getName().equals("subList")) {
+        // The only range of an empty list is empty, and stays so: nothing to read.
+        continue;
+      }
       Object[] args = new Object[m.getParameterCount()];
       for (int i = 0; i < args.length; i++) {
-        args[i] = sample(m.getParameterTypes()[i], i, present, m);
+        args[i] = sample(m.getParameterTypes()[i], empty ? 0 : i, arg, m);
       }
       List<Integer> kinds = kinds(() -> {
         try {
           drain(m.invoke(view, args));
+        } catch (java.lang.reflect.InvocationTargetException e) {
+          // Nothing there to give, as get(0) of an empty list: what it read still says when there will be.
+          if (!(e.getCause() instanceof IndexOutOfBoundsException
+              || e.getCause() instanceof java.util.NoSuchElementException)) {
+            throw new IllegalStateException(m + " failed", e);
+          }
         } catch (ReflectiveOperationException e) {
           throw new IllegalStateException(m + " failed", e);
         }
       });
-      assertTrue(!kinds.isEmpty(), m + " reads " + api.getSimpleName() + " without saying what it read");
+      assertTrue(!kinds.isEmpty(), m + " reads " + (empty ? "an empty " : "") + api.getSimpleName()
+        + " without saying what it read");
       checked.add(m.getName());
     }
     assertTrue(checked.size() > 5, "checked " + checked);
@@ -129,15 +155,15 @@ class ViewReadsTest {
   }
 
   /** An argument for parameter i of m: the int ones count up, so subList(0, 1) holds the element. */
-  private static Object sample(Class<?> type, int i, Object present, Method m) {
+  private static Object sample(Class<?> type, int i, Object arg, Method m) {
     if (type == Object.class) {
-      return present;
+      return arg;
     }
     if (type == int.class) {
       return i;
     }
     if (type == Collection.class) {
-      return List.of(present);
+      return List.of(arg);
     }
     if (type == Object[].class) {
       return new Object[0];

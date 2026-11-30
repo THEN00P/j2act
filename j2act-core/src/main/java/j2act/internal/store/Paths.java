@@ -16,6 +16,16 @@ public final class Paths {
   /** What a path finds where its part is gone. */
   public static final Object MISSING = new Object();
 
+  /**
+   * The key last in a read's keys that reads the whole object there, as its size does or a read of a class that does
+   * not track its fields: not null, which a map may hold as a key.
+   */
+  public static final Object WHOLE = new Object() {
+    @Override public String toString() {
+      return "(whole)";
+    }
+  };
+
   private Paths() {
   }
 
@@ -55,7 +65,8 @@ public final class Paths {
 
   /**
    * The steps that lead from root to what keys reach in it, keys being what a store copy's targets call their parts:
-   * field names, map keys and list indexes. A null key last reads the whole object there. The result is the steps and,
+   * field names, map keys and list indexes, null among them for a map's null key. WHOLE last reads the whole object
+   * there. The result is the steps and,
    * last, what they reach, which is MISSING where nothing is.
    */
   public static Object[] steps(Object root, Object[] keys) {
@@ -63,7 +74,7 @@ public final class Paths {
     Object at = root;
     int n = 0;
     for (Object key : keys) {
-      if (key == null) {
+      if (key == WHOLE) {
         continue;
       }
       if (key instanceof Row) {
@@ -238,6 +249,9 @@ public final class Paths {
     if (key instanceof Index) {
       return java.util.Collections.singletonMap("$at", ((Index) key).at);
     }
+    if (key == WHOLE) {
+      return java.util.Collections.singletonMap("$whole", true);
+    }
     // A map's key or a set's member as JSON can write it, and as the holder compares it (sameKind).
     return sameKind(key);
   }
@@ -251,6 +265,9 @@ public final class Paths {
       }
       if (m.containsKey("$at")) {
         return new Index(((Number) m.get("$at")).intValue());
+      }
+      if (m.containsKey("$whole")) {
+        return WHOLE;
       }
     }
     return key;

@@ -61,6 +61,11 @@ public final class JavaShape implements StoreShape {
     int WHOLE = 3;
     int HAS = 4;
     int SIZE = 5;
+    /**
+     * A walk that reached the end, so what it found depends on how many there are: counts where it was read, not from
+     * a region further out, which walks a list to render its rows and says nothing of a button in one.
+     */
+    int END = 6;
 
     void read(StoreTarget target, Object key, int kind);
   }
@@ -78,7 +83,7 @@ public final class JavaShape implements StoreShape {
     }
   }
 
-  /** A tracked read of key in target, of this kind; null key for the whole of target, as its size. */
+  /** A tracked read of key in target, of this kind; Paths.WHOLE for the whole of target, as its size. */
   void noted(StoreTarget target, Object key, int kind) {
     if (reads != null && rt.getObserver() != null) {
       reads.read(target, key, kind);
@@ -87,7 +92,7 @@ public final class JavaShape implements StoreShape {
 
   void notedWhole(StoreTarget target) {
     if (reads != null && rt.getObserver() != null) {
-      reads.read(target, null, Reads.WHOLE);
+      reads.read(target, Paths.WHOLE, Reads.WHOLE);
     }
   }
 

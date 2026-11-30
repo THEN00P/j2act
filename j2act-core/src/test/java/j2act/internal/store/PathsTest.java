@@ -82,6 +82,22 @@ class PathsTest {
     assertEquals("b", Paths.at(notes, overTheWire(steps, 2), 2));
   }
 
+  /** A map's null key is a key like any other, not the mark of a read of the whole map. */
+  @Test
+  void aMapsNullKeyIsAKey() {
+    Map<String, String> map = new java.util.LinkedHashMap<>();
+    map.put(null, "x");
+    map.put("a", "y");
+    Object[] steps = Paths.steps(map, new Object[] {null});
+    assertEquals("x", steps[steps.length - 1]);
+    Object[] there = overTheWire(steps, 1);
+    map.remove(null);
+    assertEquals(Paths.MISSING, Paths.at(map, there, 1), "the key went");
+    Object[] whole = Paths.steps(map, new Object[] {Paths.WHOLE});
+    assertEquals(map, whole[whole.length - 1], "the whole map");
+    assertEquals(Paths.WHOLE, Paths.unwire(Paths.wire(Paths.WHOLE)));
+  }
+
   @Test
   void aMapsIntegerKeyAndASetsMemberAreFoundAfterTheWire() {
     Map<Integer, Boolean> allowed = new java.util.HashMap<>();

@@ -42,7 +42,7 @@ public final class SetView<E> extends AbstractSet<E> implements StoreView {
   @Override public int size() {
     return shape.at(target, () -> {
       int size = shape.rt.storeKeys(target).size();
-      shape.noted(target, null, JavaShape.Reads.SIZE);
+      shape.noted(target, Paths.WHOLE, JavaShape.Reads.SIZE);
       return size;
     });
   }
@@ -81,7 +81,12 @@ public final class SetView<E> extends AbstractSet<E> implements StoreView {
       private Object last;
 
       @Override public boolean hasNext() {
-        return it.hasNext();
+        if (it.hasNext()) {
+          return true;
+        }
+        // The end of a walk: what it found depends on how many there are.
+        shape.noted(target, Paths.WHOLE, JavaShape.Reads.END);
+        return false;
       }
 
       @Override @SuppressWarnings("unchecked") public E next() {

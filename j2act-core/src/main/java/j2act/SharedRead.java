@@ -14,7 +14,7 @@ final class SharedRead {
   final Cell source;
   /** The graph that read it. */
   final ReactiveHost reader;
-  /** For a store, the keys from its root to the part, null last for the whole object there; null for a value. */
+  /** For a store, the keys from its root to the part, Paths.WHOLE last for the whole object there; null for a value. */
   private final Object[] keys;
   private final int kind;
   /** For a value, the value seen; for a store, the snapshot the page's copy had, in which keys find the part seen. */
@@ -42,11 +42,11 @@ final class SharedRead {
 
   /**
    * Whether a handler of a region inside the one that read this still depends on it. A region further out reads a
-   * list's elements to place them, which says nothing of a button in one element; what decided that the button shows
-   * is read inside it.
+   * list's elements, and walks it to its end, to place them, which says nothing of a button in one element; what
+   * decided that the button shows is read inside it.
    */
   boolean countsFromOutside() {
-    return kind != JavaShape.Reads.ELEMENT && !inElement;
+    return kind != JavaShape.Reads.ELEMENT && kind != JavaShape.Reads.END && !inElement;
   }
 
   /**
@@ -80,7 +80,7 @@ final class SharedRead {
       // An element or a key is there or not: what changed inside an element, a read inside its region says.
       return (was == Paths.MISSING) == (is == Paths.MISSING);
     }
-    if (kind == JavaShape.Reads.SIZE) {
+    if (kind == JavaShape.Reads.SIZE || kind == JavaShape.Reads.END) {
       return sizeOf(was) == sizeOf(is);
     }
     return Paths.same(is, was);
