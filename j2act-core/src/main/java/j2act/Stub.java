@@ -432,9 +432,10 @@ final class Stub {
         return null;
       }
       return then -> {
-        int[] left = {behind.size()};
+        // Each stub counts down on its own hub's lane, so two can at once.
+        java.util.concurrent.atomic.AtomicInteger left = new java.util.concurrent.atomic.AtomicInteger(behind.size());
         behind.forEach((stub, revisions) -> stub.whenAt(revisions, () -> {
-          if (--left[0] == 0) {
+          if (left.decrementAndGet() == 0) {
             then.run();
           }
         }));

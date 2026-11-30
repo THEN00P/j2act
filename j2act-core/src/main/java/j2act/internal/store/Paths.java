@@ -24,7 +24,7 @@ public final class Paths {
     final Object id;
 
     Row(Object id) {
-      this.id = id;
+      this.id = sameKind(id);
     }
 
     @Override public boolean equals(Object other) {
@@ -117,7 +117,8 @@ public final class Paths {
     if (a == b) {
       return true;
     }
-    return a != null && a != MISSING && b != MISSING && scalar(a) && a.equals(b);
+    // A value that came over the wire compares as the holder's of the same kind (sameKind).
+    return a != null && a != MISSING && b != MISSING && scalar(a) && (a.equals(b) || sameKind(a).equals(sameKind(b)));
   }
 
   private static boolean scalar(Object value) {
@@ -129,7 +130,7 @@ public final class Paths {
       return MISSING;
     }
     for (Object element : (List<?>) at) {
-      if (element != null && Objects.equals(idOf(element), id)) {
+      if (element != null && Objects.equals(sameKind(idOf(element)), id)) {
         return element;
       }
     }
@@ -153,6 +154,30 @@ public final class Paths {
     Kinds.Layout l = Kinds.layout(at.getClass());
     Integer i = l == null || !(key instanceof String) ? null : l.index.get(key);
     return i == null ? MISSING : Kinds.read(l.fields[i], at);
+  }
+
+  /**
+   * An id as it compares, whichever side of the wire it was read on: JSON gives a whole number back as a Long and
+   * a UUID, a character or an enum as a string, so an id the holder has as an Integer or a UUID names the same row as
+   * the one a path brought over (ADR 0037).
+   */
+  static Object sameKind(Object id) {
+    if (id instanceof Byte || id instanceof Short || id instanceof Integer || id instanceof Long) {
+      return ((Number) id).longValue();
+    }
+    if (id instanceof java.math.BigInteger && ((java.math.BigInteger) id).bitLength() < 64) {
+      return ((java.math.BigInteger) id).longValue();
+    }
+    if (id instanceof Float || id instanceof Double) {
+      return ((Number) id).doubleValue();
+    }
+    if (id instanceof Enum) {
+      return ((Enum<?>) id).name();
+    }
+    if (id instanceof Character || id instanceof java.util.UUID) {
+      return id.toString();
+    }
+    return id;
   }
 
   private static Object idOf(Object element) {

@@ -76,6 +76,8 @@ class StoreCell extends Cell {
   StoreCell(Tab tab, String address, j2act.internal.signals.Stores.Derive derive, Object seed, boolean optimistic) {
     super(tab, address);
     this.shape = tab.host.stores();
+    // As the store it copies: a stub's copy of an optimistic store takes an action's writes as guesses, as it does.
+    this.optimistic = optimistic;
     this.view = onLane(() -> shape.createMirror(derive, seed, optimistic));
     tab.host.storeTabs.put(shape.targetOf(view), tab);
   }

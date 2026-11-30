@@ -811,6 +811,50 @@ class ClusterTest {
     }
   }
 
+  @SharedScoped
+  public static class Tags extends Store {
+    final Stored<List<String>> tags = Reactive.createOptimisticStore(new ArrayList<String>());
+  }
+
+  static final java.util.concurrent.CompletableFuture<?>[] TAGGING = new java.util.concurrent.CompletableFuture<?>[1];
+
+  static final class TagsPage extends LiveComponent {
+    @Override protected View setup() {
+      Tags tags = useSharedStore(Tags.class, "tags");
+      var tag = action((String t) -> {
+        tags.tags.update(d -> d.add(t));
+        TAGGING[0].join();
+        return null;
+      });
+      return () -> T.page("t", T.div(T.span("tags:" + String.join(",", tags.tags.get()) + ";"),
+        T.button("tag").onClick(e -> tag.run("x"))));
+    }
+  }
+
+  /**
+   * An optimistic store held on another server takes an action's writes as guesses on the action's page at once, as
+   * one held here does, not only once the action ended and the holder had them.
+   */
+  @Test
+  void anOptimisticStoreHeldElsewhereShowsAnActionsGuessAtOnce() {
+    FlakyLeases leases = new FlakyLeases();
+    TAGGING[0] = new java.util.concurrent.CompletableFuture<>();
+    try (Harness a = server("http://a", c -> c.leases(leases), TagsPage::new);
+         Harness b = server("http://b", c -> c.leases(leases), TagsPage::new)) {
+      new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      BrowserStoreTest.Page bob = new BrowserStoreTest.Page(b.engine, "/", Exchange.empty()).connect();
+      assertTrue(a.engine.peers.remote.owned(a.engine.sharedId(Tags.class, "tags")) != null, "A holds it");
+      int from = bob.conn.size();
+      bob.engine.onMessage(bob.conn, Json.object("type", "event", "id", "tag", "handler",
+        Harness.clickOn(bob.html, "tag"), "value", ""));
+      bob.awaitPatch(from, "tags:x;");
+      // Still held: what shows is the guess.
+      assertTrue(!TAGGING[0].isDone());
+    } finally {
+      TAGGING[0].complete(null);
+    }
+  }
+
   /** Keys that write alike, as 1 and 1L, are other stores in a cluster too, as they are on one server. */
   @Test
   void keysThatWriteAlikeAreOtherStoresInACluster() {
