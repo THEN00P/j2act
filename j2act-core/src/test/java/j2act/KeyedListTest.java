@@ -130,7 +130,7 @@ class KeyedListTest {
 
   /**
    * The page's own posts between others', and an edit of a row where it stands, move no row: a move of a row to where
-   * it stood would turn it inside out on the client (chat-check found it in Chrome).
+   * it stood would turn it inside out on the client (a browser check found it in Chrome).
    */
   @Test
   void ownPostsBetweenOthersAndAnEditMoveNoRow() {

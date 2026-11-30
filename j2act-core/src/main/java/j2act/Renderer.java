@@ -283,7 +283,7 @@ final class Renderer {
     scope.rendering = true;
     // What the last run made goes only once this run placed what it keeps of it: a list made anew where the last one
     // was takes over that one's rows, which would go with it if it went first, as it would when nothing placed it
-    // because the view stopped for a value that had not come yet (ADR 0036, 0037).
+    // because the view stopped for a value that had not come yet (ADR 0036).
     List<CutTag> was = new ArrayList<>(scope.regionsMade);
     scope.regionsMade.clear();
     try {
