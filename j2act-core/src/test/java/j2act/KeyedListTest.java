@@ -96,6 +96,63 @@ class KeyedListTest {
     }
   }
 
+  /** A room of the browser's, which the page posts to and others post to from outside its tab. */
+  @BrowserScoped
+  public static class Room extends Store {
+    final Stored<List<Item>> lines = createStore(new ArrayList<>());
+
+    void post(String text) {
+      lines.update(l -> l.add(new Item(l.size() + 1, text)));
+    }
+
+    void edit(int at, String text) {
+      lines.update(l -> l.get(at).setText(text));
+    }
+  }
+
+  static volatile Room lastRoom;
+
+  static final class RoomPage extends LiveComponent {
+    @Override protected View setup() {
+      Room room = Reactive.useBrowserStore(Room.class);
+      lastRoom = room;
+      return () -> T.page("room", T.div(keyed(room.lines.get(), Item::getId, line -> T.div(T.span(line.getText()))))
+        .withId("messages"),
+        T.button("post").onClick(e -> room.post("own" + room.lines.get().size())),
+        T.button("edit").onClick(e -> room.edit(room.lines.get().size() / 2, "edited")));
+    }
+  }
+
+  /** The list operations sent that move a row. */
+  private static List<Map<String, String>> moves(Harness h) {
+    return h.conn.since(0, m -> "list".equals(m.get("type")) && m.get("ops").contains("{\"m\":"));
+  }
+
+  /**
+   * The page's own posts between others', and an edit of a row where it stands, move no row: a move of a row to where
+   * it stood would turn it inside out on the client (chat-check found it in Chrome).
+   */
+  @Test
+  void ownPostsBetweenOthersAndAnEditMoveNoRow() {
+    try (Harness h = new Harness(RoomPage::new)) {
+      h.load();
+      h.connect();
+      Room room = lastRoom;
+      for (int i = 1; i <= 6; i++) {
+        int n = room.lines.get().size();
+        h.click(Harness.clickOn(h.page(), "post"));
+        Harness.eventually(() -> h.page().contains("<span>own" + n + "</span>"), "own post " + n + " shows");
+        room.post("other" + i);
+        String shown = "<span>other" + i + "</span>";
+        Harness.eventually(() -> h.page().contains(shown), "other" + i + " shows");
+      }
+      h.click(Harness.clickOn(h.page(), "edit"));
+      Harness.eventually(() -> h.page().contains("<span>edited</span>"), "the edit shows");
+      assertEquals(12, rows(h.page()).size());
+      assertEquals(List.of(), moves(h), String.valueOf(h.conn.since(0, m -> "list".equals(m.get("type")))));
+    }
+  }
+
   /** The texts of the rows on the page, in order. */
   static List<String> rows(String page) {
     int at = page.indexOf("id=\"messages\"");
