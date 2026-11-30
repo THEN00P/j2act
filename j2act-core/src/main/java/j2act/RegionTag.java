@@ -209,6 +209,7 @@ final class RegionTag extends CutTag {
       // such a row comes from (Previous). The same function's rows are found by their item.
       List<CutTag> was = rows.sameRow() ? null
         : new ArrayList<>(region.made.isEmpty() && region.before != null ? region.before.made : region.made);
+      RegionTag prior = region.before;
       region.before = null;
       dropUnplaced(tab, region.made);
       List<CutTag> outer = IN_REGION.get();
@@ -220,7 +221,11 @@ final class RegionTag extends CutTag {
         PREVIOUS.set(new Previous(tab, was));
       }
       try {
-        return rows.run(tab, region.made);
+        Fragment result = rows.run(tab, region.made);
+        if (prior != null) {
+          prior.giveUp(region.made);
+        }
+        return result;
       } finally {
         if (outer == null) {
           IN_REGION.remove();
@@ -235,6 +240,27 @@ final class RegionTag extends CutTag {
       }
     }, into);
     return region;
+  }
+
+  /**
+   * The rows of this list that the list made where it stands now took over are its from now on: releasing this one,
+   * which nothing may have placed, as when the view ran again before a value it read had come, lets go of the rest only.
+   */
+  private void giveUp(List<CutTag> takenOver) {
+    if (made.isEmpty() || takenOver.isEmpty()) {
+      return;
+    }
+    java.util.Set<CutTag> taken = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    taken.addAll(takenOver);
+    List<CutTag> left = new ArrayList<>(made.size());
+    for (CutTag cut : made) {
+      if (!taken.contains(cut)) {
+        left.add(cut);
+      }
+    }
+    if (left.size() != made.size()) {
+      made = left;
+    }
   }
 
   private static DomContent make(Tab tab, Scope creator, List<CutTag> into, Supplier<? extends DomContent> content,

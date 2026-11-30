@@ -131,9 +131,10 @@ final class Renderer {
     scope.children = new java.util.LinkedHashMap<>();
     Scope previousScope = Tracking.swapScope(scope);
     scope.rendering = true;
+    // What the last render made goes once this one placed what it keeps of it (keptOrReleased).
+    List<CutTag> was = new ArrayList<>(scope.regionsMade);
+    scope.regionsMade.clear();
     try {
-      List<CutTag> was = new ArrayList<>(scope.regionsMade);
-      CutTag.dropUnplaced(tab, scope.regionsMade);
       // Rows the last render made that this one makes again with the same item are kept (ADR 0036).
       RegionTag.reusing(tab, was, () -> {
         inner.renderChildren(scope, "/0", latest((Boundary<?>) scope.instance).children(), false);
@@ -147,6 +148,7 @@ final class Renderer {
       scope.rendering = false;
       Tracking.swapScope(previousScope);
       tab.exitRender();
+      CutTag.dropUnplaced(tab, was);
     }
     return inner.out.toString();
   }
@@ -279,9 +281,12 @@ final class Renderer {
     Tag<?> root;
     Scope previousScope = Tracking.swapScope(scope);
     scope.rendering = true;
+    // What the last run made goes only once this run placed what it keeps of it: a list made anew where the last one
+    // was takes over that one's rows, which would go with it if it went first, as it would when nothing placed it
+    // because the view stopped for a value that had not come yet (ADR 0036, 0037).
+    List<CutTag> was = new ArrayList<>(scope.regionsMade);
+    scope.regionsMade.clear();
     try {
-      List<CutTag> was = new ArrayList<>(scope.regionsMade);
-      CutTag.dropUnplaced(tab, scope.regionsMade);
       scope.refreshView();
       if (scope.shapeChanged(scope.instance.getClass())) {
         // Only a page or a layout reaches here: any other starts over when its next description
@@ -292,12 +297,20 @@ final class Renderer {
       }
       // Rows the last run of the view made that this one makes again with the same item are kept (ADR 0036).
       root = RegionTag.reusing(tab, was, scope::renderView);
-    } finally {
+    } catch (RuntimeException | Error e) {
       scope.rendering = false;
       Tracking.swapScope(previousScope);
+      CutTag.dropUnplaced(tab, was);
+      throw e;
     }
-    emit(scope, root);
-    finish(scope);
+    scope.rendering = false;
+    Tracking.swapScope(previousScope);
+    try {
+      emit(scope, root);
+      finish(scope);
+    } finally {
+      CutTag.dropUnplaced(tab, was);
+    }
   }
 
   /**
