@@ -217,6 +217,38 @@ class ChangesTest {
     assertNotNull(Changes.between(set, new java.util.LinkedHashSet<>(List.of("a", "c", "d")), id));
   }
 
+  /**
+   * A sorted map or set: a key that lands between others is the whole value, since a copy over the wire holds an
+   * insertion-ordered one and would put it last; one that lands last is a change, which keeps the sorted kind.
+   */
+  @Test
+  void sortedMapsAndSetsKeepTheirOrderOrGoWhole() {
+    java.util.function.Function<Object, Object> id = r -> null;
+    java.util.TreeMap<String, String> map = new java.util.TreeMap<>(java.util.Map.of("a", "1", "c", "3"));
+    java.util.TreeMap<String, String> inserted = new java.util.TreeMap<>(map);
+    inserted.put("b", "2");
+    assertEquals(null, Changes.between(map, inserted, id), "a key between two: the whole map");
+    java.util.TreeMap<String, String> appended = new java.util.TreeMap<>(map);
+    appended.put("d", "4");
+    Changes changes = Changes.between(map, appended, id);
+    assertNotNull(changes, "a key at the end is a change");
+    Object onto = changes.onto(map);
+    assertEquals(java.util.TreeMap.class, onto.getClass());
+    assertEquals(List.of("a", "c", "d"), new ArrayList<>(((java.util.Map<?, ?>) onto).keySet()));
+    Object overWire = changes.onto(new java.util.LinkedHashMap<>(map));
+    assertEquals(List.of("a", "c", "d"), new ArrayList<>(((java.util.Map<?, ?>) overWire).keySet()));
+
+    java.util.TreeSet<String> set = new java.util.TreeSet<>(java.util.Comparator.reverseOrder());
+    set.addAll(List.of("c", "e"));
+    java.util.TreeSet<String> between = new java.util.TreeSet<>(set);
+    between.add("d");
+    assertEquals(null, Changes.between(set, between, id), "a member between two: the whole set");
+    java.util.TreeSet<String> last = new java.util.TreeSet<>(set);
+    last.add("a");
+    Object setOnto = Changes.between(set, last, id).onto(set);
+    assertEquals(List.of("e", "c", "a"), new ArrayList<>((java.util.Set<?>) setOnto), "the comparator stays");
+  }
+
   /** A post and a delete: one splice each, and what read other rows runs not at all. */
   @Test
   void aPostAndADeleteAreASpliceEach() {

@@ -142,6 +142,13 @@ class ClusterTest {
     final Stored<List<Message>> messages = createStore(new ArrayList<>());
     final Signal<Integer> posts = createSignal(0);
 
+    /** A write that throws where the room is: its code is the store's, so the holder runs it. */
+    static Reactive.OnStore<Room> failing() {
+      return r -> {
+        throw new IllegalStateException("this write fails on purpose");
+      };
+    }
+
     void post(String text) {
       posts.update(n -> n + 1);
       messages.update(list -> list.add(new Message(list.size() + 1, text)));
@@ -1138,6 +1145,41 @@ class ClusterTest {
           () -> FAILING.get(server).get(10, java.util.concurrent.TimeUnit.SECONDS), "it fails on " + server);
         assertTrue(String.valueOf(failed.getCause()).contains("fails on purpose"), String.valueOf(failed.getCause()));
       }
+    }
+  }
+
+  /**
+   * A batch whose write threw is answered as failed by the server the store moves to as well: one that comes again
+   * after the hand-off, as when its first answer was lost, fails there too, and is not applied again.
+   */
+  @Test
+  void aBatchThatFailedFailsAgainWhereTheStoreMoved() throws Exception {
+    Harness a = server("http://a");
+    try (Harness b = server("http://b")) {
+      new BrowserStoreTest.Page(a.engine, "/", Exchange.empty()).connect();
+      String id = a.engine.sharedId(Room.class, "lobby");
+      SharedHub held = a.engine.peers.remote.owned(id).entry;
+      Link link = b.engine.peers.link(Node.at("http://a"));
+      Map<String, Object> batch = Peers.message("batch", "store", id, "gen", held.generation, "id", "failed-once");
+      List<Object> ops = new ArrayList<>();
+      ops.add(Ops.call(held.store, Room.failing(), b.engine));
+      batch.put("ops", ops);
+      Map<String, Object> first = b.engine.peers.await(b.engine.peers.ask(link, new java.util.LinkedHashMap<>(batch)));
+      assertEquals(false, first.get("ok"));
+      assertTrue(String.valueOf(first.get("error")).contains("fails on purpose"), String.valueOf(first.get("error")));
+
+      a.close();
+      Remote.Owned moved = b.engine.peers.remote.owned(id);
+      assertNotNull(moved, "B holds it as soon as A is gone");
+      java.util.concurrent.CompletableFuture<Map<String, Object>> again = new java.util.concurrent.CompletableFuture<>();
+      java.util.concurrent.CompletableFuture<Map<String, Object>> answer = moved.batches.putIfAbsent("failed-once",
+        again);
+      assertNotNull(answer, "B answers it as A did, without applying it");
+      Map<String, Object> second = answer.get(5, java.util.concurrent.TimeUnit.SECONDS);
+      assertEquals(false, second.get("ok"));
+      assertTrue(String.valueOf(second.get("error")).contains("fails on purpose"), String.valueOf(second.get("error")));
+    } finally {
+      a.close();
     }
   }
 

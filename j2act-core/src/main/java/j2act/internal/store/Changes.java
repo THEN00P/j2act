@@ -193,15 +193,20 @@ public final class Changes {
         place(e.getKey(), before.get(e.getKey()), e.getValue(), key, ops);
       }
     }
-    // A map keeps its keys in the order they came, which a copy keeps too: a changed order is the whole map's.
-    if (!sameOrder(before, after) || insertionOrdered(after) && !keptInOrder(before.keySet(), after.keySet())) {
+    // A map keeps its keys in its order, which a copy keeps too: an order the puts cannot give is the whole map's.
+    if (!sameOrder(before, after) || ordered(after) && !keptInOrder(before.keySet(), after.keySet())) {
       throw WHOLE;
     }
   }
 
-  /** A map or set whose order is the order its keys came in, which a copy applying puts and removes changes. */
-  private static boolean insertionOrdered(Object c) {
-    return c instanceof java.util.LinkedHashMap || c instanceof java.util.LinkedHashSet;
+  /**
+   * A map or set with an order of its own, the order its keys came in or a sorted one, which a copy that removes what
+   * went and adds what came at the end has only when the new keys come last: a copy over the wire holds what JSON
+   * gave it, an insertion-ordered map or set, whatever the store holds.
+   */
+  private static boolean ordered(Object c) {
+    return c instanceof java.util.LinkedHashMap || c instanceof java.util.LinkedHashSet
+      || c instanceof java.util.SortedMap || c instanceof java.util.SortedSet;
   }
 
   /**
@@ -256,8 +261,8 @@ public final class Changes {
         ops.add(new Put(e, Boolean.TRUE, false));
       }
     }
-    // An ordered set's order is the order its members came in: one the puts cannot give is the whole set's.
-    if (insertionOrdered(after) && !keptInOrder(before, after)) {
+    // An ordered set's order, the order its members came in or a sorted one, that the puts cannot give is the whole set's.
+    if (ordered(after) && !keptInOrder(before, after)) {
       throw WHOLE;
     }
   }
@@ -587,7 +592,10 @@ public final class Changes {
       return list;
     }
     if (before instanceof Map) {
-      Map<Object, Object> map = new java.util.LinkedHashMap<>((Map<Object, Object>) before);
+      Map<Object, Object> map = before instanceof java.util.SortedMap
+        ? new java.util.TreeMap<>(((java.util.SortedMap<Object, Object>) before).comparator())
+        : new java.util.LinkedHashMap<>();
+      map.putAll((Map<Object, Object>) before);
       for (Op op : ops) {
         if (op instanceof Put) {
           Put p = (Put) op;
@@ -604,7 +612,10 @@ public final class Changes {
       return map;
     }
     if (before instanceof Set) {
-      Set<Object> set = new java.util.LinkedHashSet<>((Set<Object>) before);
+      Set<Object> set = before instanceof java.util.SortedSet
+        ? new java.util.TreeSet<>(((java.util.SortedSet<Object>) before).comparator())
+        : new java.util.LinkedHashSet<>();
+      set.addAll((Set<Object>) before);
       for (Op op : ops) {
         Put p = (Put) op;
         if (p.gone) {

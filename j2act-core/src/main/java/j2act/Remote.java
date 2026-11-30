@@ -37,10 +37,11 @@ final class Remote {
     final Recent batches;
 
     /**
-     * The ids of the batches applied here, with when, while their senders may send them again, so a server the store
-     * moves to answers one that comes again as this one did. Lane-only, the store's.
+     * The batches applied here by id, with when and how they went, while their senders may send them again, so a
+     * server the store moves to answers one that comes again as this one did, a failure as a failure. Lane-only, the
+     * store's: recorded in the job that applied the batch, so a store that moves has every batch it applied.
      */
-    final java.util.LinkedHashMap<String, Long> applied = new java.util.LinkedHashMap<>();
+    final java.util.LinkedHashMap<String, Applied> applied = new java.util.LinkedHashMap<>();
     private final long keepMillis;
     /** Moving to another server (ADR 0037): what comes for it meanwhile is told to try again there. */
     volatile boolean moving;
@@ -53,16 +54,32 @@ final class Remote {
       this.batches = new Recent(keepMillis);
     }
 
-    void applied(String id) {
+    void applied(String id, String error) {
       long now = System.currentTimeMillis();
-      applied.put(id, now);
-      for (java.util.Iterator<Long> it = applied.values().iterator(); it.hasNext(); ) {
-        if (it.next() > now - keepMillis) {
+      applied.put(id, new Applied(now, error));
+      for (java.util.Iterator<Applied> it = applied.values().iterator(); it.hasNext(); ) {
+        if (it.next().at > now - keepMillis) {
           break;
         }
         it.remove();
       }
     }
+  }
+
+  /** A batch applied: when, and the error of the write that threw, or null when all of them landed. */
+  static final class Applied {
+    final long at;
+    final String error;
+
+    Applied(long at, String error) {
+      this.at = at;
+      this.error = error;
+    }
+  }
+
+  /** The answer to a batch that was applied, as its sender gets it, here or from a server the store moved to. */
+  static Map<String, Object> appliedAnswer(String error) {
+    return Peers.message("result", "ok", error == null, "error", error);
   }
 
   /**
@@ -133,17 +150,19 @@ final class Remote {
 
   /** A store this server holds now, by its lease; renewed while it lives here. */
   void own(String store, SharedHub entry, SharedLeases.Lease lease) {
-    own(store, entry, lease, java.util.Collections.emptyList());
+    own(store, entry, lease, java.util.Collections.emptyMap());
   }
 
-  /** The same, for a store that moved here: the batches the server it came from applied are answered as applied. */
-  void own(String store, SharedHub entry, SharedLeases.Lease lease, List<String> applied) {
+  /**
+   * The same, for a store that moved here: the batches the server it came from applied, by id with the error of each
+   * that failed or null, are answered as they went there.
+   */
+  void own(String store, SharedHub entry, SharedLeases.Lease lease, Map<String, String> applied) {
     Owned o = new Owned(store, entry, lease, keepMillis());
-    Map<String, Object> ok = Peers.message("result", "ok", true, "error", null);
-    for (String id : applied) {
-      o.applied(id);
-      o.batches.putIfAbsent(id, CompletableFuture.completedFuture(ok));
-    }
+    applied.forEach((id, error) -> {
+      o.applied(id, error);
+      o.batches.putIfAbsent(id, CompletableFuture.completedFuture(appliedAnswer(error)));
+    });
     owned.put(store, o);
     renewLater(o);
     watch(o);
@@ -523,7 +542,9 @@ final class Remote {
     }
     m.put("values", values);
     m.put("retained", retained);
-    m.put("applied", new ArrayList<Object>(o.applied.keySet()));
+    List<Object> applied = new ArrayList<>(o.applied.size());
+    o.applied.forEach((id, a) -> applied.add(java.util.Arrays.asList(id, a.error)));
+    m.put("applied", applied);
     return m;
   }
 
@@ -547,9 +568,9 @@ final class Remote {
       ((Map<String, Object>) m.get("values")).forEach((k, v) -> values.put(k, (String) v));
       Map<String, String> retained = new java.util.concurrent.ConcurrentHashMap<>();
       ((Map<String, Object>) m.get("retained")).forEach((k, v) -> retained.put(k, (String) v));
-      List<String> applied = new ArrayList<>();
-      for (Object id : (List<Object>) m.get("applied")) {
-        applied.add((String) id);
+      Map<String, String> applied = new LinkedHashMap<>();
+      for (Object a : (List<Object>) m.get("applied")) {
+        applied.put((String) ((List<Object>) a).get(0), (String) ((List<Object>) a).get(1));
       }
       SharedHub.Handed handed = new SharedHub.Handed((String) m.get("gen"), ((Number) m.get("revision")).longValue(),
         values, retained);
@@ -985,11 +1006,12 @@ final class Remote {
           : "the store's lease ran out here"));
         return;
       }
-      o.applied(id);
       Throwable failed = host.applyHere(null, writes);
-      // A write that threw here did not land, though those around it did: the sender's action fails, as it would here.
-      host.job(() -> done.complete(failed == null ? Peers.message("result", "ok", true, "error", null)
-        : Peers.message("result", "ok", false, "error", String.valueOf(failed.getMessage()))));
+      // A write that threw here did not land, though those around it did: the sender's action fails, as it would here,
+      // and fails as well when it comes again to a server the store moved to.
+      String error = failed == null ? null : String.valueOf(failed.getMessage());
+      o.applied(id, error);
+      host.job(() -> done.complete(appliedAnswer(error)));
     });
   }
 

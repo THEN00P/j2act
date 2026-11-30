@@ -489,7 +489,7 @@ public final class J2Act implements AutoCloseable {
    * plain values and Retained State, each made when one of its tabs asks for it again.
    */
   void takeBrowser(j2act.cluster.SharedLeases.Lease lease, String browserId, String storageId, String principal,
-      AuthCtx auth, SharedHub.Handed handed, java.util.List<String> applied) {
+      AuthCtx auth, SharedHub.Handed handed, java.util.Map<String, String> applied) {
     String storeId = lease.store;
     synchronized (BROWSER_LOCKS[Math.floorMod(browserId.hashCode(), BROWSER_LOCKS.length)]) {
       if (peers.remote.owned(storeId) != null) {
@@ -924,7 +924,7 @@ public final class J2Act implements AutoCloseable {
    */
   @SuppressWarnings("unchecked")
   void takeShared(j2act.cluster.SharedLeases.Lease lease, String typeName, String keyJson, String keyType,
-      SharedHub.Handed handed, java.util.List<String> applied) {
+      SharedHub.Handed handed, java.util.Map<String, String> applied) {
     Class<? extends Store> type;
     Object key;
     try {
