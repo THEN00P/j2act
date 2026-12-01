@@ -304,11 +304,11 @@ final class Mirrors implements Published.Reader {
    */
   /** A state as this page gets it: with the wire check, as it would come from another server (Wire). */
   private Published.State crossed(Cell source, Published.State state) {
-    return host.engine.wireCheck && state != null ? Wire.across(source, state, host.engine) : state;
+    return host.engine.storeChecks() && state != null ? Wire.across(source, state, host.engine) : state;
   }
 
   @Override public void deliver(ReactiveHost from, long revision, List<Published.Update> updates) {
-    if (host.engine.wireCheck) {
+    if (host.engine.storeChecks()) {
       List<Published.Update> crossed = new java.util.ArrayList<>(updates.size());
       for (Published.Update update : updates) {
         crossed.add(new Published.Update(update.cell, crossed(update.cell, update.state)));

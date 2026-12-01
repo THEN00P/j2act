@@ -99,9 +99,43 @@ public final class J2Act implements AutoCloseable {
   /**
    * The checks that keep shared stores ready for several servers (ADR 0037): every state of a shared value a page gets
    * crosses as JSON first (Wire), and update(fn) on a shared or browser store runs fn once more on a copy first, as a
-   * server retrying a write would. On in development, and in j2act's tests.
+   * server retrying a write would. True or false when the builder or the system property j2act.sharedStoreChecks said
+   * so; otherwise decided by the first store class this engine makes (sharedStoreChecks).
    */
-  final boolean wireCheck;
+  private volatile Boolean storeChecks;
+
+  /** Whether the checks are on: until a store class decides it, as when none was made yet, they are off. */
+  boolean storeChecks() {
+    return Boolean.TRUE.equals(storeChecks);
+  }
+
+  /**
+   * The first browser or shared store class decides whether the checks are on, unless they were set: on when it loads
+   * from a class folder, as it does under a test runner and in an IDE or a build's run, off when it loads from a jar
+   * or a WAR, as a deployed app's does (ADR 0037).
+   */
+  private void noticeStoreClass(Class<?> type) {
+    if (storeChecks == null) {
+      storeChecks = fromClassFolder(type);
+    }
+  }
+
+  static boolean fromClassFolder(Class<?> type) {
+    java.security.CodeSource source = type.getProtectionDomain().getCodeSource();
+    java.net.URL at = source == null ? null : source.getLocation();
+    if (at == null) {
+      return false;
+    }
+    if ("file".equals(at.getProtocol())) {
+      try {
+        return java.nio.file.Files.isDirectory(java.nio.file.Paths.get(at.toURI()));
+      } catch (java.net.URISyntaxException | RuntimeException e) {
+        return false;
+      }
+    }
+    // An exploded deployment, as an IDE publishes to WildFly, which names its folders through vfs.
+    return "vfs".equals(at.getProtocol()) && !at.getPath().endsWith(".jar") && !at.getPath().endsWith(".jar/");
+  }
   /** Classes a store holds as one value (ADR 0035), asked once per class. */
   private final java.util.function.Predicate<Class<?>> storeOpaque;
   private final java.util.concurrent.ConcurrentHashMap<Class<?>, Boolean> storeOpaqueSeen =
@@ -560,6 +594,7 @@ public final class J2Act implements AutoCloseable {
       throw new IllegalArgumentException(type.getName()
         + " is not a browser store: annotate it @BrowserScoped (ADR 0030)");
     }
+    noticeStoreClass(type);
     if (storeLookup != null) {
       return type.cast(storeLookup.apply(type));
     }
@@ -718,6 +753,7 @@ public final class J2Act implements AutoCloseable {
 
   /** Makes the store on its hub's lane, with its key there for its field initializers. */
   private void makeStore(SharedHub entry, Class<? extends Store> type, Object key) {
+    noticeStoreClass(type);
     Tab hub = entry.hub;
     Object previous = Store.MAKING_KEY.get();
     Store.MAKING_KEY.set(key);
@@ -889,8 +925,9 @@ public final class J2Act implements AutoCloseable {
       sweeper.scheduleWithFixedDelay(this::checkpoint, checkpointMillis, checkpointMillis, TimeUnit.MILLISECONDS);
     }
     this.dev = DevMode.detect(resourceLoader);
-    // Development and j2act's tests: what a cluster could not carry fails now (ADR 0037).
-    this.wireCheck = b.wireCheck || dev != null;
+    // Development and tests: what a cluster could not carry fails now (ADR 0037).
+    String checks = System.getProperty("j2act.sharedStoreChecks");
+    this.storeChecks = b.storeChecks != null ? b.storeChecks : checks == null ? null : Boolean.valueOf(checks);
     if (dev != null) {
       modules.viteDisk = dev.viteDir();
       dev.start();
@@ -1842,14 +1879,17 @@ public final class J2Act implements AutoCloseable {
       return this;
     }
 
-    private boolean wireCheck;
+    private Boolean storeChecks;
 
     /**
-     * Turns on the checks that keep shared stores ready for several servers (ADR 0037), which development has on
-     * anyway: every state of a shared value a page gets crosses as JSON first, and update(fn) runs fn twice. For tests.
+     * Turns the checks that keep shared and browser stores ready for several servers on or off (ADR 0037): every state
+     * of such a store's value a page gets crosses as JSON and back first, and update(fn) runs fn once more on a copy
+     * first, so a value JSON cannot carry, or an fn that does more than compute the value, shows. Unset, they are on
+     * when the app's store classes load from a class folder, as under a test runner and in development, and off from
+     * a jar or a WAR. The system property j2act.sharedStoreChecks sets them too; this wins over it.
      */
-    Builder wireCheck() {
-      this.wireCheck = true;
+    public Builder withSharedStoreChecks(boolean on) {
+      this.storeChecks = on;
       return this;
     }
 

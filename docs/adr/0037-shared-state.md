@@ -94,7 +94,7 @@ A shared store's code can't use what differs between readers: `auth()`, `pathPar
 
 ## Hidden pages
 
-A hidden page, or one that lost its socket, gets no revisions. When it is shown again, it gets the state each value is in then. A click on a hidden page gets the revisions it waits for. `liveWhileHidden()` keeps a page updating, for an unread count in its title.
+A hidden page, or one that lost its socket, gets no revisions. When it is shown again, it gets the state each value is in then. Each store value keeps its last 16 revisions' changes, so a page that missed only those applies them. A page hidden longer compares its copy with the snapshot, once, as it is shown. A click on a hidden page gets the revisions it waits for. `liveWhileHidden()` keeps a page updating, for an unread count in its title.
 
 ## Security
 
@@ -130,10 +130,12 @@ Changes save about a third of the CPU, and keep a 760-line room under a second. 
 
 ## Ready for more than one server
 
-A shared store lives on the server that first looked it up. A cluster of servers sharing stores isn't built, and few apps need one. But a cluster must stay possible without changing what apps write: an API change later would cost every app for a feature few use. So nothing about shared stores may depend on one server, and two checks enforce that in development and in j2act's tests (`J2Act.Builder.wireCheck`, on whenever dev mode is):
+A shared store lives on the server that first looked it up. A cluster of servers sharing stores isn't built, and few apps need one. But a cluster should stay possible without changing what apps write: an API change later would cost every app for a feature few use. That is a design goal, not a promise: until a cluster is built and tested under contention, retries and failures, it can't be. So nothing about shared stores may depend on one server, and two checks hold apps to that where they are written and tested.
+
+The checks are on when the app's store classes load from a class folder, as they do under a test runner, in an IDE and in a build's run, and off when they load from a jar or a WAR, as a deployed app's do. `J2Act.Builder.withSharedStoreChecks`, the system property `j2act.sharedStoreChecks`, the Spring property `j2act.shared-store-checks` or the Jakarta context parameter `j2act.sharedStoreChecks` turn them on or off. They cost a JSON round trip per revision per page.
 
 - **Every shared value crosses as JSON.** Each state of a shared value a page gets, its first and every revision, goes through JSON and back as the type its field declares, changes included (`Wire`). A value that can't make the trip reaches the page as an error. So a store holding something JSON can't carry fails in development, not on the day a cluster is turned on. The processor also warns at compile time, under javac and ECJ, about a shared store's field whose type JSON can't carry or read back: a function, an `Object`, an interface or abstract class, a class without a no-argument constructor, or one that holds such a thing.
-- **`update(fn)` runs `fn` twice.** On a shared or browser store, `fn` first runs once on a copy no one sees, then for real. In a cluster, a server would run `fn` on its own copy and send the result with the revision it started from. When the store has moved on, `fn` runs again on newer values. Sending only what `fn` changed would lose writes: two servers each turning 0 into 1 leave 1, not 2. So `fn` must only compute the value. A function that also saves or sends something does it twice, on one server, today.
+- **`update(fn)` runs `fn` twice.** On a shared or browser store, `fn` first runs once on a copy no one sees, then for real. In a cluster, a server would run `fn` on its own copy and send the result with the revision it started from. When the store has moved on, `fn` runs again on newer values. Sending only what `fn` changed would lose writes: two servers each turning 0 into 1 leave 1, not 2. So `fn` must only compute the value. That is the app's obligation. Running it twice is a diagnostic, not a guarantee: a function that saves or sends something does it twice, which a test or a developer can notice, but nothing fails.
 
 Other choices follow the same rule:
 

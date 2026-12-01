@@ -29,7 +29,8 @@ import java.util.List;
  * or action that made them ends. So {@code if (!closed.get()) posts.update(...)} decides on what the page
  * has. Only {@code update(fn)} reads and writes in one step, on what the store has then: use it when the
  * new value depends on the current one. {@code fn} must only compute that value, since it may run more than
- * once; development runs it twice to show one that does more.
+ * once: that is the app's obligation. Where the app is written and tested, j2act runs it twice to show one that
+ * does more, a diagnostic that fails nothing (J2Act.Builder.withSharedStoreChecks).
  */
 public abstract class Store {
 

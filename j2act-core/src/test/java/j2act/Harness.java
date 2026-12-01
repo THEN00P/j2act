@@ -54,7 +54,7 @@ final class Harness implements AutoCloseable {
       // Every shared value a page gets crosses as JSON, as between two servers (ADR 0037), read back by its fields as
       // an app's Jackson or JSON-B would; a test that needs the basic binding sets it.
       .withJson(new FieldJson())
-      .wireCheck();
+      .withSharedStoreChecks(true);
     config.accept(builder);
     engine = builder.build();
   }

@@ -60,7 +60,8 @@ public class J2ActAutoConfiguration {
     ObjectProvider<J2ActIdentity> identity,
     ObjectProvider<JsonBinding> json,
     ObjectProvider<RetainedStateStorage> retainedStorage,
-    ListableBeanFactory beanFactory
+    ListableBeanFactory beanFactory,
+    org.springframework.core.env.Environment env
   ) {
     ServletContext context = servletContext.getIfAvailable();
     J2Act.Builder builder = J2Act.builder(resolver)
@@ -77,6 +78,11 @@ public class J2ActAutoConfiguration {
     }
     identity.ifAvailable(builder::withIdentity);
     retainedStorage.ifAvailable(builder::withRetainedStateStorage);
+    // The checks that keep shared stores ready for several servers (ADR 0037); unset, j2act decides by the classes.
+    String checks = env.getProperty("j2act.shared-store-checks");
+    if (checks != null) {
+      builder.withSharedStoreChecks(Boolean.parseBoolean(checks.trim()));
+    }
     JsonBinding binding = json.getIfAvailable(() -> JacksonBinding.find(beanFactory, getClass().getClassLoader()));
     if (binding != null) {
       builder.withJson(binding);

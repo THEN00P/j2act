@@ -9,7 +9,7 @@ import java.util.List;
 /**
  * What a page gets of a shared value, as it would cross between two servers (ADR 0037): the value as JSON, or what
  * changed since the page's copy as JSON, read back as the types the store's fields declare. j2act runs on one server,
- * but nothing in a shared store may need it to: with J2Act.Builder's wireCheck, each revision a page gets takes this
+ * but nothing in a shared store may need it to: with the shared store checks on (J2Act.Builder.withSharedStoreChecks), each revision a page gets takes this
  * trip first, and the page applies what came back. A value that cannot make it reaches the page as an error, so a
  * test of a page that keeps one fails. Harness turns it on for every core test.
  */

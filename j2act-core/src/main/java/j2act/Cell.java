@@ -19,7 +19,7 @@ abstract class Cell {
    * the new value; running it twice shows one that saves or sends something, on one server, today.
    */
   final boolean runsTwice() {
-    return tab.engine.wireCheck && tab.isHub();
+    return tab.engine.storeChecks() && tab.isHub();
   }
   volatile boolean disposed;
   /** The scope whose slot created this cell, or null for tab-level cells. */

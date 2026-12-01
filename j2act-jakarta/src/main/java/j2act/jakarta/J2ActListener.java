@@ -80,6 +80,11 @@ public abstract class J2ActListener implements ServletContextListener {
     } else {
       LOG.log(System.Logger.Level.INFO, "no ManagedExecutorService found; j2act uses its own pool");
     }
+    // The checks that keep shared stores ready for several servers (ADR 0037); unset, j2act decides by the classes.
+    String checks = context.getInitParameter("j2act.sharedStoreChecks");
+    if (checks != null) {
+      builder.withSharedStoreChecks(Boolean.parseBoolean(checks.trim()));
+    }
     try {
       builder.withJson(new JsonbBinding());
     } catch (LinkageError | RuntimeException e) {

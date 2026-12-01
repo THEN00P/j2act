@@ -139,6 +139,27 @@ class SharedStoreTest {
     }
   }
 
+  /**
+   * The shared store checks are on where an app is written and tested, and off where it is deployed: the first store
+   * class decides, by whether it loads from a class folder, as these tests' classes do, or from a jar. A setting wins.
+   */
+  @Test
+  void theChecksAreOnForStoreClassesFromAClassFolderUnlessSetOff() {
+    assertTrue(J2Act.fromClassFolder(SharedStoreTest.class), "test classes load from a class folder");
+    assertTrue(!J2Act.fromClassFolder(String.class), "the JDK's do not");
+    assertTrue(!J2Act.fromClassFolder(Test.class), "nor a jar's");
+    try (J2Act engine = J2Act.builder(p -> new PageMatch(CounterPage::new, java.util.Collections.emptyMap())).build()) {
+      assertTrue(!engine.storeChecks(), "off until a store class decides");
+      engine.sharedStore(Counter.class, "auto");
+      assertTrue(engine.storeChecks(), "a store class from a class folder turned them on");
+    }
+    try (J2Act engine = J2Act.builder(p -> new PageMatch(CounterPage::new, java.util.Collections.emptyMap()))
+        .withSharedStoreChecks(false).build()) {
+      engine.sharedStore(Counter.class, "off");
+      assertTrue(!engine.storeChecks(), "set off, they stay off");
+    }
+  }
+
   /** A bean the basic JSON binding cannot write, as an app's class with no Jackson or JSON-B around. */
   public static class Opaque {
     private String text = "opaque";
