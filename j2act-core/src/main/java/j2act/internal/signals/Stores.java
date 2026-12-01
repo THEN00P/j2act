@@ -2574,9 +2574,17 @@ public final class Stores {
     Map<Object, Object> seen = run.seen;
     Object[] kept = run.keep ? snapshots.get(src) : null;
     Object keptBuilt = kept != null ? held(kept[0]) : null;
-    if (kept != null && (keptBuilt == null || held(kept[1]) != found)) {
+    StoreTarget keptFor = kept != null ? (StoreTarget) held(kept[1]) : null;
+    if (kept != null && (keptBuilt == null || (keptFor != null && keptFor != found))) {
       // Collected, or kept for another store's record over the same object: an object says which record it came from.
       kept = null;
+    }
+    if (kept != null && keptFor == null && found != null) {
+      // Built before any store had a record for the object, as a snapshot taken before anything read it is: it is
+      // nobody's, so it becomes this record's object (handedFor stamps it). A tracked object holds the view of the
+      // record it was built for, so that record is never collected while the object lives; an object that is not
+      // tracked says nothing about its record.
+      kept[1] = new java.lang.ref.WeakReference<>(found);
     }
     if (kept != null) {
       // The record did not change since the last snapshot: it is that snapshot's object if nothing below it did.
