@@ -23,6 +23,13 @@ import java.util.List;
  * methods and they need to reach them (ADR 0031): a plain field changes without re-rendering
  * anything. A retained value here is keyed by the store's class and field name. No method of a
  * store may be final, since containers proxy scoped beans by subclassing them.
+ *
+ * <p>A {@link SharedScoped} store, or a browser's, lives on a graph of its own (ADR 0037). Code on a page,
+ * the store's own methods included, reads the page's copy of it, and its writes go to the store when the job
+ * or action that made them ends. So {@code if (!closed.get()) posts.update(...)} decides on what the page
+ * has. Only {@code update(fn)} reads and writes in one step, on what the store has then: use it when the
+ * new value depends on the current one. {@code fn} must only compute that value, since it may run more than
+ * once; development runs it twice to show one that does more.
  */
 public abstract class Store {
 
