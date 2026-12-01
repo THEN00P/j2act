@@ -38,6 +38,14 @@ import j2act.PageResolver;
  * j2act rendered is the answer even when its status is an error, such as a not-found route's 404: Javalin's error
  * handlers for that status do not replace it. Components get no DI unless customize sets a members injector, such as
  * Guice's injectMembers. With config.concurrency.useVirtualThreads, lanes and blocking work run on virtual threads.
+ *
+ * <p>Authentication: a page answers more than its load. Its clicks, typing and soft navigations come over the socket
+ * and never pass Javalin's handlers, so what guards a page is j2act's: withIdentity turns the page load's request
+ * (cookies, headers, string request attributes) into an AuthCtx, which j2act resolves again before each event, and the
+ * router's middleware checks it on every page load, navigation and event (ADR 0004, 0008). Javalin's before-handlers
+ * still run on the page load, on downloads and on upload chunks, so they can turn a visitor away, set the request
+ * attributes withIdentity reads, or send them to a login page; they never see a click. A page has no Javalin route
+ * roles: a beforeMatched role check sees none for it, so guard pages with middleware, not roles.
  */
 public final class J2ActPlugin extends Plugin<J2ActPlugin.Config> {
 
