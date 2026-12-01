@@ -96,7 +96,11 @@ public final class J2Act implements AutoCloseable {
   final Preload defaultPreload;
   final long preloadHoldMillis;
   final JsonBinding json;
-  /** Every revision a page gets crosses as JSON first, as between two servers (Wire): for tests. */
+  /**
+   * The checks that keep shared stores ready for several servers (ADR 0037): every state of a shared value a page gets
+   * crosses as JSON first (Wire), and update(fn) on a shared or browser store runs fn once more on a copy first, as a
+   * server retrying a write would. On in development, and in j2act's tests.
+   */
   final boolean wireCheck;
   /** Classes a store holds as one value (ADR 0035), asked once per class. */
   private final java.util.function.Predicate<Class<?>> storeOpaque;
@@ -839,7 +843,6 @@ public final class J2Act implements AutoCloseable {
     this.contextPath = b.contextPath;
     this.clock = b.clock;
     this.reconnectGraceMillis = b.reconnectGrace.toMillis();
-    this.wireCheck = b.wireCheck;
     this.idleTimeoutMillis = b.idleTimeout.toMillis();
     this.streamDeadlineMillis = b.streamDeadline.toMillis();
     this.shellDeadlineMillis = b.shellDeadline.toMillis();
@@ -886,6 +889,8 @@ public final class J2Act implements AutoCloseable {
       sweeper.scheduleWithFixedDelay(this::checkpoint, checkpointMillis, checkpointMillis, TimeUnit.MILLISECONDS);
     }
     this.dev = DevMode.detect(resourceLoader);
+    // Development and j2act's tests: what a cluster could not carry fails now (ADR 0037).
+    this.wireCheck = b.wireCheck || dev != null;
     if (dev != null) {
       modules.viteDisk = dev.viteDir();
       dev.start();
@@ -1840,9 +1845,8 @@ public final class J2Act implements AutoCloseable {
     private boolean wireCheck;
 
     /**
-     * Every revision of a shared value a page gets crosses as JSON first, as it would between two servers (ADR 0037),
-     * and a value that cannot reaches the page as an error: what keeps shared stores ready to live on several servers
-     * one day. For tests; j2act's own turn it on.
+     * Turns on the checks that keep shared stores ready for several servers (ADR 0037), which development has on
+     * anyway: every state of a shared value a page gets crosses as JSON first, and update(fn) runs fn twice. For tests.
      */
     Builder wireCheck() {
       this.wireCheck = true;

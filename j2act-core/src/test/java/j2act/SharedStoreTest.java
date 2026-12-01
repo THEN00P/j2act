@@ -77,6 +77,68 @@ class SharedStoreTest {
     return new BrowserStoreTest.Page(h.engine, "/?room=" + room, BrowserStoreTest.withCookieAs(null, user)).connect();
   }
 
+  static final AtomicInteger SAVES = new AtomicInteger();
+
+  public static class Note {
+    private String text;
+
+    Note() {
+    }
+
+    Note(String text) {
+      this.text = text;
+    }
+
+    public String getText() {
+      return text;
+    }
+  }
+
+  @SharedScoped
+  public static class Counter extends Store {
+    final Signal<Integer> count = createSignal(0);
+    final Stored<List<Note>> notes = Reactive.createStore(new ArrayList<>());
+  }
+
+  static final class CounterPage extends LiveComponent {
+    @Override protected View setup() {
+      Counter counter = useSharedStore(Counter.class, "c");
+      return () -> T.page("c", T.div(T.span("count:" + counter.count.get() + ";notes:" + counter.notes.get().size() + ";"),
+        T.button("add").onClick(e -> counter.count.update(n -> {
+          SAVES.incrementAndGet();
+          return n + 1;
+        })),
+        T.button("note").onClick(e -> counter.notes.update(list -> {
+          SAVES.incrementAndGet();
+          list.add(new Note("n"));
+        }))));
+    }
+  }
+
+  /**
+   * update(fn) on a shared store runs fn once more first, on a copy (ADR 0037): a write between servers may run again,
+   * so what fn does besides computing the value, as this counter of saves, shows twice, on one server, today. The value
+   * changes once.
+   */
+  @Test
+  void anUpdateOfASharedStoreRunsItsFunctionTwiceAndWritesOnce() {
+    SAVES.set(0);
+    try (Harness h = new Harness(CounterPage::new)) {
+      h.load();
+      h.connect();
+      int from = h.conn.size();
+      h.click(Harness.clickOn(h.page(), "add"));
+      h.awaitPatch(from, p -> p.contains("count:1;"));
+      assertEquals(2, SAVES.get(), "fn ran twice");
+      from = h.conn.size();
+      h.click(Harness.clickOn(h.page(), "note"));
+      h.awaitPatch(from, p -> p.contains("notes:1;"));
+      assertEquals(4, SAVES.get(), "the change ran twice");
+      Counter counter = h.engine.sharedStore(Counter.class, "c");
+      assertEquals(1, counter.notes.get().size(), "and wrote once");
+    }
+  }
+
   /** A bean the basic JSON binding cannot write, as an app's class with no Jackson or JSON-B around. */
   public static class Opaque {
     private String text = "opaque";

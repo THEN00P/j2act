@@ -12,6 +12,15 @@ abstract class Cell {
   final Tab tab;
 
   final String address;
+
+  /**
+   * Whether update(fn) here runs fn once more first, on a copy no one sees (ADR 0037): on a shared or browser store,
+   * with the wire check on. Between servers a write may run again, on newer values, so fn must do nothing but compute
+   * the new value; running it twice shows one that saves or sends something, on one server, today.
+   */
+  final boolean runsTwice() {
+    return tab.engine.wireCheck && tab.isHub();
+  }
   volatile boolean disposed;
   /** The scope whose slot created this cell, or null for tab-level cells. */
   Scope owner;

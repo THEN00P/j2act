@@ -189,6 +189,11 @@ class StoreCell extends Cell {
   /** On this cell's lane: the change itself, on a draft of what the store has now. A copy on another server sends it. */
   @SuppressWarnings("unchecked")
   void applyChange(Consumer<?> change) {
+    if (runsTwice()) {
+      // Once on a copy that shares nothing with the store, as a server retrying the write would run it again.
+      Object trial = tab.rt.untrack(() -> shape.detach(view, false));
+      ((Consumer<Object>) change).accept(trial);
+    }
     shape.update(view, (Consumer<Object>) change);
   }
 

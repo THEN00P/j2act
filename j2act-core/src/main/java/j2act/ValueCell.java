@@ -371,6 +371,14 @@ class ValueCell extends Cell {
   /** On this cell's lane: the read-modify-write itself, fn on what the value is now. */
   @SuppressWarnings("unchecked")
   void applyUpdate(UnaryOperator fn) {
+    if (runsTwice()) {
+      // Once on what another server would have, the value as JSON read back, as a server retrying the write would run
+      // it again; a value that cannot make that trip is the wire check's to report.
+      Object copy = Wire.copy(this, rt.untrack(() -> committed()), tab.engine);
+      if (copy != Wire.NO_COPY) {
+        fn.apply(copy);
+      }
+    }
     markRetainedDirty();
     rt.update(node, fn);
   }

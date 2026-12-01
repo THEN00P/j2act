@@ -43,6 +43,22 @@ final class Wire {
     }
   }
 
+  /** What copy(...) gives when the value cannot cross as JSON. */
+  static final Object NO_COPY = new Object();
+
+  /** A cell's value as another server would hold it: written as JSON and read back as its field's type. */
+  static Object copy(Cell cell, Object value, J2Act engine) {
+    Store store = cell.owner == null ? null : cell.owner.store;
+    if (store == null || value == null) {
+      return value;
+    }
+    try {
+      return engine.json.read(engine.json.write(value), typeOf(store, cell.address));
+    } catch (RuntimeException e) {
+      return NO_COPY;
+    }
+  }
+
   /** The type the store's field declares for the value at address: a projection's is a list of its rows. */
   static Type typeOf(Store store, String address) {
     int hash = address.lastIndexOf('#');
