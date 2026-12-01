@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.github.then00p.j2act</groupId>
+    <artifactId>j2act-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>j2act-javalin</artifactId>
+  <name>j2act-javalin</name>
+  <description>
+    Javalin 7 transport mount (Java 17): a plugin that serves routed pages after the app's own endpoints,
+    the j2act socket, downloads, uploads, client modules and the client runtime.
+  </description>
+
+  <properties>
+    <!-- Javalin 7 requires Java 17, as Spring Boot 3 does for j2act-spring (ADR 0038). -->
+    <maven.compiler.release>17</maven.compiler.release>
+    <javalin.version>7.3.0</javalin.version>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>io.github.then00p.j2act</groupId>
+      <artifactId>j2act-core</artifactId>
+    </dependency>
+    <!-- The app brings Javalin, and with it Jetty 12. -->
+    <dependency>
+      <groupId>io.javalin</groupId>
+      <artifactId>javalin</artifactId>
+      <version>${javalin.version}</version>
+      <scope>provided</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>io.github.then00p.j2act</groupId>
+      <artifactId>j2act-html</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.github.then00p.j2act</groupId>
+      <artifactId>j2act-router</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- Javalin's own JSON mapper, so client module values go through it as the app's endpoints do. -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <version>2.23.0</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-simple</artifactId>
+      <version>2.0.20</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

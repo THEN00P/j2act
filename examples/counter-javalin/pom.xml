@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.github.then00p.j2act</groupId>
+    <artifactId>j2act-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>counter-javalin</artifactId>
+  <name>counter-javalin</name>
+  <description>
+    The slice on Javalin 7: the j2act plugin under a context path, Guice members injection, JDBC on H2,
+    pushes from the app's own scheduler, Retained State in H2, client modules, downloads and uploads.
+  </description>
+
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>io.github.then00p.j2act</groupId>
+      <artifactId>j2act-javalin</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.then00p.j2act</groupId>
+      <artifactId>j2act-html</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.then00p.j2act</groupId>
+      <artifactId>j2act-router</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.github.then00p.j2act</groupId>
+      <artifactId>j2act-retained-jdbc</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.javalin</groupId>
+      <artifactId>javalin</artifactId>
+      <version>7.3.0</version>
+    </dependency>
+    <!-- Javalin's JSON mapper, which client module values go through. -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <version>2.23.0</version>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-simple</artifactId>
+      <version>2.0.20</version>
+    </dependency>
+    <dependency>
+      <groupId>com.google.inject</groupId>
+      <artifactId>guice</artifactId>
+      <version>7.0.0</version>
+    </dependency>
+    <dependency>
+      <groupId>com.h2database</groupId>
+      <artifactId>h2</artifactId>
+      <version>2.3.232</version>
+    </dependency>
+    <!-- Browser distributions as static assets. The page names each URL explicitly (ADR 0022). -->
+    <dependency>
+      <groupId>org.mvnpm</groupId>
+      <artifactId>chart.js</artifactId>
+      <version>4.5.1</version>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.mvnpm</groupId>
+      <artifactId>quill</artifactId>
+      <version>2.0.3</version>
+      <scope>runtime</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <finalName>counter-javalin</finalName>
+    <!-- Client modules sit next to their Java class (ADR 0022).
+         Overriding <resources> drops the default, so src/main/resources is listed again. -->
+    <resources>
+      <resource>
+        <directory>src/main/resources</directory>
+      </resource>
+      <resource>
+        <directory>src/main/java</directory>
+        <includes>
+          <include>**/*.js</include>
+        </includes>
+      </resource>
+    </resources>
+    <plugins>
+      <!-- Regions in what is packaged (ADR 0036); -Dj2act.enhance.skip builds the plain app, which shows the same. -->
+      <plugin>
+        <groupId>io.github.then00p.j2act</groupId>
+        <artifactId>j2act-maven-plugin</artifactId>
+        <version>${project.version}</version>
+        <executions>
+          <execution>
+            <goals>
+              <goal>enhance</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <configuration>
+          <!-- The build-time checks (ADR 0008). The processor is never a runtime dependency. -->
+          <annotationProcessorPaths>
+            <path>
+              <groupId>io.github.then00p.j2act</groupId>
+              <artifactId>j2act-processor</artifactId>
+              <version>${project.version}</version>
+            </path>
+          </annotationProcessorPaths>
+        </configuration>
+      </plugin>
+      <!-- java -jar target/counter-javalin.jar: the dependencies sit in target/lib, named in the manifest. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <version>3.8.1</version>
+        <executions>
+          <execution>
+            <phase>package</phase>
+            <goals>
+              <goal>copy-dependencies</goal>
+            </goals>
+            <configuration>
+              <includeScope>runtime</includeScope>
+              <outputDirectory>${project.build.directory}/lib</outputDirectory>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration>
+          <archive>
+            <manifest>
+              <mainClass>com.example.javalin.App</mainClass>
+              <addClasspath>true</addClasspath>
+              <classpathPrefix>lib/</classpathPrefix>
+            </manifest>
+          </archive>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>
