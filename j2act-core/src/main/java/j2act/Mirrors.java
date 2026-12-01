@@ -376,7 +376,30 @@ final class Mirrors implements Published.Reader {
     return true;
   }
 
+  /**
+   * The nodes shared revisions wrote here since the page last rendered with nothing held: while a render is held, what
+   * it holds back with them does not show them yet (heldBack). Lane-only.
+   */
+  private final java.util.Set<j2act.internal.signals.Node> unrendered =
+    java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
+  /** Lane-only, after a flush: what is applied is on the page, unless a render is held. */
+  void rendered() {
+    if (!host.rt.holding()) {
+      unrendered.clear();
+    }
+  }
+
+  /** Lane-only. Whether what node shows next is held back with a shared revision's writes: the page shows it older. */
+  boolean heldBack(j2act.internal.signals.Node node) {
+    return !unrendered.isEmpty() && host.rt.heldWith(node, unrendered);
+  }
+
   private void applyNow(List<Published.Update> updates) {
+    host.rt.recordingWrites(unrendered, () -> applyEach(updates));
+  }
+
+  private void applyEach(List<Published.Update> updates) {
     for (Published.Update update : updates) {
       Mirror mirror = cells.get(update.cell);
       if (mirror != null) {

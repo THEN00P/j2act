@@ -1093,6 +1093,9 @@ final class Core {
   }
 
   /** Solid's setSignal(el, v). */
+  /** While set, where each write that changes a value puts its node (Runtime.recordingWrites). */
+  java.util.Set<Node> recording;
+
   Object setSignal(Node el, Object v) {
     return write(el, v, null);
   }
@@ -1124,6 +1127,9 @@ final class Core {
       || (hasCustom && !custom ? !ValueEquality.same(currentValue, v) : !isSame(el, currentValue, v));
     if (!valueChanged) {
       return v;
+    }
+    if (recording != null) {
+      recording.add(el);
     }
     boolean wasStaged = el.pendingValue != NOT_PENDING;
     if (!wasStaged) {

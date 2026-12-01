@@ -594,6 +594,42 @@ public final class Runtime {
     return (node.statusFlags & Constants.STATUS_PENDING) != 0;
   }
 
+  /** Runs fn, putting each node it writes a new value to into written. */
+  public void recordingWrites(java.util.Set<Node> written, Runnable fn) {
+    java.util.Set<Node> was = core.recording;
+    core.recording = written;
+    try {
+      fn.run();
+    } finally {
+      core.recording = was;
+    }
+  }
+
+  /**
+   * Whether what this node shows next waits in a transaction that has not landed and that one of written is in: its
+   * pass is staged there or, an effect, its run is queued there, held back with those writes.
+   */
+  public boolean heldWith(Node node, java.util.Set<Node> written) {
+    for (Scheduler.Transaction t : scheduler.transactions) {
+      if (holds(t, node)) {
+        for (Node w : written) {
+          if (holds(t, w)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  private boolean holds(Scheduler.Transaction t, Node node) {
+    if (node.x != null && node.x.transaction != null && Scheduler.resolveTx(node.x.transaction) == t) {
+      return true;
+    }
+    return t.nodes.contains(node) || node.boundRunEffect != null
+      && (t.queues[0].contains(node.boundRunEffect) || t.queues[1].contains(node.boundRunEffect));
+  }
+
   public boolean failed(Node node) {
     return (node.statusFlags & Constants.STATUS_ERROR) != 0;
   }

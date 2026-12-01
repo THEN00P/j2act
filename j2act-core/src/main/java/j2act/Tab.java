@@ -1890,6 +1890,12 @@ public final class Tab {
     if (disposed) {
       return;
     }
+    host.mirrors.rendered();
+    if (eventsWaitForRender) {
+      // A render went: the event waiting for one is checked again.
+      eventsWaitForRender = false;
+      post(this::runEvents);
+    }
     RouteException route = deferredRoute;
     deferredRoute = null;
     if (route != null) {
@@ -2186,6 +2192,9 @@ public final class Tab {
     int waits;
     /** It has what the stores it reads had when it came. */
     boolean caughtUp;
+    /** Waiting for a held render (renderHeld): since when it counts, and whether it waited pendingMs. */
+    boolean renderTimed;
+    boolean renderOverdue;
 
     HeldEvent(Map<String, String> message, String ack) {
       this.message = message;
@@ -2195,6 +2204,8 @@ public final class Tab {
 
   /** How often an event waits for this page to catch up before it runs on what the page shows then. */
   private static final int CATCH_UPS = 4;
+  /** The first event waits for a held render to show a shared revision (Mirrors.heldBack). Lane-only. */
+  private boolean eventsWaitForRender;
   /** Events in the order they came, the first one waiting. Lane-only. */
   private final java.util.ArrayDeque<HeldEvent> heldEvents = new java.util.ArrayDeque<>();
   /** Acknowledgements of events run in this job, sent after its patches. Lane-only. */
@@ -2213,11 +2224,44 @@ public final class Tab {
     }
   }
 
+  /**
+   * Lane-only. Whether a render of the handler's scope, or of one around it, is held back with a shared revision's
+   * writes, as when the revision started a load: the element the event came from may be gone once it shows.
+   */
+  private boolean renderHeld(Handlers.Entry entry) {
+    for (Scope s = entry == null ? null : entry.scope; s != null; s = s.parent) {
+      if (s.effect != null && host.mirrors.heldBack(s.effect)
+        || s.instance instanceof CutTag && ((CutTag) s.instance).node != null
+          && host.mirrors.heldBack(((CutTag) s.instance).node)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private void runEvents() {
     while (!heldEvents.isEmpty() && !disposed) {
       HeldEvent event = heldEvents.peek();
       // Behind on any shared value this page reads: it waits until it has what was there when it came, and has
       // rendered it, so a check in the view decides on what is true now, and so does one in the handler itself.
+      if (!event.renderOverdue && renderHeld(handlers.get(event.message.get("handler")))) {
+        // The page has a shared revision a held render does not show yet, as one that started a load, and that render
+        // takes in the event's element, so the element may be gone once it shows. The event waits for the render, as
+        // a navigation waits for its loads, for no longer than pendingMs, since a load can wait on an event behind
+        // this one; then it runs on what the page shows, as one that caught up CATCH_UPS times does. A hold elsewhere
+        // on the page keeps no event waiting.
+        eventsWaitForRender = true;
+        if (!event.renderTimed) {
+          event.renderTimed = true;
+          engine.later(this, engine.pendingMillis, () -> {
+            event.renderOverdue = true;
+            if (heldEvents.peek() == event) {
+              runEvents();
+            }
+          });
+        }
+        return;
+      }
       Map<Cell, Long> changed = event.caughtUp ? null : host.mirrors.behind();
       if (changed != null && event.waits++ < CATCH_UPS) {
         engine.stats.heldEvents.incrementAndGet();

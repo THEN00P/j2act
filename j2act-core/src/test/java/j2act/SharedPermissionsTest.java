@@ -281,6 +281,125 @@ class SharedPermissionsTest {
     }
   }
 
+  @SharedScoped
+  public static class Gate extends Store {
+    final Signal<Boolean> allow = Reactive.createSignal(true);
+    final Stored<List<String>> members = Reactive.createStore(new ArrayList<>(List.of("alice")));
+
+    boolean allows() {
+      return BY_STORE ? members.get().contains("alice") : allow.get();
+    }
+
+    void revoke() {
+      if (BY_STORE) {
+        members.update(list -> list.remove("alice"));
+      } else {
+        allow.set(false);
+      }
+    }
+  }
+
+  static volatile CountDownLatch LOADING;
+  static volatile boolean REGIONS;
+  static volatile boolean BY_STORE;
+  static final java.util.concurrent.atomic.AtomicInteger GATED = new java.util.concurrent.atomic.AtomicInteger();
+
+  /** A button the store's flag allows, beside a label whose load the revocation starts. */
+  static final class HeldPage extends LiveComponent {
+    @Override protected View setup() {
+      Gate gate = useSharedStore(Gate.class, "g");
+      var label = Reactive.createMemo(() -> {
+        boolean allowed = gate.allows();
+        return Reactive.async(() -> {
+          CountDownLatch loading = LOADING;
+          if (!allowed && loading != null) {
+            loading.await(5, TimeUnit.SECONDS);
+          }
+          return allowed ? "allowed" : "revoked";
+        });
+      });
+      if (REGIONS) {
+        return () -> T.page("h", T.div(j2act.internal.regions.Regions.of(() -> T.span("label:" + label.get() + ";")),
+          j2act.internal.regions.Regions.of(() -> gate.allows() ? T.button("act").onClick(e -> GATED.incrementAndGet()) : null)));
+      }
+      return () -> T.page("h", T.div(T.span("label:" + label.get() + ";"),
+        gate.allows() ? T.button("act").onClick(e -> GATED.incrementAndGet()) : null));
+    }
+  }
+
+  /**
+   * A revocation that starts a load holds the page's render, so the page keeps its old button though it has the new
+   * revision: a click on it waits until the render goes, and is refused then, its button gone.
+   */
+  @Test
+  void aClickWaitsForARenderHeldBackByALoadTheRevocationStarted() throws Exception {
+    clickDuringAHeldRender(false, false, false);
+  }
+
+  /** The same with the button and the label in regions of their own: the button's region waits in the same hold. */
+  @Test
+  void aClickInARegionWaitsForARenderHeldBackByALoadTheRevocationStarted() throws Exception {
+    clickDuringAHeldRender(true, false, false);
+  }
+
+  /** The same with the right in a store's list: the hold takes in what the store's copy wrote. */
+  @Test
+  void aClickWaitsForARenderHeldBackByALoadAStoresRevisionStarted() throws Exception {
+    clickDuringAHeldRender(true, true, false);
+  }
+
+  /**
+   * A load that does not land within pendingMs: the click waits no longer, since the load could wait on an event
+   * behind it, and runs on what the page shows, as a click that caught up as often as it may does.
+   */
+  @Test
+  void aClickWaitsForAHeldRenderNoLongerThanPendingMs() throws Exception {
+    clickDuringAHeldRender(true, false, true);
+  }
+
+  private static void clickDuringAHeldRender(boolean regions, boolean byStore, boolean landsLate) throws Exception {
+    REGIONS = regions;
+    BY_STORE = byStore;
+    GATED.set(0);
+    try (Harness h = BrowserStoreTest.harness(HeldPage::new)) {
+      BrowserStoreTest.Page alice = open(h, "alice");
+      assertTrue(alice.html.contains("act"), alice.html);
+      Gate gate = h.engine.sharedStore(Gate.class, "g");
+      CountDownLatch loading = new CountDownLatch(1);
+      LOADING = loading;
+      try {
+        gate.revoke();
+        Harness.eventually(() -> !gate.allows(), "the store has it");
+        published(h);
+        // The page has the revision, and its render waits for the load.
+        Tab tab = h.engine.liveTab(alice.token);
+        Harness.eventually(() -> {
+          boolean[] held = new boolean[1];
+          tab.host.hop(() -> held[0] = tab.rt.holding());
+          return held[0];
+        }, "the render is held");
+        String click = clickWithoutWaiting(alice, "act");
+        if (landsLate) {
+          long from = System.nanoTime();
+          assertTrue(ran(alice, click), "it ran on what the page shows once pendingMs went by");
+          assertTrue(System.nanoTime() - from >= TimeUnit.MILLISECONDS.toNanos(500), "it waited for the render first");
+          assertEquals(1, GATED.get());
+          return;
+        }
+        Thread.sleep(200);
+        assertEquals(0, GATED.get(), "it ran while its button was revoked");
+        loading.countDown();
+        assertFalse(ran(alice, click), "refused once the render went: its button is gone");
+        assertEquals(0, GATED.get());
+      } finally {
+        LOADING = null;
+        REGIONS = false;
+        BY_STORE = false;
+        loading.countDown();
+      }
+    }
+  }
+
   static final java.util.concurrent.atomic.AtomicInteger ACTS = new java.util.concurrent.atomic.AtomicInteger();
 
   /** A page that reads the room, with a button that hides another. */
