@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import j2act.internal.json.Json;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -99,6 +100,41 @@ class MirrorChangesTest {
     StoreMirror.Copying[] out = new StoreMirror.Copying[1];
     tab.host.hop(() -> out[0] = tab.host.mirrors.storeMirrors().iterator().next().copying);
     return out[0];
+  }
+
+  /**
+   * A hidden page shown again gets the store's last few revisions, and applies what it missed instead of comparing its
+   * copy with the whole snapshot: the store keeps a short log of what changed.
+   */
+  @Test
+  void aHiddenPageShownAgainAppliesWhatItMissed() throws Exception {
+    try (Harness h = new Harness(Page::new)) {
+      h.load();
+      h.connect();
+      Room room = h.engine.sharedStore(Room.class, "room");
+      room.post("first");
+      Harness.eventually(() -> h.page().contains("<span>first</span>"), "first shows");
+      StoreMirror.Copying c = copying(h);
+      int reconciled = c.reconciled;
+      int applied = c.applied;
+      h.engine.onMessage(h.conn, Json.object("type", "visibility", "hidden", true));
+      SharedHub hub = h.engine.shared.values().iterator().next();
+      for (int i = 1; i <= 5; i++) {
+        room.post("missed" + i);
+        int size = i + 1;
+        Harness.eventually(() -> room.lines.get().size() == size, "post " + size + " landed");
+        // Its own revision: the store's lane ends the job that wrote it before the next post.
+        hub.hub.host.hop(() -> { });
+      }
+      Harness.eventually(() -> room.lines.get().size() == 6, "the room has them");
+      Thread.sleep(300);
+      assertTrue(!h.page().contains("missed1"), "a hidden page gets nothing");
+      h.engine.onMessage(h.conn, Json.object("type", "visibility", "hidden", false));
+      Harness.eventually(() -> h.page().contains("<span>missed5</span>"), "what it missed shows");
+      assertEquals(reconciled, c.reconciled, "it compared with the whole snapshot");
+      assertTrue(c.applied > applied, c.applied + " applied");
+      assertEquals(6, KeyedListTest.rows(h.page()).size());
+    }
   }
 
   @Test

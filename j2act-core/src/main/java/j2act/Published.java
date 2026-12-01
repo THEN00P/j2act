@@ -128,6 +128,11 @@ final class Published {
      */
     final Map<Reader, Integer> readers = new LinkedHashMap<>();
     State last;
+    /**
+     * A store's last few states that carried what changed, oldest first: a reader shown again after it was hidden gets
+     * them all, and applies what it missed instead of comparing its copy with the whole snapshot (ADR 0037).
+     */
+    java.util.ArrayDeque<State> log;
     Node tap;
     Entry(Cell cell) {
       this.cell = cell;
@@ -170,11 +175,38 @@ final class Published {
     for (Entry entry : entries.values()) {
       if (entry.readers.containsKey(reader)) {
         if (!entry.cell.disposed) {
+          // What it may have missed, oldest first, then where the value is now: a reader takes what it has not.
+          if (entry.log != null) {
+            for (State logged : entry.log) {
+              if (logged != entry.last) {
+                updates.add(new Update(entry.cell, logged));
+              }
+            }
+          }
           updates.add(new Update(entry.cell, entry.last));
         }
       }
     }
     return updates;
+  }
+
+  /** How many of a store's states the log keeps: as many as a hidden page catches up with by changes. */
+  private static final int LOG = 16;
+
+  /** Lane-only. The entry's new state goes into its log; one that carries no changes starts it over. */
+  private static void remember(Entry entry) {
+    State last = entry.last;
+    if (last.changes == null) {
+      entry.log = null;
+      return;
+    }
+    if (entry.log == null) {
+      entry.log = new java.util.ArrayDeque<>(4);
+    }
+    entry.log.addLast(last);
+    if (entry.log.size() > LOG) {
+      entry.log.removeFirst();
+    }
   }
 
   /** Lane-only. reader no longer reads cell. */
@@ -244,6 +276,7 @@ final class Published {
       }
       entry.last = numbered.after(entry.last, host.writing);
       host.lastStates.put(entry.cell, entry.last);
+      remember(entry);
       if (out == null) {
         out = new LinkedHashMap<>();
       }
