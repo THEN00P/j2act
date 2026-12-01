@@ -27,7 +27,7 @@ final class Scope {
   final String anchor;
   ComponentTag instance;
   /** The regions its view's last run made (ADR 0036). */
-  final List<CutTag> regionsMade = new ArrayList<>();
+  List<CutTag> regionsMade = java.util.Collections.emptyList();
   /** What setup() returned, called on every render (ADR 0031). */
   View view;
   /** Where the next primitive of a running setup() goes: re-running it after a class swap finds its cells again. */
@@ -35,7 +35,7 @@ final class Scope {
   private static final ThreadLocal<Scope> SETTING_UP = new ThreadLocal<>();
   /** The store this scope holds instead of a component. */
   Store store;
-  final List<Cell> cells = new ArrayList<>();
+  List<Cell> cells = java.util.Collections.emptyList();
   /** What owns this scope's nodes: Solid's row owner, which a parent's re-run leaves alone (ADR 0033). */
   Owner slot;
   /** This scope's view as a render effect: its first half renders, its second puts the result on the page. */
@@ -111,11 +111,35 @@ final class Scope {
   /** The list pass that last placed it as a row (Renderer.renderRows), and the list it is a row of now. */
   long rowMark;
   Scope rowIn;
+  /**
+   * A list's last pass, when it moved its rows by what its list's log said (Renderer.renderRows): the rows it moved them
+   * from, those that went, where it placed rows, and the pass's mark, which a row it moved had there. Its patch, when
+   * the page has those rows, is built from these alone (Tab.keyedOps); cleared by the patch, or a pass that looked at
+   * every row.
+   */
+  List<Scope> rowsBase;
+  List<Scope> rowsGone;
+  int[] rowsPlaced;
+  long rowsPlacedMark;
+  /** Where the list's rows stand in what is around it, and whether inert there, as its last pass placed them. */
+  j2act.internal.html.Nesting.Open rowsOpen;
+  boolean rowsInert;
+  /** The rows the list's last patch carried, and that patch: only those need telling what the page has of them. */
+  List<Scope> rowsCarried;
+  long rowsCarriedStamp = -1;
+
   /** For a list's operations: where it stands now, and the operations' marks of the rows now and on the page. */
   int opsAt;
   long opsNow;
   long opsWas;
   long opsStay;
+  /** The list pass that moved it, already on the page, to where it stands now (Renderer.renderRowsByDiff). */
+  long rowWasMark = -1;
+  /**
+   * The list pass that placed it again where it stood, on the page already: its item changed in place and nothing moved
+   * it, so the page's row stays where it is and is patched if it changed (Renderer.renderRowsByDiff).
+   */
+  long rowStayMark = -1;
 
   boolean isList() {
     return rowScopes != null;
@@ -273,8 +297,36 @@ final class Scope {
   /** A view failed with nothing to catch it: the page keeps what it shows, and a served page reports it. */
   Throwable renderFailure;
   /** Children no pass placed again and handlers no element uses: the page has them until the patch goes (ADR 0013). */
-  final List<Scope> removing = new ArrayList<>();
-  final List<String> droppedHandlers = new ArrayList<>();
+  List<Scope> removing = java.util.Collections.emptyList();
+  List<String> droppedHandlers = java.util.Collections.emptyList();
+
+  // A scope's lists are a shared empty one until written, as most scopes, a row's say, have nothing in them.
+
+  List<CutTag> regionsMadeToWrite() {
+    if (!(regionsMade instanceof ArrayList)) {
+      regionsMade = new ArrayList<>(2);
+    }
+    return regionsMade;
+  }
+
+  List<Scope> removingToWrite() {
+    if (!(removing instanceof ArrayList)) {
+      removing = new ArrayList<>(2);
+    }
+    return removing;
+  }
+
+  List<String> droppedHandlersToWrite() {
+    if (!(droppedHandlers instanceof ArrayList)) {
+      droppedHandlers = new ArrayList<>(2);
+    }
+    return droppedHandlers;
+  }
+
+  /** What removing held went: it holds nothing again. */
+  void removed() {
+    removing = java.util.Collections.emptyList();
+  }
   /**
    * Its children by address, in the order they were placed: one shared empty map until a pass places one, as most
    * scopes, a row's text say, have none. A pass writes them with placeChild.
@@ -731,6 +783,9 @@ final class Scope {
       Tracking.swapScope(previousScope);
     }
     cell.owner = this;
+    if (!(cells instanceof ArrayList)) {
+      cells = new ArrayList<>(2);
+    }
     cells.add(cell);
     tab.cells.put(cell.address, cell);
     if (primitive instanceof RetainedSignal) {
@@ -894,7 +949,8 @@ final class Scope {
       // around it carries them as they are when its patch goes.
       html = value;
       sent = value;
-      if (rowsOnPage()) {
+      // A pass that moved its rows by its log changed them, which its patch says: nothing to look at.
+      if (!(rowsBase != null && pageRows == rowsBase) && rowsOnPage()) {
         if (!tab.patchWaitsAround(this)) {
           pageHas(value);
         }
@@ -947,11 +1003,12 @@ final class Scope {
     for (Scope old : removing) {
       old.dispose();
     }
-    removing.clear();
+    removed();
     tab.handlers.drop(this);
     if (rowScopes != null) {
-      // A list brings all of its rows, each as it is: the page has those, or what its patch made of them.
-      for (Scope row : new ArrayList<>(rowScopes)) {
+      // A list brings all of its rows, each as it is: the page has those, or what its patch made of them; with its own
+      // operations, only the rows they carried have anything new.
+      for (Scope row : new ArrayList<>(rowsCarriedStamp == tab.patchStamp ? rowsCarried : rowScopes)) {
         if (!row.disposed && !row.detached
             && (row.pageHasHtml != row.rowText() || row.pageHasStamp != row.stamp || row.holdsControlled())) {
           row.pageHas(row.rowText());
@@ -978,7 +1035,7 @@ final class Scope {
     for (Scope old : removing) {
       old.dispose();
     }
-    removing.clear();
+    removed();
     tab.handlers.drop(this);
     for (Scope child : new ArrayList<>(children.values())) {
       child.revokeRemoved();
@@ -1073,6 +1130,31 @@ final class Scope {
     tab.rt.setLeftBehind(slot, behind);
   }
 
+  /** What lets go when this scope ends, such as a hold on a shared store it looked up (ADR 0037). Lane-only. */
+  private java.util.List<Runnable> releases;
+
+  /** What this scope holds already, so it holds each once however often it looks it up. Lane-only. */
+  private java.util.Set<Object> holding;
+
+  /** Holds key until this scope ends, unless it already does; true if it took the hold. */
+  boolean holdOnce(Object key, Runnable release) {
+    if (holding == null) {
+      holding = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    }
+    if (!holding.add(key)) {
+      return false;
+    }
+    onDispose(release);
+    return true;
+  }
+
+  void onDispose(Runnable release) {
+    if (releases == null) {
+      releases = new ArrayList<>();
+    }
+    releases.add(release);
+  }
+
   void dispose() {
     if (disposed) {
       return;
@@ -1088,6 +1170,16 @@ final class Scope {
         }
       }
       runsUnder = null;
+    }
+    if (releases != null) {
+      for (Runnable release : releases) {
+        try {
+          release.run();
+        } catch (RuntimeException e) {
+          tab.engine.log(System.Logger.Level.WARNING, "letting go of a shared store failed", e);
+        }
+      }
+      releases = null;
     }
     if (instance instanceof CutTag && instance.scope == this) {
       ((CutTag) instance).release();
@@ -1107,7 +1199,7 @@ final class Scope {
     for (Scope old : removing) {
       old.dispose();
     }
-    removing.clear();
+    removed();
     if (fallbackScope != null) {
       fallbackScope.dispose();
       fallbackScope = null;

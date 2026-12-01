@@ -119,6 +119,7 @@ public final class Kinds {
 
     private Object buildRecord(Object[] values) {
       for (int i = 0; i < values.length; i++) {
+        values[i] = fit(fields[i].getType(), values[i]);
         if (values[i] instanceof Copy) {
           throw new IllegalStateException(type.getName() + "." + names[i] + " leads back to the record holding it, and a"
             + " record exists only once its components do: a cycle has to go through a class with setters");
@@ -130,7 +131,7 @@ public final class Kinds {
     /** Writes a bean's fields into o. */
     Object fill(Object o, Object[] values) {
       for (int i = 0; i < fields.length; i++) {
-        Object v = values[i];
+        Object v = fit(fields[i].getType(), values[i]);
         if (v != null && !fields[i].getType().isPrimitive() && !fields[i].getType().isInstance(v)) {
           throw new IllegalStateException(type.getName() + "." + names[i] + " is declared as " + fields[i].getType().getName()
             + " and the store holds a " + v.getClass().getName() + " for it: declare a field that holds a list, a map or a set as"
@@ -139,6 +140,25 @@ public final class Kinds {
         write(fields[i], o, v);
       }
       return o;
+    }
+  }
+
+  /**
+   * A store's list as a field declared as a list class takes it: the store keeps lists it copies as a Vec, which a
+   * field declared List takes as it is, and one declared ArrayList, say, as one of those.
+   */
+  @SuppressWarnings("unchecked")
+  static Object fit(Class<?> type, Object value) {
+    if (!(value instanceof Vec) || type.isInstance(value) || !List.class.isAssignableFrom(type)) {
+      return value;
+    }
+    try {
+      List<Object> list = (List<Object>) (type.isInterface() || java.lang.reflect.Modifier.isAbstract(type.getModifiers())
+        ? new java.util.ArrayList<>() : type.getConstructor().newInstance());
+      list.addAll((List<Object>) value);
+      return list;
+    } catch (ReflectiveOperationException e) {
+      return new java.util.ArrayList<>((List<Object>) value);
     }
   }
 

@@ -22,7 +22,15 @@ import java.util.function.Supplier;
 public abstract class Tag<T extends Tag<T>> implements DomContent, GlobalAttributes<T> {
 
   final String name;
-  final Map<String, String> attributes = new LinkedHashMap<>();
+  /** Shared empty until written, as this tag's other maps and sets: most tags have few, and a list's rows keep theirs. */
+  Map<String, String> attributes = java.util.Collections.emptyMap();
+
+  Map<String, String> attributesToWrite() {
+    if (!(attributes instanceof LinkedHashMap)) {
+      attributes = new LinkedHashMap<>();
+    }
+    return attributes;
+  }
   /**
    * Attributes this render removed on purpose, e.g. withCondChecked(false): controlled, not absent. This, events and
    * actions are shared empty ones until written, as most tags have none and a list's rows keep theirs.
@@ -31,7 +39,7 @@ public abstract class Tag<T extends Tag<T>> implements DomContent, GlobalAttribu
   Map<String, Handler<?>> events = java.util.Collections.emptyMap();
   Object key;
   /** Attribute values the enhancer cut out of the view, which run again on their own (ADR 0036). */
-  final java.util.List<AttrTag> attrRegions = new java.util.ArrayList<>(0);
+  java.util.List<AttrTag> attrRegions = java.util.Collections.emptyList();
   /** While an attribute region's setter runs on it, the attributes that setter writes (ADR 0036). */
   Set<String> writing;
   /** While an attribute region's setter runs again: what it writes is its own, not a later call's. */
@@ -101,7 +109,7 @@ public abstract class Tag<T extends Tag<T>> implements DomContent, GlobalAttribu
       attributes.remove(name);
       removedToWrite().add(name);
     } else {
-      attributes.put(name, String.valueOf(value));
+      attributesToWrite().put(name, String.valueOf(value));
       removed.remove(name);
     }
     return self();
@@ -122,7 +130,7 @@ public abstract class Tag<T extends Tag<T>> implements DomContent, GlobalAttribu
   /** Sets a boolean attribute such as disabled or checked. */
   @Override public T attr(String name) {
     wrote(name);
-    attributes.put(name, "");
+    attributesToWrite().put(name, "");
     removed.remove(name);
     return self();
   }

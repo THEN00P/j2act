@@ -6,16 +6,13 @@ import static j2act.html.TagCreator.*;
 import j2act.LiveComponent;
 import j2act.View;
 
-/** A chat's page with its lines kept by id: each(items, key, row) (ADR 0036). */
+/** The chat demo's page with its lines kept by id: each(items, key, row) (ADR 0036). */
 public final class KeyedRoomPage extends LiveComponent {
   public static int views;
   public static int rows;
-  /** The room the page last showed, for a test to post to from outside the tab. */
-  public static volatile Room room;
 
   @Override protected View setup() {
-    Room room = useBrowserStore(Room.class);
-    KeyedRoomPage.room = room;
+    Room room = useSharedStore(Room.class, "room");
     String name = "ada";
     return () -> {
       views++;

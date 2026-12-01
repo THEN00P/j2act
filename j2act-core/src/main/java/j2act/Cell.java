@@ -10,6 +10,7 @@ import j2act.internal.signals.Node;
 abstract class Cell {
 
   final Tab tab;
+
   final String address;
   volatile boolean disposed;
   /** The scope whose slot created this cell, or null for tab-level cells. */

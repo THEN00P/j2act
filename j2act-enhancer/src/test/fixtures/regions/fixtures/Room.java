@@ -2,14 +2,14 @@ package fixtures;
 
 import static j2act.Reactive.*;
 
-import j2act.BrowserScoped;
+import j2act.SharedScoped;
 import j2act.Store;
 import j2act.Stored;
 import java.util.ArrayList;
 import java.util.List;
 
-/** A room whose lines come and go, as a chat's: written from outside a tab, as by other people. */
-@BrowserScoped
+/** A room everyone shares (ADR 0037), as the chat demo's: lines come and go. */
+@SharedScoped
 public class Room extends Store {
   private final Stored<List<Line>> lines = createStore(new ArrayList<Line>());
 
@@ -22,6 +22,11 @@ public class Room extends Store {
       long id = list.isEmpty() ? 1 : list.get(list.size() - 1).getId() + 1;
       list.add(new Line(id, author, text));
     });
+  }
+
+  /** Edits the line at this place where it stands. */
+  public void editAt(int index, String text) {
+    lines.update(list -> list.get(index).setText(text));
   }
 
   public void dropOldest() {

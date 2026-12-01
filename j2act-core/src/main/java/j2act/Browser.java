@@ -13,6 +13,10 @@ public final class Browser {
   final J2Act engine;
   /** The j2-browser cookie's value. A bearer credential: never rendered or logged. */
   final String cookie;
+  /** Derived from the cookie: what the browser is known by. */
+  final String id;
+  /** Where its Retained State is saved, derived from the cookie. */
+  final String storageId;
   /** Holds the stores' lane, cells and scopes; it has no page and no socket. */
   final Tab hub;
   final Set<Tab> tabs = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -30,13 +34,23 @@ public final class Browser {
   Browser(J2Act engine, String cookie, Tab hub, String principal) {
     this.engine = engine;
     this.cookie = cookie;
+    this.id = idOf(cookie);
+    this.storageId = storageIdOf(cookie);
     this.hub = hub;
     this.principal = principal;
   }
 
+  static String idOf(String cookie) {
+    return Retained.id("browser-id:" + cookie).substring(0, 22);
+  }
+
+  static String storageIdOf(String cookie) {
+    return Retained.id("browser:" + cookie);
+  }
+
   /** A stable id for this browser, safe to store or show: derived from its cookie, never the cookie itself. */
   public String id() {
-    return Retained.id("browser-id:" + cookie).substring(0, 22);
+    return id;
   }
 
   /** How many tabs of this browser are live on this server, connected or in their grace window. */
