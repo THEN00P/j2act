@@ -1,6 +1,7 @@
 package j2act.javalin;
 
 import java.net.URI;
+import java.util.ArrayDeque;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
@@ -88,20 +89,27 @@ final class Sockets {
   }
 
   /**
-   * Sends without blocking, in the order they are made. A client that does not read its socket is closed, as Spring's
-   * adapter does: when a send is still going after SEND_TIME, or what is unsent passes BUFFER chars while something
-   * is. One message on its own may be larger. j2act's
-   * acknowledgements bound a page's backlog long before that (ADR 0032).
+   * Sends without blocking, in the order they are made, one write at a time: Jetty may refuse a send while another is
+   * being written (WritePendingException, as with a limit on outgoing frames), so the rest wait here and each write's
+   * completion starts the next. A client that does not read its socket is closed, as Spring's adapter does: when a
+   * write is still going after SEND_TIME, or what is unsent passes BUFFER chars while something is. One message on its
+   * own may be larger. j2act's acknowledgements bound a page's backlog long before that (ADR 0032), and a page whose
+   * socket closed gets what it missed when it reconnects.
    */
   static final class JavalinConnection implements Connection {
     static final long SEND_TIME = 10_000;
     static final long BUFFER = 1 << 20;
 
     private final Session session;
-    /** Chars handed to Jetty and not yet written, the one being written included. */
+    /** What waits for the write in progress. */
+    private final ArrayDeque<String> queue = new ArrayDeque<>();
+    /** Chars not yet written: the queue and the write in progress. */
     private long pending;
-    /** When the send being written began, or since the last one finished; 0 with nothing pending. */
+    /** Whether a write is in progress, and since when; 0 when none is. */
     private long writingSince;
+    /** Whether a thread is inside sendText now, so a completion meanwhile leaves the next write to it. */
+    private boolean inSend;
+    private boolean completedInSend;
     private boolean closed;
 
     JavalinConnection(Session session) {
@@ -114,36 +122,93 @@ final class Sockets {
           return;
         }
         long now = System.currentTimeMillis();
-        if (pending > 0 && (pending + message.length() > BUFFER || now - writingSince > SEND_TIME)) {
+        if (writingSince != 0 && (pending + message.length() > BUFFER || now - writingSince > SEND_TIME)) {
           LOG.log(System.Logger.Level.DEBUG, "socket client does not keep up; closing");
-          closed = true;
-          session.close(1008, "client too slow", Callback.NOOP);
+          fail("client too slow");
           return;
         }
-        if (pending == 0) {
-          writingSince = now;
-        }
         pending += message.length();
-        int size = message.length();
-        session.sendText(message, Callback.from(() -> written(size), error -> {
-          written(size);
-          LOG.log(System.Logger.Level.DEBUG, "socket send failed", error);
-        }));
+        if (writingSince != 0) {
+          queue.add(message);
+          return;
+        }
+        writingSince = now;
+      }
+      write(message);
+    }
+
+    /**
+     * Writes message, then each one that waited while it was written, on this thread for as long as Jetty completes
+     * them before sendText returns, so a fast socket never deepens the stack; a later completion goes on in written().
+     */
+    private void write(String message) {
+      String next = message;
+      while (next != null) {
+        int size = next.length();
+        synchronized (this) {
+          inSend = true;
+          completedInSend = false;
+        }
+        session.sendText(next, Callback.from(() -> written(size, null), error -> written(size, error)));
+        synchronized (this) {
+          inSend = false;
+          if (!completedInSend) {
+            return;
+          }
+          next = closed ? null : takeNext();
+        }
       }
     }
 
-    private synchronized void written(int size) {
-      pending -= size;
-      writingSince = System.currentTimeMillis();
-      if (pending <= 0) {
-        pending = 0;
-        writingSince = 0;
+    private void written(int size, Throwable error) {
+      String next;
+      synchronized (this) {
+        pending -= size;
+        if (error != null) {
+          LOG.log(System.Logger.Level.DEBUG, "socket send failed", error);
+          fail("send failed");
+          return;
+        }
+        if (inSend) {
+          completedInSend = true;
+          return;
+        }
+        if (closed) {
+          return;
+        }
+        next = takeNext();
       }
+      if (next != null) {
+        write(next);
+      }
+    }
+
+    /** The next message to write, or null and no write in progress. Under the lock. */
+    private String takeNext() {
+      String next = queue.poll();
+      writingSince = next == null ? 0 : System.currentTimeMillis();
+      return next;
+    }
+
+    /**
+     * A write failed or the client does not keep up: what waits is dropped and the socket closed. The page reconnects
+     * and gets every message it has not acknowledged (ADR 0032). Under the lock.
+     */
+    private void fail(String reason) {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      queue.clear();
+      pending = 0;
+      writingSince = 0;
+      session.close(1008, reason, Callback.NOOP);
     }
 
     @Override public void close() {
       synchronized (this) {
         closed = true;
+        queue.clear();
       }
       session.close(1000, null, Callback.NOOP);
     }
