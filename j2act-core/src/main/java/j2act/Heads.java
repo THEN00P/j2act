@@ -44,9 +44,14 @@ final class Heads {
       }
       items.put(key(child, scope.anchor + "#" + seq++), html.toString());
     }
-    if (!items.equals(byScope.put(scope, items))) {
+    if (!sameInOrder(items, byScope.put(scope, items))) {
       version++;
     }
+  }
+
+  /** The same children in the same order: the order is the head's, as CSS precedence is, so it counts. */
+  private static boolean sameInOrder(Map<String, String> now, Map<String, String> was) {
+    return was != null && new java.util.ArrayList<>(now.entrySet()).equals(new java.util.ArrayList<>(was.entrySet()));
   }
 
   void forget(Scope scope) {
