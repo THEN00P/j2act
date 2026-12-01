@@ -95,6 +95,7 @@ async function page(url, room, name, kind) {
   const res = await fetch(`${url}/chat/${room}?name=${encodeURIComponent(name)}`);
   const html = await res.text();
   const p = { name, kind, seen: new Map(), deletes: new Map(), applied: 0, closed: null, bytes: 0,
+    sent: new Map(), acked: { post: [], delete: [] },
     say: find(html, /id="say"[^>]*data-j2-change="([^"]+)"/) };
   p.ws = await socket(url, text => {
     p.bytes += text.length;
@@ -105,6 +106,14 @@ async function page(url, room, name, kind) {
     // A delete button is the permission a page was rendered with: an admin's for every message, a poster's for its own.
     for (const b of text.matchAll(/data-j2-click=\\*"([^"\\]+)\\*"[^>]*>delete (\d+)</g)) {
       p.deletes.set(b[2], b[1]);
+    }
+    // An event's acknowledgement: how long its click or change took to run, waiting for the page first if it had to.
+    for (const a of text.matchAll(/"type":"ack","id":"(e\d+)"/g)) {
+      const s = p.sent.get(a[1]);
+      if (s) {
+        p.acked[s.what].push(now - s.at);
+        p.sent.delete(a[1]);
+      }
     }
     const n = text.match(/"n":(\d+)/);
     if (n) p.applied = Math.max(p.applied, +n[1]);
@@ -227,12 +236,16 @@ if (!isMainThread) {
     if (wait > 0) await sleep(wait);
     const poster = posters[seq % posters.length];
     const id = ++seq;
-    poster.ws.send(JSON.stringify({ type: "event", id: "e" + (++events), handler: poster.say,
+    const postId = "e" + (++events);
+    poster.sent.set(postId, { what: "post", at: Date.now() });
+    poster.ws.send(JSON.stringify({ type: "event", id: postId, handler: poster.say,
       value: `m.${id}.${Date.now()}.` }));
     if (KEEP > 0 && poster.deletes.size > KEEP) {
       // Its oldest message goes, by the button its page shows it: the room stays at a steady size.
       const oldest = [...poster.deletes.keys()].map(Number).sort((a, b) => a - b)[0];
-      poster.ws.send(JSON.stringify({ type: "event", id: "e" + (++events), handler: poster.deletes.get(String(oldest)),
+      const deleteId = "e" + (++events);
+      poster.sent.set(deleteId, { what: "delete", at: Date.now() });
+      poster.ws.send(JSON.stringify({ type: "event", id: deleteId, handler: poster.deletes.get(String(oldest)),
         value: "" }));
       poster.deletes.delete(String(oldest));
     }
@@ -290,6 +303,11 @@ if (!isMainThread) {
     const dropped = group.filter(r => r.closed).length;
     console.log(`${kind.padEnd(6)} ${group.length} pages: ${fmt(stats(latencies(kind)))}; ${got}/${expected * group.length}`
       + ` seen, ${mb.toFixed(1)} MB, ${dropped} sockets closed`);
+  }
+  // Event to acknowledgement on the posters' pages, which a busy room can hold up while the page catches up (ADR 0037).
+  for (const what of ["post", "delete"]) {
+    const times = posters.flatMap(p => p.acked[what]);
+    console.log(`${what.padEnd(6)} events: ${stats(times).n === 0 ? "none" : fmt(stats(times)).replace("deliveries", "acks")}`);
   }
   for (const kind of ["reader", "admin", "poster"]) {
     const group = byKind(kind);

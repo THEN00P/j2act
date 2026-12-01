@@ -71,7 +71,7 @@ Events after a waiting click wait behind it, in order. Both kinds of check then 
 
 Following from that:
 
-- **A click can wait for something unrelated,** such as a new message in a busy room. It costs the time the page needs to apply what it would apply anyway. The prototype (#23) waited only for the parts a button was rendered from, but that needed a record of every way a render reads a list, map or set, and a read that escaped the record let a click through on stale data.
+- **A click can wait for something unrelated,** such as a new message in a busy room. It costs the time the page needs to apply what it would apply anyway. Measured from click to acknowledgement in the room above: a p99 of 61 ms at 160 lines, and of about 630 ms at 760 lines, where the server is near its limit. The prototype (#23) waited only for the parts a button was rendered from, but that needed a record of every way a render reads a list, map or set, and a read that escaped the record let a click through on stale data.
 - **A page's own writes don't count.** A page that has not heard back from its own last click is not behind anyone, so a quick second click on "+1" runs at once.
 - **Permissions must read tracked values,** such as a shared store of members or roles. j2act can't tell when a cached boolean or an untracked service call is out of date.
 - **A handler belongs to its row.** A row with a key has the key in its handlers' ids. A click on message M's old delete button never deletes message N that moved into its place.
@@ -119,7 +119,14 @@ Within one graph, a write runs only what read the parts it wrote; that is what S
 - **Keyed lists follow the changes.** A list records the splices applied to it (`ListLog`). A keyed list then moves its rows by them and makes rows only for elements that came or changed. Its patch is just those operations (`Tab.movedOps`).
 - **Lists that copy nothing.** Rows, row scopes and a store's copied lists are a `Vec`, a list whose copies share everything until one side writes.
 
-Measured on the prototype (#23), one server, 16 cores, 100 messages a second: 600 pages of a 150-line room had a p99 of about 65 ms, where a 100-line room had about 150 ms before, and CPU per message stayed flat from 150 to 750 lines. Memory per page went from 2.7 MB to about 1.1 MB. These numbers still have to be measured again on this design.
+Measured with `tools/chat-load.mjs` on one server with 16 cores and a 3 GB heap: 560 pages of one room, 100 messages a second for 30 seconds, every message reaching every page. `-Dj2act.revisions=snapshots` turns changes off, for comparison:
+
+| Room | Server CPU, changes | Server CPU, snapshots | Delivery p50 / p99, changes | Delivery p50 / p99, snapshots |
+|---|---|---|---|---|
+| 160 lines | 178 s | 276 s | 3 / 71 ms | 26 / 93 ms |
+| 760 lines | 230 s | 350 s | 6 / 685 ms | 296 / 1,219 ms |
+
+Changes save about a third of the CPU, and keep a 760-line room under a second. They need snapshots to share every object nothing changed: before the store kept objects that were only read inside an `update(...)` (#26), a delete walking the list made every row look changed, and the two columns were the same.
 
 ## Ready for more than one server
 
@@ -157,5 +164,4 @@ How a cluster would place stores, lease them and resolve a write that has to run
 ## Open
 
 - **Ordering across stores.** A store's write to another store reaches a page as two revisions, one per store.
-- **Measurements on this design:** how long a click waits in a busy room, and what revisions carrying changes save over plain snapshots on the same load.
-- **Memory per page,** about 1.1 MB for a 150-line room on the prototype.
+- **Memory per page.** It limits a server first: 900 pages of a 760-line room ran out of a 3 GB heap.

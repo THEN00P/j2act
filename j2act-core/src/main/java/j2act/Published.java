@@ -263,11 +263,17 @@ final class Published {
   }
 
   /**
+   * Revisions carry snapshots only, as before they carried what changed: to measure what that saves
+   * ({@code -Dj2act.revisions=snapshots}).
+   */
+  private static final boolean SNAPSHOTS_ONLY = "snapshots".equals(System.getProperty("j2act.revisions"));
+
+  /**
    * A store's state with what changed since the last one, worked out once here for every reader (ADR 0037): only between
    * two values, neither pending nor failed, and only when changes can tell them apart.
    */
   private static State withChanges(State last, State now) {
-    if (last == null || !last.hasValue || !now.hasValue || last.pending || now.pending || last.error != null
+    if (SNAPSHOTS_ONLY || last == null || !last.hasValue || !now.hasValue || last.pending || now.pending || last.error != null
         || now.error != null || last.value == null || now.value == null) {
       return now;
     }
