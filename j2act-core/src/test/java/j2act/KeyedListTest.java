@@ -153,6 +153,26 @@ class KeyedListTest {
     }
   }
 
+  /** A list over a store map's values: what reads them subscribes to the map, so an entry added shows as its row. */
+  static final class MapValues extends LiveComponent {
+    @Override protected View setup() {
+      var byId = createStore(new java.util.LinkedHashMap<>(Map.of("a", "A")));
+      return () -> T.page("map", T.div(keyed(byId.get().values(), v -> v, v -> T.div(T.span(v)))).withId("messages"),
+        T.button("add").onClick(e -> byId.update(m -> m.put("b", "B"))));
+    }
+  }
+
+  @Test
+  void aListOverAStoreMapsValuesShowsAnEntryAdded() {
+    try (Harness h = new Harness(MapValues::new)) {
+      h.load();
+      h.connect();
+      assertEquals(List.of("A"), rows(h.page()));
+      h.click(Harness.clickOn(h.page(), "add"));
+      Harness.eventually(() -> rows(h.page()).equals(List.of("A", "B")), "the entry added shows: " + rows(h.page()));
+    }
+  }
+
   /** The texts of the rows on the page, in order. */
   static List<String> rows(String page) {
     int at = page.indexOf("id=\"messages\"");

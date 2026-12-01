@@ -109,11 +109,13 @@ final class KeyedRows {
     Object[] given;
     if (list instanceof j2act.internal.store.ListView) {
       given = ((j2act.internal.store.ListView<?>) list).rows();
+    } else if (list instanceof j2act.internal.store.SetView) {
+      ((j2act.internal.store.SetView<?>) list).track();
+      given = tab.rt.untrack(list::toArray);
     } else {
-      if (list instanceof j2act.internal.store.SetView) {
-        ((j2act.internal.store.SetView<?>) list).track();
-      }
-      given = list == null ? NONE : tab.rt.untrack(list::toArray);
+      // Any other collection, as a store map's values() or entrySet(), says what it depends on by its own reads: read
+      // untracked, a member that came would never run the list. A plain collection's reads subscribe to nothing.
+      given = list == null ? NONE : list.toArray();
     }
     long run = ++runs;
     boolean same = sameRow();
