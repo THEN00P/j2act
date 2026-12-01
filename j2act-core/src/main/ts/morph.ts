@@ -306,6 +306,10 @@ export function createMorpher(pending: Pending, syncClient: (el: Element, fresh:
               break;
             }
           }
+          if (at !== null && nodes.indexOf(at) >= 0) {
+            // Where it stands already: moving its nodes before its own first would turn it inside out.
+            continue;
+          }
           for (const node of nodes) {
             if (typeof parent.moveBefore === "function") {
               parent.moveBefore(node, at);

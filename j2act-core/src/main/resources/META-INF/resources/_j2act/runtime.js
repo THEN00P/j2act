@@ -1,5 +1,5 @@
 /* j2act client runtime (ADR 0003, 0010, 0013, 0022, 0026). Built from j2act-core/src/main/ts by npm run build; do not edit.
-* sources: sha256-d8bf5fe028cd627c2ed2d9e7aab0d359cace1df27762ca83f48231d24dba08fb */
+* sources: sha256-4b49a815fad2edf77b2ede6dfc945d258e0acc3465591326e01335e56a0378ee */
 "use strict";
 (function() {
 	//#region src/main/ts/util.ts
@@ -2123,6 +2123,7 @@
 						nodes.push(node);
 						if (node === row[1]) break;
 					}
+					if (at !== null && nodes.indexOf(at) >= 0) continue;
 					for (const node of nodes) if (typeof parent.moveBefore === "function") parent.moveBefore(node, at);
 					else parent.insertBefore(node, at);
 					if (focused instanceof HTMLElement && focused !== document.activeElement && focused.isConnected) focused.focus();
