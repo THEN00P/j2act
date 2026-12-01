@@ -37,7 +37,7 @@ import j2act.PageResolver;
  * uploads and client modules are endpoints under /_j2act. A page
  * j2act rendered is the answer even when its status is an error, such as a not-found route's 404: Javalin's error
  * handlers for that status do not replace it. Components get no DI unless customize sets a members injector, such as
- * Guice's injectMembers. With config.concurrency.useVirtualThreads, lanes and blocking work run on virtual threads.
+ * Guice's injectMembers. With config.concurrency.useVirtualThreads, lanes and query runs go to virtual threads.
  *
  * <p>Authentication: a page answers more than its load. Its clicks, typing and soft navigations come over the socket
  * and never pass Javalin's handlers, so what guards a page is j2act's: withIdentity turns the page load's request
@@ -66,7 +66,7 @@ public final class J2ActPlugin extends Plugin<J2ActPlugin.Config> {
     }
 
     /**
-     * Tunes the mount, after the plugin's own settings: identity, members injector, stores, cluster, Retained State,
+     * Tunes the mount, after the plugin's own settings: identity, members injector, stores, Retained State,
      * timeouts, executor. Called in the order given.
      */
     public Config customize(Consumer<J2Act.Builder> customizer) {
@@ -99,9 +99,8 @@ public final class J2ActPlugin extends Plugin<J2ActPlugin.Config> {
     String contextPath = contextPath(state.router.contextPath);
     J2Act.Builder builder = J2Act.builder(resolver).withContextPath(contextPath);
     if (state.concurrency.useVirtualThreads && ConcurrencyUtil.isLoomAvailable()) {
-      // One thread per task, so blocking work needs no share of a pool (ADR 0037).
       ownExecutor = ConcurrencyUtil.executorService("j2act", true);
-      builder.withExecutor(ownExecutor).withBlockingWork(Integer.MAX_VALUE);
+      builder.withExecutor(ownExecutor);
     }
     JsonBinding json = JavalinJson.of(state.jsonMapper);
     if (json != null) {
@@ -122,8 +121,6 @@ public final class J2ActPlugin extends Plugin<J2ActPlugin.Config> {
         ? Thread.currentThread().getContextClassLoader() : J2Act.class.getClassLoader()));
     keepServedPages(state);
 
-    // Hands its shared stores over while the other servers still reach this one (ADR 0037).
-    state.events.serverStopping(running::leaveCluster);
     state.events.serverStopped(this::close);
     state.events.serverStartFailed(this::close);
   }

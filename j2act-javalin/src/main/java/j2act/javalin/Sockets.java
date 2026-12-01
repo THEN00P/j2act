@@ -15,8 +15,8 @@ import j2act.Connection;
 import j2act.J2Act;
 
 /**
- * One socket per page (and per server of a cluster talking to this one, ADR 0037), bridged to j2act connections. A
- * browser's socket must come from this server's own origin; that is refused before the upgrade (ADR 0008).
+ * One socket per page, bridged to j2act connections. A browser's socket must come from this server's own origin; that
+ * is refused before the upgrade (ADR 0008).
  */
 final class Sockets {
 
@@ -70,7 +70,7 @@ final class Sockets {
     });
   }
 
-  /** No Origin header (non-browser clients, such as a cluster's other servers) passes; a browser's must match Host. */
+  /** No Origin header (non-browser clients) passes; a browser's must match Host. */
   static boolean sameOrigin(String origin, String host) {
     if (origin == null) {
       return true;
