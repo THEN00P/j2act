@@ -243,6 +243,44 @@ class EnhancedAppTest {
   }
 
   /**
+   * ADR 0036: an edit of one line where it stands, by a click on a page whose list is kept by id over a store of its
+   * own, runs that line's row once: the row given the old version of the line does not run with it first.
+   */
+  @Test void javacAClickedEditRunsItsRowOnce() throws Exception {
+    clickedEditRunsOnce(ToolProvider.getSystemJavaCompiler());
+  }
+
+  @Test void ecjAClickedEditRunsItsRowOnce() throws Exception {
+    clickedEditRunsOnce(new EclipseCompiler());
+  }
+
+  private void clickedEditRunsOnce(JavaCompiler compiler) throws Exception {
+    Path enhanced = Files.createTempDirectory("j2act-enhanced");
+    compile(compiler, enhanced);
+    new Enhancer(classpath()).enhance(enhanced);
+    try (URLClassLoader loader = new URLClassLoader(new URL[] {enhanced.toUri().toURL()},
+      EnhancedAppTest.class.getClassLoader())) {
+      Class<?> page = loader.loadClass("fixtures.LocalListPage");
+      try (Harness h = new Harness(() -> {
+        try {
+          return (LiveComponent) page.getConstructor().newInstance();
+        } catch (ReflectiveOperationException e) {
+          throw new IllegalStateException(e);
+        }
+      })) {
+        h.load();
+        h.connect();
+        h.page();
+        page.getField("rows").setInt(null, 0);
+        h.click(Harness.clickOn(h.page(), "edit"));
+        Harness.eventually(() -> h.page().contains("m2!"), "the edit shows");
+        Thread.sleep(200);
+        assertEquals(1, page.getField("rows").getInt(null), "row runs for one edit");
+      }
+    }
+  }
+
+  /**
    * ADR 0036: a page of a room whose lines come and go stays the size of what it shows, enhanced. Found by a load
    * test of a chat: each line that ever was kept its rows' nodes (a slot made as if the list's first node ran) and its
    * records (a hand-out's walk left a witness on each).

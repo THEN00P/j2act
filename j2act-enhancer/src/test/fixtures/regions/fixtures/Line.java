@@ -1,6 +1,6 @@
 package fixtures;
 
-/** A message as a room keeps it: the enhancer makes it track its own reads. */
+/** A message as a shared room keeps it: the enhancer makes it track its own reads. */
 public final class Line {
   private long id;
   private String author;
@@ -25,5 +25,9 @@ public final class Line {
 
   public String getText() {
     return text;
+  }
+
+  public void setText(String text) {
+    this.text = text;
   }
 }

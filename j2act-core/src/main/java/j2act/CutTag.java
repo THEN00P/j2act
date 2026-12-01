@@ -47,6 +47,16 @@ abstract class CutTag extends ComponentTag {
    */
   void start(Supplier<Object> compute, List<CutTag> into) {
     node = tab.rt.runWithOwner(creator.slot, () -> tab.rt.memoNode(previous -> {
+      if (ran && outdated()) {
+        // What it was given has moved on in its store: what made it runs again and makes it anew with the current
+        // version, so running it with the old one now would be work thrown away (ADR 0036).
+        if (!refetching) {
+          refetching = true;
+          tab.markDirty(creator);
+        }
+        return computed;
+      }
+      ran = true;
       CutTag outer = COMPUTING.get();
       COMPUTING.set(this);
       try {
@@ -79,6 +89,13 @@ abstract class CutTag extends ComponentTag {
   private static final ThreadLocal<CutTag> COMPUTING = new ThreadLocal<>();
   /** Whether a read of an out-of-date object has asked for what made it to run again. */
   private boolean refetching;
+  /** Its supplier ran once: a run after that can find what it was given out of date first. */
+  private boolean ran;
+
+  /** Whether what it was given, as a row its item, is an older version than its store has now. */
+  boolean outdated() {
+    return false;
+  }
 
   static {
     j2act.internal.store.StoreReads.whenStale(CutTag::staleRead);

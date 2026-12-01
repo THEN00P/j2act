@@ -160,6 +160,19 @@ final class RegionTag extends CutTag {
   /** The call site of its supplier, and for a row of each(...) what its row was given. */
   private Class<?> site;
   private Object[] rowArgs;
+
+  /** A row whose item, or another object it was given, is an older version than its store hands out now. */
+  @Override boolean outdated() {
+    if (rowArgs == null) {
+      return false;
+    }
+    for (Object arg : rowArgs) {
+      if (j2act.internal.store.StoreReads.outdated(arg)) {
+        return true;
+      }
+    }
+    return false;
+  }
   /** Until its first run: the region of its call site the last run made, whose rows its own may be. */
   private RegionTag before;
 
