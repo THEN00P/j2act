@@ -173,6 +173,30 @@ class KeyedListTest {
     }
   }
 
+  /** A region of plain rows only, each holding a list kept by key: its patches are list operations. */
+  static final class Groups extends LiveComponent {
+    @Override protected View setup() {
+      var groups = createSignal(1);
+      return () -> T.page("groups", T.div(j2act.internal.regions.Regions.of(() ->
+        T.each(range(groups.get()), g -> j2act.internal.regions.Regions.row(new Object[] {g}, () -> T.div(T.span("g" + g),
+          T.div(keyed(range(2), i -> i, i -> T.span("in" + g + "." + i)))))))).withId("messages"),
+        T.button("add").onClick(e -> groups.set(groups.get() + 1)));
+    }
+  }
+
+  /** A row a plain list inserts carries its keyed list's rows, not only that list's markers. */
+  @Test
+  void aRowInsertedCarriesTheRowsOfAListKeptByKeyInIt() {
+    try (Harness h = new Harness(Groups::new)) {
+      h.load();
+      h.connect();
+      assertTrue(h.page().contains("<span>in1.2</span>"), h.page());
+      h.click(Harness.clickOn(h.page(), "add"));
+      Harness.eventually(() -> h.page().contains("<span>g2</span>"), "the row came");
+      assertTrue(h.page().contains("<span>in2.1</span>") && h.page().contains("<span>in2.2</span>"), h.page());
+    }
+  }
+
   /** The texts of the rows on the page, in order. */
   static List<String> rows(String page) {
     int at = page.indexOf("id=\"messages\"");

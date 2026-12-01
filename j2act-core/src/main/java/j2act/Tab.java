@@ -1449,7 +1449,8 @@ public final class Tab {
     for (Scope row : rows) {
       String after = previous == null ? null : previous.anchor;
       if (!before.contains(row)) {
-        op(ops, "i", row.anchor, after, row.html);
+        // Whole: a keyed list in the row is only its markers in the row's HTML (ADR 0036).
+        op(ops, "i", row.anchor, after, whole(row, row.html, false));
       } else {
         if (!stay.contains(row)) {
           op(ops, "m", row.anchor, after, null);
