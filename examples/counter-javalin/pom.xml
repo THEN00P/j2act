@@ -14,8 +14,8 @@
   <artifactId>counter-javalin</artifactId>
   <name>counter-javalin</name>
   <description>
-    The slice on Javalin 7: the j2act plugin under a context path, Guice members injection, JDBC on H2,
-    pushes from the app's own scheduler, Retained State in H2, client modules, downloads and uploads.
+    The smallest Javalin 7 app with j2act: the plugin under a context path next to the app's own endpoint,
+    a counter over the socket and a page that streams.
   </description>
 
   <properties>
@@ -36,47 +36,14 @@
       <artifactId>j2act-router</artifactId>
     </dependency>
     <dependency>
-      <groupId>io.github.then00p.j2act</groupId>
-      <artifactId>j2act-retained-jdbc</artifactId>
-    </dependency>
-    <dependency>
       <groupId>io.javalin</groupId>
       <artifactId>javalin</artifactId>
       <version>7.3.0</version>
-    </dependency>
-    <!-- Javalin's JSON mapper, which client module values go through. -->
-    <dependency>
-      <groupId>com.fasterxml.jackson.core</groupId>
-      <artifactId>jackson-databind</artifactId>
-      <version>2.23.0</version>
     </dependency>
     <dependency>
       <groupId>org.slf4j</groupId>
       <artifactId>slf4j-simple</artifactId>
       <version>2.0.20</version>
-    </dependency>
-    <dependency>
-      <groupId>com.google.inject</groupId>
-      <artifactId>guice</artifactId>
-      <version>7.0.0</version>
-    </dependency>
-    <dependency>
-      <groupId>com.h2database</groupId>
-      <artifactId>h2</artifactId>
-      <version>2.3.232</version>
-    </dependency>
-    <!-- Browser distributions as static assets. The page names each URL explicitly (ADR 0022). -->
-    <dependency>
-      <groupId>org.mvnpm</groupId>
-      <artifactId>chart.js</artifactId>
-      <version>4.5.1</version>
-      <scope>runtime</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.mvnpm</groupId>
-      <artifactId>quill</artifactId>
-      <version>2.0.3</version>
-      <scope>runtime</scope>
     </dependency>
 
     <dependency>
@@ -88,19 +55,6 @@
 
   <build>
     <finalName>counter-javalin</finalName>
-    <!-- Client modules sit next to their Java class (ADR 0022).
-         Overriding <resources> drops the default, so src/main/resources is listed again. -->
-    <resources>
-      <resource>
-        <directory>src/main/resources</directory>
-      </resource>
-      <resource>
-        <directory>src/main/java</directory>
-        <includes>
-          <include>**/*.js</include>
-        </includes>
-      </resource>
-    </resources>
     <plugins>
       <!-- Regions in what is packaged (ADR 0036); -Dj2act.enhance.skip builds the plain app, which shows the same. -->
       <plugin>

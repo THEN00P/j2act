@@ -131,6 +131,7 @@ class JavalinMountTest {
         page("/api/ping", Shadowed.class),
         page("/streamed", Streamed.class),
         page("/echo", EchoPage.class),
+        page("/transfers", Transfers.class),
         redirect("/old", "/"),
         page("/gone", Gone.class),
         fallback(Missing.class)
@@ -283,6 +284,69 @@ class JavalinMountTest {
     Client client = connect(html, null);
     client.send("{\"type\":\"event\",\"value\":\"" + "x".repeat(400_000) + "\"}");
     client.awaitClosed();
+  }
+
+  @Test
+  void aDownloadOfferedOverTheSocketStreamsFromItsUrl() throws Exception {
+    String html = get("/app/transfers").body();
+    Client client = connect(html, null);
+    client.send("{\"type\":\"event\",\"handler\":\"" + find(html, "id=\"export\" data-j2-click=\"([^\"]+)\"")
+      + "\",\"id\":\"1\"}");
+    String url = find(client.await(m -> m.contains("\"type\":\"download\"")), "\"url\":\"([^\"]+)\"");
+    assertTrue(url.startsWith("/app/_j2act/dl/"), url);
+    HttpResponse<String> download = get(url);
+    assertEquals(200, download.statusCode());
+    assertEquals("exported", download.body());
+    assertTrue(download.headers().firstValue("Content-Disposition").orElse("").contains("export.txt"));
+    assertEquals(404, get(url).statusCode(), "a download token works once");
+    client.socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+  }
+
+  @Test
+  void anUploadsChunksPostToItsUrl() throws Exception {
+    String html = get("/app/transfers").body();
+    Client client = connect(html, null);
+    client.send("{\"type\":\"event\",\"handler\":\"" + find(html, "id=\"attach\"[^>]*data-j2-change=\"([^\"]+)\"")
+      + "\",\"id\":\"1\",\"value\":\"C:\\\\fakepath\\\\notes.txt\",\"fileId\":\"f1\",\"fileName\":\"notes.txt\""
+      + ",\"fileSize\":\"10\",\"fileType\":\"text/plain\"}");
+    String url = find(client.await(m -> m.contains("\"type\":\"upload\"")), "\"url\":\"([^\"]+)\"");
+    assertTrue(url.startsWith("/app/_j2act/up/"), url);
+    String token = find(html, "name=\"j2-token\" content=\"([^\"]+)\"");
+    for (String[] chunk : new String[][] {{"0", "hello"}, {"5", "world"}}) {
+      HttpResponse<String> answer = http.send(HttpRequest.newBuilder(URI.create(base() + url + "?o=" + chunk[0]))
+        .header("X-J2-Token", token).POST(HttpRequest.BodyPublishers.ofString(chunk[1])).build(),
+        HttpResponse.BodyHandlers.ofString());
+      assertEquals(200, answer.statusCode(), answer.body());
+    }
+    client.await(m -> m.contains("stored 10 bytes"));
+    client.socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+  }
+
+  @Test
+  void theBrowserCookieOfferedOverTheSocketIsSetOnce() throws Exception {
+    String html = get("/app/transfers").body();
+    Client client = connect(html, null);
+    client.send("{\"type\":\"event\",\"handler\":\"" + find(html, "id=\"play\" data-j2-click=\"([^\"]+)\"")
+      + "\",\"id\":\"1\"}");
+    String url = find(client.await(m -> m.contains("\"type\":\"browserCookie\"")), "\"url\":\"([^\"]+)\"");
+    HttpResponse<String> claimed = get(url);
+    assertEquals(204, claimed.statusCode());
+    String cookie = claimed.headers().firstValue("Set-Cookie").orElse("");
+    assertTrue(cookie.startsWith(J2Act.BROWSER_COOKIE + "=") && cookie.contains("HttpOnly"), cookie);
+    assertEquals(404, get(url).statusCode(), "a browser cookie token works once");
+    client.socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+  }
+
+  @Test
+  void aClientModuleIsServedFromItsHashedUrl() throws Exception {
+    String html = get("/app/transfers").body();
+    String url = find(html, "data-j2-module=\"([^\"]+)\"");
+    assertTrue(url.startsWith("/app/_j2act/m/") && url.endsWith("/j2act/javalin/Transfers.client.js"), url);
+    HttpResponse<String> module = get(url);
+    assertEquals(200, module.statusCode());
+    assertTrue(module.body().contains("export const box"), module.body());
+    assertTrue(module.headers().firstValue("Content-Type").orElse("").contains("javascript"));
+    assertTrue(module.headers().firstValue("Cache-Control").orElse("").contains("immutable"));
   }
 
   @Test
