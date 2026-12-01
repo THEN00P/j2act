@@ -2231,6 +2231,11 @@ public final class Tab {
       heldEvents.poll();
       boolean ok = dispatch(event.message);
       pendingAcks.add(Json.object("type", "ack", "id", event.ack, "ok", ok));
+      if (!heldEvents.isEmpty()) {
+        // The next one in a job of its own, after this one's renders: a handler this one removed is gone for it.
+        post(this::runEvents);
+        return;
+      }
     }
   }
 

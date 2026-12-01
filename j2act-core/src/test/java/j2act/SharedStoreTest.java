@@ -77,6 +77,41 @@ class SharedStoreTest {
     return new BrowserStoreTest.Page(h.engine, "/?room=" + room, BrowserStoreTest.withCookieAs(null, user)).connect();
   }
 
+  /** A helper a store's initializer calls, which reads the user: what a shared store must not get. */
+  static final class Who {
+    static String name() {
+      try {
+        return Reactive.auth().name();
+      } catch (IllegalStateException e) {
+        return "refused";
+      }
+    }
+  }
+
+  @SharedScoped
+  public static class Greeting extends Store {
+    final Signal<String> who = createSignal(Who.name());
+  }
+
+  static final class GreetingPage extends LiveComponent {
+    @Override protected View setup() {
+      Greeting greeting = useSharedStore(Greeting.class, "g");
+      return () -> T.page("g", T.div(T.span("who:" + greeting.who.get() + ";")));
+    }
+  }
+
+  /**
+   * A shared store is made with no page's scope around it, though the first page to look it up makes it: a helper its
+   * initializer calls cannot read that page's user, which every later reader would get too.
+   */
+  @Test
+  void aSharedStoresInitializerCannotReadTheUserOfThePageThatMadeIt() {
+    try (Harness h = BrowserStoreTest.harness(GreetingPage::new)) {
+      BrowserStoreTest.Page alice = new BrowserStoreTest.Page(h.engine, "/", BrowserStoreTest.withCookieAs(null, "alice"));
+      assertTrue(alice.html.contains("who:refused;"), alice.html);
+    }
+  }
+
   static final AtomicInteger SAVES = new AtomicInteger();
 
   public static class Note {

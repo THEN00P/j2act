@@ -761,9 +761,13 @@ public final class J2Act implements AutoCloseable {
       entry.store = hub.store(type, () -> {
         Object outer = Store.MAKING_KEY.get();
         Store.MAKING_KEY.set(key);
+        // No page's scope: the store is everyone's, whichever page looked it up first, so what its initializers or the
+        // helpers they call read of a user is refused, as in the store's own code (ADR 0037).
+        Scope caller = Tracking.swapScope(null);
         try {
           return newStore(type);
         } finally {
+          Tracking.swapScope(caller);
           Store.MAKING_KEY.set(outer);
         }
       }, null);

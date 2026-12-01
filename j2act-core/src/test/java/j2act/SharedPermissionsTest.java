@@ -281,6 +281,43 @@ class SharedPermissionsTest {
     }
   }
 
+  static final java.util.concurrent.atomic.AtomicInteger ACTS = new java.util.concurrent.atomic.AtomicInteger();
+
+  /** A page that reads the room, with a button that hides another. */
+  static final class HidingPage extends LiveComponent {
+    @Override protected View setup() {
+      Chat chat = useSharedStore(Chat.class, "room");
+      var shown = Reactive.createSignal(true);
+      return () -> T.page("h", T.div(T.span("count:" + chat.messages.get().size() + ";"),
+        T.button("hide").onClick(e -> shown.set(false)),
+        shown.get() ? T.button("act").onClick(e -> ACTS.incrementAndGet()) : null));
+    }
+  }
+
+  /**
+   * Events that waited for the page run one after another, each after what the one before rendered: a button the
+   * first removed is gone for the second, which is refused.
+   */
+  @Test
+  void eventsThatWaitedRunEachAfterTheOneBeforeRendered() throws Exception {
+    ACTS.set(0);
+    try (Harness h = BrowserStoreTest.harness(HidingPage::new)) {
+      BrowserStoreTest.Page alice = open(h, "alice");
+      Chat chat = h.engine.sharedStore(Chat.class, "room");
+      // Hidden, the page gets no revisions: it is behind when the clicks come, so the first waits and the second
+      // waits behind it.
+      alice.engine.onMessage(alice.conn, Json.object("type", "visibility", "hidden", true));
+      chat.messages.update(list -> list.add(new Message(3, "bob", "three")));
+      Harness.eventually(() -> chat.messages.get().size() == 3, "the store has it");
+      published(h);
+      String hide = clickWithoutWaiting(alice, "hide");
+      String act = clickWithoutWaiting(alice, "act");
+      assertTrue(ran(alice, hide), "hide ran");
+      assertFalse(ran(alice, act), "act's button was gone when it came to run");
+      assertEquals(0, ACTS.get());
+    }
+  }
+
   static final java.util.concurrent.atomic.AtomicInteger HIGHLIGHTS = new java.util.concurrent.atomic.AtomicInteger();
 
   /** A button everyone sees, whose handler checks the user's rights itself before it acts. */
