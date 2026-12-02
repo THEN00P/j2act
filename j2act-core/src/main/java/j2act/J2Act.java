@@ -644,9 +644,7 @@ public final class J2Act implements AutoCloseable {
       // It holds the store already: the lookup's count goes again.
       releaseShared(entry);
     }
-    if (entry.tabs.add(tab)) {
-      tab.ended.whenComplete((v, e) -> entry.tabs.remove(tab));
-    }
+    tab.usesShared(entry);
     return type.cast(entry.store);
   }
 
@@ -661,7 +659,7 @@ public final class J2Act implements AutoCloseable {
         retire(tab, "expired");
       }
     }
-    entry.tabs.clear();
+    forgetUsers(entry);
   }
 
   /**
@@ -780,6 +778,14 @@ public final class J2Act implements AutoCloseable {
     }
   }
 
+  /** A store ended here: the tabs that used it no longer keep it. */
+  private static void forgetUsers(SharedHub entry) {
+    for (Tab tab : entry.tabs) {
+      tab.sharedUsed.remove(entry);
+    }
+    entry.tabs.clear();
+  }
+
   /** One holder let go; the last one gives it a grace window. */
   private void releaseShared(SharedHub entry) {
     synchronized (entry) {
@@ -839,6 +845,7 @@ public final class J2Act implements AutoCloseable {
           }
         }
         if (end) {
+          forgetUsers(entry);
           hub.post(() -> hub.dispose(null));
         }
         saved.complete(null);

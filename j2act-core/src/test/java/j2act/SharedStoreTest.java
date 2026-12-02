@@ -295,6 +295,26 @@ class SharedStoreTest {
     }
   }
 
+  /**
+   * A store a component opened and let go, which then ended, is not kept by the tab that goes on: a tab that visits
+   * many rooms keeps none of those that ended.
+   */
+  @Test
+  void aStoreThatEndedIsNotKeptByTheTabThatUsedIt() {
+    try (Harness h = BrowserStoreTest.harness(RoomPage::new)) {
+      BrowserStoreTest.Page alice = open(h, "e", "alice");
+      java.lang.ref.WeakReference<SharedHub> entry = new java.lang.ref.WeakReference<>(h.engine.shared.values().iterator().next());
+      int from = alice.conn.size();
+      alice.click("leave");
+      alice.awaitPatch(from, "away;");
+      Harness.eventually(() -> h.engine.shared.isEmpty(), "it ends");
+      Harness.eventually(() -> {
+        System.gc();
+        return entry.get() == null;
+      }, "nothing keeps the store that ended, while the tab goes on");
+    }
+  }
+
   @Test
   void codeOutsideAnyTabWritesToARoom() {
     try (Harness h = BrowserStoreTest.harness(RoomPage::new)) {
