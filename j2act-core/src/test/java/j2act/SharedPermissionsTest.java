@@ -392,7 +392,16 @@ class SharedPermissionsTest {
           assertEquals(0, GATED.get());
           return;
         }
+        long[] jobs = new long[1];
+        Harness.eventually(() -> {
+          tab.host.hop(() -> jobs[0] = tab.awaitingRender());
+          return jobs[0] == 1;
+        }, "the click waits for the render");
+        tab.host.hop(() -> jobs[0] = tab.host.jobsDone);
+        long before = jobs[0];
         Thread.sleep(200);
+        tab.host.hop(() -> jobs[0] = tab.host.jobsDone);
+        assertTrue(jobs[0] - before < 20, "the waiting click keeps the tab busy: " + (jobs[0] - before) + " jobs");
         assertEquals(0, GATED.get(), "it ran while its button was revoked");
         loading.countDown();
         assertFalse(ran(alice, click), "refused once the render went: its button is gone");

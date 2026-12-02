@@ -160,6 +160,36 @@ public final class Tab {
   long stamps;
   /** Slots of region scopes made as if a node of a region were running, by that node (Scope's region constructor). */
   final Map<Object, java.util.Set<Scope>> slotsRunning = new java.util.IdentityHashMap<>();
+  /**
+   * The shared stores this tab uses, which remount it should one end here while it lives on elsewhere (ADR 0037). One
+   * callback on ended takes this tab off all of them, and a store that ends takes itself off this, so nothing here
+   * keeps a store that ended.
+   */
+  final java.util.Set<SharedHub> sharedUsed = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  /** Whether usesShared registered the callback that takes this tab off the stores it used. */
+  private final java.util.concurrent.atomic.AtomicBoolean sharedCallback = new java.util.concurrent.atomic.AtomicBoolean();
+
+  /** This tab uses entry: listed on both sides until the tab or the store ends. */
+  void usesShared(SharedHub entry) {
+    if (!entry.tabs.add(this)) {
+      return;
+    }
+    sharedUsed.add(entry);
+    if (sharedCallback.compareAndSet(false, true)) {
+      ended.whenComplete((v, e) -> {
+        for (SharedHub used : sharedUsed) {
+          used.tabs.remove(this);
+        }
+        sharedUsed.clear();
+      });
+    }
+    if (ended.isDone()) {
+      // It ended meanwhile, so the callback may have run before this was listed.
+      entry.tabs.remove(this);
+      sharedUsed.remove(entry);
+    }
+  }
+
   /** What this tab's code outside a component holds until the tab ends, each once (ADR 0037). */
   private final java.util.Set<Object> holding = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -1907,8 +1937,9 @@ public final class Tab {
       return;
     }
     host.mirrors.rendered();
-    if (!awaitingRender.isEmpty()) {
-      // A render went: the events waiting for one are checked again.
+    if (!awaitingRender.isEmpty() && anyRenderShown()) {
+      // The render an event waited for showed: it goes on, in a job of its own. Checked here, not by posting a job
+      // that checks, since that job's own flush would post it again for as long as the load takes.
       post(this::resumeAwaitingRender);
     }
     RouteException route = deferredRoute;
@@ -2257,6 +2288,16 @@ public final class Tab {
   /** Lane-only. How many events wait for a held render: for tests. */
   int awaitingRender() {
     return awaitingRender.size();
+  }
+
+  /** Lane-only. Whether the render some waiting event waits for showed. */
+  private boolean anyRenderShown() {
+    for (HeldEvent event : awaitingRender) {
+      if (!renderHeld(handlers.get(event.message.get("handler")))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Lane-only. The events whose held render showed go on, in the order they came, after any event still waiting. */
