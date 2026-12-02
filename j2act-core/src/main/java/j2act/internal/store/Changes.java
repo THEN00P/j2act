@@ -110,6 +110,52 @@ public final class Changes {
     Walk(Function<Object, Object> key) {
       this.key = key;
     }
+
+    /**
+     * value goes whole: a copy gets it as it is, so it must not reach an object of after the walk is inside, which the
+     * copy has its own of. A cycle through it would close on after's object, not the copy's.
+     */
+    Object whole(Object value) {
+      if (value(value)) {
+        return value;
+      }
+      Map<Object, Boolean> seen = new IdentityHashMap<>();
+      java.util.ArrayDeque<Object> todo = new java.util.ArrayDeque<>();
+      todo.push(value);
+      while (!todo.isEmpty()) {
+        Object o = todo.pop();
+        if (value(o) || seen.put(o, Boolean.TRUE) != null) {
+          continue;
+        }
+        if (inside.containsKey(o)) {
+          throw CYCLE;
+        }
+        if (o instanceof Map) {
+          for (Map.Entry<?, ?> e : ((Map<?, ?>) o).entrySet()) {
+            push(todo, e.getKey());
+            push(todo, e.getValue());
+          }
+        } else if (o instanceof java.util.Collection) {
+          for (Object e : (java.util.Collection<?>) o) {
+            push(todo, e);
+          }
+        } else {
+          Kinds.Layout l = layout(o);
+          if (l != null) {
+            for (int i = 0; i < l.fields.length; i++) {
+              push(todo, field(l, o, i));
+            }
+          }
+        }
+      }
+      return value;
+    }
+
+    private static void push(java.util.ArrayDeque<Object> todo, Object o) {
+      if (!value(o)) {
+        todo.push(o);
+      }
+    }
   }
 
   /**
@@ -145,7 +191,7 @@ public final class Changes {
     } else if (before instanceof Map && after instanceof Map) {
       diffMap((Map<?, ?>) before, (Map<?, ?>) after, w, ops);
     } else if (before instanceof Set && after instanceof Set) {
-      diffSet((Set<?>) before, (Set<?>) after, ops);
+      diffSet((Set<?>) before, (Set<?>) after, w, ops);
     } else if (sameClass(before, after)) {
       diffFields(before, after, w, ops);
     } else {
@@ -197,7 +243,7 @@ public final class Changes {
         w.inside.remove(now);
       }
     }
-    ops.add(new Put(at, now, false));
+    ops.add(new Put(at, w.whole(now), false));
   }
 
   private static int kindOf(Object o) {
@@ -219,7 +265,7 @@ public final class Changes {
     }
     for (Map.Entry<?, ?> e : after.entrySet()) {
       if (!before.containsKey(e.getKey())) {
-        ops.add(new Put(e.getKey(), e.getValue(), false));
+        ops.add(new Put(w.whole(e.getKey()), w.whole(e.getValue()), false));
       } else {
         place(e.getKey(), before.get(e.getKey()), e.getValue(), w, ops);
       }
@@ -281,7 +327,7 @@ public final class Changes {
     return true;
   }
 
-  private static void diffSet(Set<?> before, Set<?> after, List<Op> ops) {
+  private static void diffSet(Set<?> before, Set<?> after, Walk w, List<Op> ops) {
     for (Object e : before) {
       if (!after.contains(e)) {
         ops.add(new Put(e, null, true));
@@ -289,7 +335,7 @@ public final class Changes {
     }
     for (Object e : after) {
       if (!before.contains(e)) {
-        ops.add(new Put(e, Boolean.TRUE, false));
+        ops.add(new Put(w.whole(e), Boolean.TRUE, false));
       }
     }
     // An ordered set's order, the order its members came in or a sorted one, that the puts cannot give is the whole set's.
@@ -384,12 +430,12 @@ public final class Changes {
         if (was != now) {
           // The same element by its id, as another object: written into its slot whole, which tells what reads the
           // slot or the list's order, as a keyed list does, and makes its row from the element as it is now.
-          ops.add(new Put(at, now, false));
+          ops.add(new Put(at, w.whole(now), false));
         }
         at++;
         cursor = to + 1;
       } else {
-        inserting.add(after.get(start + j));
+        inserting.add(w.whole(after.get(start + j)));
       }
     }
     int gone = endB - cursor;

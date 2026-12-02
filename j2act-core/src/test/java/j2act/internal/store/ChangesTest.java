@@ -144,7 +144,6 @@ class ChangesTest {
     return b.toString();
   }
 
-  /** A list edited at random, as a room is: what the changes make of a copy is what the store has. */
   public static class Node {
     private String label;
     private Node next;
@@ -195,6 +194,73 @@ class ChangesTest {
     assertNull(Changes.between(was, shape.snapshot(alone), JavaShape.ROW_KEY));
   }
 
+  public static class Tree {
+    private String label;
+    private List<Leaf> leaves = new ArrayList<>();
+
+    public String getLabel() {
+      return label;
+    }
+
+    public void setLabel(String label) {
+      this.label = label;
+    }
+
+    public List<Leaf> getLeaves() {
+      return leaves;
+    }
+
+    public void setLeaves(List<Leaf> leaves) {
+      this.leaves = leaves;
+    }
+  }
+
+  public static class Leaf {
+    private String label;
+    private Tree owner;
+
+    public String getLabel() {
+      return label;
+    }
+
+    public void setLabel(String label) {
+      this.label = label;
+    }
+
+    public Tree getOwner() {
+      return owner;
+    }
+
+    public void setOwner(Tree owner) {
+      this.owner = owner;
+    }
+  }
+
+  /**
+   * A cycle through what goes whole, a list's element or a map's new value pointing back at what holds it: written
+   * whole into a copy, it would point at after's object, not the copy's, so the whole value goes.
+   */
+  @Test
+  void aCycleThroughWhatGoesWholeGoesWhole() {
+    Tree tree = new Tree();
+    tree.setLabel("t");
+    Leaf first = new Leaf();
+    first.setLabel("1");
+    first.setOwner(tree);
+    tree.getLeaves().add(first);
+    Object store = shape.create(tree);
+    Object before = shape.snapshot(store);
+    shape.<Tree>update(store, d -> {
+      Leaf second = new Leaf();
+      second.setLabel("2");
+      second.setOwner(d);
+      d.getLeaves().add(second);
+    });
+    rt.flush();
+    assertNull(Changes.between(before, shape.snapshot(store), JavaShape.ROW_KEY));
+  }
+
+  /** A list edited at random, as a room is: what the changes make of a copy is what the store has. */
   @Test
   void changesMakeTheCopyWhatTheStoreHas() {
     java.util.function.Function<Object, Object> id = r -> r instanceof Row ? ((Row) r).getId() : null;
