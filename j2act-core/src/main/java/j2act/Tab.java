@@ -2263,21 +2263,34 @@ public final class Tab {
   private final List<String> pendingAcks = new ArrayList<>();
 
   /**
-   * Lane-only. An event from the page (ADR 0037). When a shared value the page reads changed since the page's copy, by
-   * anyone but the page itself, the page has not heard of it yet: the event waits until the page has what was there
-   * when the event came and rendered it, then its handler runs if its element still renders, and the event is
-   * refused if it does not, as a click on a button that is gone. Events after it wait in order.
+   * Lane-only. The gate for a message that runs app code the page was given (Inbound.Kind.INTENT): a click, or a
+   * callback the page's client module holds (ADR 0013, 0022, 0037). In this order:
+   * <ol>
+   * <li>It was admitted: counted against the rate limit and the events the tab may have waiting (J2Act.admit).</li>
+   * <li>It catches up. When another graph changed a shared value the page reads since the page's copy, it waits until
+   * the page has the revisions there were when it came, and has rendered them, at most CATCH_UPS times; a render a load
+   * holds counts as not rendered. It is decided on those revisions: a write can still land between this and its
+   * handler, so what needs more checks again where it writes (ADR 0037).</li>
+   * <li>The page's user is checked again (recheckIdentity).</li>
+   * <li>Its handler may run (Handlers.eligible).</li>
+   * </ol>
+   * Intents run in the order they came, but not strictly: one waiting for a held render lets those after it pass, as
+   * a load may wait on one of them. Each ends in finish, which answers an event with its ack and goes on.
    */
-  /** Lane-only. A client module's callback into Java: it waits and is decided as a click is, and has no ack. */
-  void callback(Map<String, String> message) {
-    event(message, null);
-  }
-
-  void event(Map<String, String> message, String ack) {
+  void intent(Map<String, String> message) {
+    String ack = "event".equals(message.get("type")) ? message.get("id") : null;
     waitingEvents.incrementAndGet();
     heldEvents.add(new HeldEvent(message, ack));
     if (heldEvents.size() == 1) {
       runEvents();
+    }
+  }
+
+  /** Lane-only. The intent is done, run or refused: it no longer counts as waiting, and an event gets its ack. */
+  private void finish(HeldEvent event, boolean ok) {
+    waitingEvents.decrementAndGet();
+    if (event.ack != null) {
+      pendingAcks.add(Json.object("type", "ack", "id", event.ack, "ok", ok));
     }
   }
 
@@ -2364,7 +2377,6 @@ public final class Tab {
         return;
       }
       heldEvents.poll();
-      waitingEvents.decrementAndGet();
       boolean ok;
       try {
         ok = dispatch(event.message);
@@ -2373,9 +2385,7 @@ public final class Tab {
         engine.log(System.Logger.Level.WARNING, "event failed before its handler ran", e);
         ok = false;
       }
-      if (event.ack != null) {
-        pendingAcks.add(Json.object("type", "ack", "id", event.ack, "ok", ok));
-      }
+      finish(event, ok);
       if (!heldEvents.isEmpty()) {
         // The next one in a job of its own, after this one's renders: a handler this one removed is gone for it.
         post(this::runEvents);
@@ -2386,13 +2396,12 @@ public final class Tab {
 
 
 
-  /** Runs a handler from the latest render. Unknown or stale ids are rejected (ADR 0013). */
-  boolean dispatch(Map<String, String> message) {
+  /** Lane-only. The last steps of the gate (intent): the user again, then whether the handler may run, then it runs. */
+  private boolean dispatch(Map<String, String> message) {
     noteEvent(message.get("id"));
     recheckIdentity();
-    String handlerId = message.get("handler");
-    Handlers.Entry entry = handlerId == null ? null : handlers.get(handlerId);
-    if (entry == null || entry.scope.disposed || entry.scope.droppedSinceOthers(handlerId)) {
+    Handlers.Entry entry = handlers.eligible(message.get("handler"));
+    if (entry == null) {
       engine.stats.rejectedEvents.incrementAndGet();
       return false;
     }

@@ -600,6 +600,12 @@ class RandomAppTest {
           loading(() -> r(() -> T.span("[remote=" + shared.remote.get() + "]"))).withFallback(T.span("[remote=loading]")),
           loading(() -> T.div().withId("inner" + me.id + "n" + shared.n.get()).withClient(inner)).withFallback(T.span("[inner=loading]"))));
         kids.add(r(() -> child.get() ? new Child(url) : null));
+        // Buttons that come and go while their component stays, by a value other tabs write too: a render drops their
+        // handlers, which a click the page sent before it had that render may still name (Handlers.eligible).
+        kids.add(r(() -> shared.n.get() % 2 == 0 ? T.button("even" + me.id).onClick(e -> me.running("a handler"))
+          : T.span("[odd" + me.id + "]")));
+        kids.add(shared.n.get() % 3 == 0 ? T.button("third" + me.id).onClick(e -> me.running("a handler"))
+          : T.span("[notthird" + me.id + "]"));
         kids.add(T.tag("table", r(() -> T.each(rowsFor(shared.n.get()), k -> rr(new Object[] {me, shared, k},
           () -> T.tag("tr", T.tag("td", "[bare" + me.id + "." + k + "=" + (shared.n.get() + k) + "]")).withKey(k))))));
         // Unkeyed rows, kept for their item only where they stay, as the enhancer's rows are: these shift as n turns.
@@ -706,6 +712,8 @@ class RandomAppTest {
     final Map<String, String> callbacks = new HashMap<>();
     final List<String> problems = new ArrayList<>();
     final List<String> recent = new ArrayList<>();
+    /** Every handler id a page this tab showed had for a click. */
+    final java.util.Set<String> everClicks = new java.util.HashSet<>();
 
     BrowserTab(J2Act engine, ServeResult served, String url) {
       doc = served.html();
@@ -1052,9 +1060,17 @@ class RandomAppTest {
     }
 
     void step() throws Exception {
+      for (BrowserTab each : tabs) {
+        each.everClicks.addAll(clickIds(each.doc));
+      }
       BrowserTab tab = tabs.get(random.nextInt(tabs.size()));
       String page = someMarker(tab, "page");
       int op = random.nextInt(100);
+      if (!tab.conn.closed && !tab.conn.deaf && random.nextInt(100) < 6) {
+        otherMessage(tab);
+        settleLanes();
+        return;
+      }
       if (tab.conn.closed || tab.conn.deaf) {
         // The network is gone, or the server closed it: the page can do nothing with this socket.
         if (op < 50) {
@@ -1161,6 +1177,65 @@ class RandomAppTest {
       // Not only at rest: a page being left is still the page the user is looking at.
       if (random.nextBoolean()) {
         clickEverything(true);
+      }
+    }
+
+    private static java.util.Set<String> clickIds(String doc) {
+      java.util.Set<String> ids = new java.util.HashSet<>();
+      Matcher m = Pattern.compile("data-j2-click=\"([^\"]+)\"").matcher(doc);
+      while (m.find()) {
+        ids.add(m.group(1));
+      }
+      return ids;
+    }
+
+    /**
+     * A message other than a person's click (Inbound): a click on what the page no longer shows, a callback no one was
+     * given, or one that runs no app code. What runs app code goes through the tab's gate, which refuses the first two
+     * (Handlers.eligible): the page applied the patch that removed the one, so the server sent it, and the other was
+     * never registered.
+     */
+    void otherMessage(BrowserTab tab) {
+      tab.apply();
+      String who = "tab" + tabs.indexOf(tab);
+      int which = random.nextInt(7);
+      if (which == 0) {
+        List<String> gone = new ArrayList<>(tab.everClicks);
+        gone.removeAll(clickIds(tab.doc));
+        Collections.sort(gone);
+        String handler = gone.isEmpty() ? "never-rendered" : gone.get(random.nextInt(gone.size()));
+        String id = String.valueOf(++ack);
+        log.append("  ").append(who).append(" clicks what it no longer shows\n");
+        h.engine.onMessage(tab.conn, Json.object("type", "event", "id", id, "handler", handler, "value", ""));
+        awaitAck(tab, id);
+        tab.apply();
+        if ("true".equals(tab.ackResults.get(id))) {
+          w.violation("a click on a handler the page no longer shows ran: " + handler);
+        }
+      } else if (which == 1) {
+        long before = h.engine.stats().rejectedEvents.get();
+        log.append("  ").append(who).append(" calls back what it was never given\n");
+        h.engine.onMessage(tab.conn, Json.object("type", "callback", "handler", "never-given", "args", "[]"));
+        settleLanes();
+        if (h.engine.stats().rejectedEvents.get() <= before) {
+          w.violation("a callback no one was given was not refused");
+        }
+      } else if (which == 2) {
+        log.append(who).append(" resyncs\n");
+        h.engine.onMessage(tab.conn, Json.object("type", "resync"));
+      } else if (which == 3) {
+        log.append(who).append(" says live content it never had is gone\n");
+        h.engine.onMessage(tab.conn, Json.object("type", "liveGone", "anchor", "never-live"));
+      } else if (which == 4) {
+        log.append(who).append(" reports a client error\n");
+        h.engine.onMessage(tab.conn, Json.object("type", "clientError", "client", "never-made", "error", PLANNED));
+      } else if (which == 5) {
+        log.append(who).append(" asks for its browser cookie again\n");
+        h.engine.onMessage(tab.conn, Json.object("type", "browserCookieRetry"));
+      } else {
+        log.append(who).append(" sends what no server knows, and forgets a token it never had\n");
+        h.engine.onMessage(tab.conn, Json.object("type", "nonsense"));
+        h.engine.onMessage(tab.conn, Json.object("type", "forget", "token", "never-issued"));
       }
     }
 

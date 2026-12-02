@@ -1247,110 +1247,124 @@ public final class J2Act implements AutoCloseable {
       return;
     }
     String type = message.getOrDefault("type", "");
-    if ("hello".equals(type)) {
-      hello(connection, message.get("tab"), message.get("token"), number(message.get("seen")));
+    Inbound.Rule rule = inbound.get(type);
+    if (rule == null) {
+      // Not a message this server knows: nothing runs.
       return;
     }
-    Tab tab = byConnection.get(connection);
-    if (tab == null) {
-      connection.send(Json.object("type", "expired"));
-      connection.close();
-      return;
-    }
-    if ("seen".equals(type)) {
-      long upTo = number(message.get("n"));
-      if (upTo != Long.MAX_VALUE) {
-        tab.post(() -> tab.acknowledged(upTo));
+    Tab tab = null;
+    if (!"hello".equals(type)) {
+      tab = byConnection.get(connection);
+      if (tab == null) {
+        connection.send(Json.object("type", "expired"));
+        connection.close();
+        return;
       }
-      return;
     }
-    if ("resync".equals(type)) {
-      if (admit(tab, connection)) {
-        tab.post(tab::resync);
-      }
-      return;
-    }
-    boolean client = "callback".equals(type) || "callResult".equals(type) || "clientError".equals(type)
-      || "liveGone".equals(type);
-    if (("event".equals(type) || "navigate".equals(type) || client) && !admit(tab, connection)) {
+    if (rule.admitted && !admit(tab, connection)) {
       if ("event".equals(type)) {
         // The client's pending UI reverts; the event is gone (ADR 0013).
         connection.send(Json.object("type", "ack", "id", message.get("id"), "ok", false));
       }
       return;
     }
-    if ("event".equals(type)) {
-      String ack = message.get("id");
-      tab.post(() -> tab.event(message, ack));
-    } else if ("callback".equals(type)) {
-      // A client callback into Java: the same catch-up, identity re-check and stale-id rejection as events (ADR 0037).
-      tab.post(() -> tab.callback(message));
-    } else if ("callResult".equals(type)) {
-      tab.post(() -> tab.clients.onResult(message));
-    } else if ("clientError".equals(type)) {
-      tab.post(() -> tab.clients.onError(message));
-    } else if ("visibility".equals(type)) {
-      boolean hidden = "true".equals(message.get("hidden"));
+    rule.handle.handle(tab, connection, message);
+  }
+
+  /**
+   * What each message a page sends is, and how it is handled (Inbound). Only INTENT rows run app code the page was
+   * given, and each of them goes through the tab's gate; the other rows say why they are not intents.
+   */
+  final Map<String, Inbound.Rule> inbound = new Inbound.Table()
+    .row("hello", Inbound.Kind.CONNECTION, false, "binds the socket to its tab, by the tab's secret token",
+      (tab, connection, m) -> hello(connection, m.get("tab"), m.get("token"), number(m.get("seen"))))
+    .row("seen", Inbound.Kind.CONNECTION, false, "acknowledges messages the page has (ADR 0032)", (tab, connection, m) -> {
+      long upTo = number(m.get("n"));
+      if (upTo != Long.MAX_VALUE) {
+        tab.post(() -> tab.acknowledged(upTo));
+      }
+    })
+    .row("resync", Inbound.Kind.PAGE, true, "the page lost track of what it has and asks for it whole",
+      (tab, connection, m) -> tab.post(tab::resync))
+    .row("event", Inbound.Kind.INTENT, true, "runs a handler the page rendered",
+      (tab, connection, m) -> tab.post(() -> tab.intent(m)))
+    .row("callback", Inbound.Kind.INTENT, true, "runs a callback the page's client module holds (ADR 0022)",
+      (tab, connection, m) -> tab.post(() -> tab.intent(m)))
+    .row("callResult", Inbound.Kind.RESUME, true, "answers a client call a handler made, which its future resumes",
+      (tab, connection, m) -> tab.post(() -> tab.clients.onResult(m)))
+    .row("clientError", Inbound.Kind.RESUME, true, "a client module failed: its calls fail",
+      (tab, connection, m) -> tab.post(() -> tab.clients.onError(m)))
+    .row("liveGone", Inbound.Kind.PAGE, true, "live content a client module held left the page",
+      (tab, connection, m) -> tab.post(() -> tab.clients.onLiveGone(m.get("anchor"))))
+    .row("navigate", Inbound.Kind.NAVIGATION, true, "a link or back and forward: the route's guards decide",
+      (tab, connection, m) -> {
+        String target = appUrl(m.get("url"));
+        if (target != null) {
+          String mode = "pop".equals(m.get("mode")) ? "pop" : "push";
+          tab.post(() -> tab.onNavigate(target, mode));
+        }
+      })
+    .row("preload", Inbound.Kind.NAVIGATION, true, "renders a route ahead of a likely click, showing nothing",
+      (tab, connection, m) -> {
+        String target = appUrl(m.get("url"));
+        if (target != null) {
+          tab.post(() -> tab.preload(target));
+        }
+      })
+    .row("pause", Inbound.Kind.CONNECTION, false, "j2act.pause() saves the tab and ends it (ADR 0026)",
+      (tab, connection, m) -> pause(tab, "true".equals(m.get("automatic"))))
+    .row("bye", Inbound.Kind.CONNECTION, false, "the page is closing", (tab, connection, m) -> bye(tab, connection))
+    .row("visibility", Inbound.Kind.PAGE, false, "whether anyone looks at the page (ADR 0037)", (tab, connection, m) -> {
+      boolean hidden = "true".equals(m.get("hidden"));
       tab.post(() -> tab.setHidden(hidden));
-    } else if ("liveGone".equals(type)) {
-      tab.post(() -> tab.clients.onLiveGone(message.get("anchor")));
-    } else if ("preload".equals(type)) {
-      String target = appUrl(message.get("url"));
-      if (target != null && admit(tab, connection)) {
-        tab.post(() -> tab.preload(target));
-      }
-    } else if ("navigate".equals(type)) {
-      String target = appUrl(message.get("url"));
-      if (target != null) {
-        String mode = "pop".equals(message.get("mode")) ? "pop" : "push";
-        tab.post(() -> tab.onNavigate(target, mode));
-      }
-    } else if ("pause".equals(type)) {
-      // j2act.pause() (ADR 0026). An automatic pause gives way while something is in flight, and the client tries again later.
-      boolean automatic = "true".equals(message.get("automatic"));
-      tab.post(() -> {
-        if (tabs.get(tab.id) != tab) {
-          return; // already evicted or paused: its farewell is on the way
+    })
+    .row("browserCookieRetry", Inbound.Kind.PAGE, true, "the page's claim of its browser cookie failed (ADR 0030)",
+      (tab, connection, m) -> tab.post(() -> {
+        if (tab.mintedBrowserCookie != null) {
+          tab.pendingBrowserCookie = tab.mintedBrowserCookie;
+          offerBrowserCookie(tab);
         }
-        if (automatic && (tab.clients.busy() || transferring(tab))) {
-          tab.send(Json.object("type", "pauseRefused"));
-        } else {
-          retire(tab, "paused");
-        }
-      });
-    } else if ("bye".equals(type)) {
-      byConnection.remove(connection);
-      // Out of tabs before the last save or delete is queued, or a checkpoint could save it again after that.
-      closing(tab);
-      tabs.remove(tab.id);
-      tab.postBound(() -> {
-        if (closedTabRetentionMillis > 0) {
-          // A closed tab may be reopened, or its page come back with Back: keep its snapshot a while (ADR 0030).
-          tab.snapshot.persisting();
-          snapshots.persist(tab, closedTabRetentionMillis);
-        } else {
-          // The page is gone for good, so its checkpoint can never be restored (ADR 0026).
-          snapshots.forget(tab);
-        }
-      });
-      discard(tab, false);
-    } else if ("browserCookieRetry".equals(type)) {
-      // The page's claim of its new browser cookie failed: offer it again, with a fresh token (ADR 0030).
-      if (admit(tab, connection)) {
-        tab.post(() -> {
-          if (tab.mintedBrowserCookie != null) {
-            tab.pendingBrowserCookie = tab.mintedBrowserCookie;
-            offerBrowserCookie(tab);
-          }
-        });
-      }
-    } else if ("forget".equals(type)) {
-      // A reload of a page whose closed tab kept a snapshot: a reload starts empty (ADR 0030).
-      String old = message.get("token");
-      if (old != null && !old.isEmpty() && !old.equals(tab.token)) {
-        snapshots.forgetToken(old);
-      }
+      }))
+    .row("forget", Inbound.Kind.CONNECTION, false, "a reload starts empty: the closed tab's snapshot goes (ADR 0030)",
+      (tab, connection, m) -> forgetClosed(tab, m.get("token")))
+    .build();
+
+  private void forgetClosed(Tab tab, String old) {
+    if (old != null && !old.isEmpty() && !old.equals(tab.token)) {
+      snapshots.forgetToken(old);
     }
+  }
+
+  /** An automatic pause gives way while something is in flight, and the client tries again later. */
+  private void pause(Tab tab, boolean automatic) {
+    tab.post(() -> {
+      if (tabs.get(tab.id) != tab) {
+        return; // already evicted or paused: its farewell is on the way
+      }
+      if (automatic && (tab.clients.busy() || transferring(tab))) {
+        tab.send(Json.object("type", "pauseRefused"));
+      } else {
+        retire(tab, "paused");
+      }
+    });
+  }
+
+  private void bye(Tab tab, Connection connection) {
+    byConnection.remove(connection);
+    // Out of tabs before the last save or delete is queued, or a checkpoint could save it again after that.
+    closing(tab);
+    tabs.remove(tab.id);
+    tab.postBound(() -> {
+      if (closedTabRetentionMillis > 0) {
+        // A closed tab may be reopened, or its page come back with Back: keep its snapshot a while (ADR 0030).
+        tab.snapshot.persisting();
+        snapshots.persist(tab, closedTabRetentionMillis);
+      } else {
+        // The page is gone for good, so its checkpoint can never be restored (ADR 0026).
+        snapshots.forget(tab);
+      }
+    });
+    discard(tab, false);
   }
 
   /** Rate limit and queue bound for one socket message; sustained overflow closes the socket. */

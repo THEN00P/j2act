@@ -69,14 +69,23 @@ Rendering again later is not enough when rights change. A revocation can reach t
 
 Events after a waiting click wait behind it, in order. Both kinds of check then decide on what was true when the click came: the view's, through what it rendered, and the handler's, through the page's copy.
 
+That is the boundary: a click is decided on the revisions the page had when it came. A write can still land between that check and the handler, so a check that must hold even then goes where the write is made.
+
+A client module's callback is checked as a click is. Every message a page sends has one row in a table on the server (`Inbound`): only a click and a callback run app code the page was given, and both go through the same gate, in this order: admitted (rate limit and waiting events), caught up, the user checked again, then whether the handler may run (`Handlers.eligible`):
+
+- unknown, or its component is gone: refused;
+- a callback a client action was given outside render: runs while its component is mounted;
+- rendered by the latest render: runs;
+- dropped by the latest render, whose patch has not gone yet, as when the socket is full: runs if no other graph's revision was applied since the page had that part, as a page's own changes keep a button working until its patch goes (ADR 0032); refused if one was, since it may be what removed it. Which write removed it is not known, so any revision since counts.
+
+The other rows say why they are not intents: a call's result resumes code a handler already started, a navigation is decided by the route's guards, and the rest concern the page's state or the socket.
+
 Following from that:
 
 - **A click can wait for something unrelated,** such as a new message in a busy room. It costs the time the page needs to apply what it would apply anyway. Measured from click to acknowledgement in the room above: a p99 of 61 ms at 160 lines, and of about 630 ms at 760 lines, where the server is near its limit. The prototype (#23) waited only for the parts a button was rendered from, but that needed a record of every way a render reads a list, map or set, and a read that escaped the record let a click through on stale data.
 - **A render held by a load counts as not rendered.** A revocation that also starts a load holds the page's render, and the page still shows its old button. A click whose element is part of that held render is decided on that render when it shows, however long the load takes. A hold elsewhere on the page doesn't make the click wait.
 - **Clicks after one waiting for a held render don't wait for it.** They run meanwhile, so a load that waits on one of them still lands. The waiting click then runs after them, if its element still renders. A dry run of the held render could decide the click at once, but it would have to copy how the renderer folds regions, makes their nodes and places components, and a mistake there would let a revoked click through. The real render decides.
 - **Waiting clicks count toward the tab's event bound.** A load that never ends keeps its clicks waiting, so the events a tab took and hasn't run yet count with its lane's queue against `withMaxQueuedEvents`. A click over the bound is refused at once, as when the queue is full.
-- **The latest render decides, even before the page has it.** When a page's socket is full (ADR 0032), a render waits to be sent, and a button it removed keeps working until the patch goes, so a page's own quick clicks aren't lost. If another graph's revision was applied since the page last had that part, the button may have been revoked, so a click on it is refused.
-- **A client module's callback is checked as a click is.** It waits for the page to catch up and runs on what is true then.
 - **Catching up is bounded.** A page under steady writes catches up at most four times, then the click runs on what the page shows. A permission that must hold even then needs its check in the handler too.
 - **A page's own writes don't count.** A page that has not heard back from its own last click is not behind anyone, so a quick second click on "+1" runs at once.
 - **Permissions must read tracked values,** such as a shared store of members or roles. j2act can't tell when a cached boolean or an untracked service call is out of date.
