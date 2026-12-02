@@ -282,6 +282,61 @@ class ChangesTest {
     assertEquals("b", has.get("item").getLabel());
   }
 
+  public static class Member {
+    private long id;
+    private String label;
+
+    Member() {
+    }
+
+    Member(long id, String label) {
+      this.id = id;
+      this.label = label;
+    }
+
+    public long getId() {
+      return id;
+    }
+
+    public String getLabel() {
+      return label;
+    }
+
+    @Override public boolean equals(Object o) {
+      return o instanceof Member && ((Member) o).id == id;
+    }
+
+    @Override public int hashCode() {
+      return Long.hashCode(id);
+    }
+  }
+
+  /**
+   * A set member replaced by another object its equals calls the same, as one compared by id: membership cannot say
+   * what else changed, so the whole set goes. A set whose members stayed the very objects has no changes.
+   */
+  @Test
+  void aSetMemberReplacedByAnEqualOneGoesWhole() {
+    Member old = new Member(1, "old");
+    java.util.Set<Member> before = new java.util.HashSet<>(java.util.List.of(old));
+    assertNull(Changes.between(before, new java.util.HashSet<>(java.util.List.of(new Member(1, "new"))), JavaShape.ROW_KEY));
+    Changes same = Changes.between(before, new java.util.HashSet<>(java.util.List.of(old)), JavaShape.ROW_KEY);
+    assertNotNull(same);
+    assertTrue(same.isEmpty(), "the very member, nothing changed");
+  }
+
+  /** The same for a map's key: the copy would keep the key it had. */
+  @Test
+  void aMapKeyReplacedByAnEqualOneGoesWhole() {
+    Member old = new Member(1, "old");
+    java.util.Map<Member, String> before = new java.util.HashMap<>(java.util.Map.of(old, "x"));
+    assertNull(Changes.between(before, new java.util.HashMap<>(java.util.Map.of(new Member(1, "new"), "x")),
+      JavaShape.ROW_KEY));
+    Changes same = Changes.between(before, new java.util.HashMap<>(java.util.Map.of(old, "y")), JavaShape.ROW_KEY);
+    assertNotNull(same);
+    assertTrue(!same.isEmpty(), "the value changed under the very key");
+  }
+
   /** A list edited at random, as a room is: what the changes make of a copy is what the store has. */
   @Test
   void changesMakeTheCopyWhatTheStoreHas() {

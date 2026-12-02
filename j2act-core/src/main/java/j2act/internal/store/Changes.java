@@ -275,6 +275,7 @@ public final class Changes {
   }
 
   private static void diffMap(Map<?, ?> before, Map<?, ?> after, Walk w, List<Op> ops) {
+    keptAsTheyWere(before.keySet(), after.keySet());
     for (Map.Entry<?, ?> e : before.entrySet()) {
       if (!after.containsKey(e.getKey())) {
         ops.add(new Put(e.getKey(), null, true));
@@ -345,6 +346,7 @@ public final class Changes {
   }
 
   private static void diffSet(Set<?> before, Set<?> after, Walk w, List<Op> ops) {
+    keptAsTheyWere(before, after);
     for (Object e : before) {
       if (!after.contains(e)) {
         ops.add(new Put(e, null, true));
@@ -360,6 +362,34 @@ public final class Changes {
       throw WHOLE;
     }
   }
+
+  /**
+   * Throws when a member of after, a set's or a map's key, equals one before holds but is another object, as one whose
+   * equals compares an id: membership says nothing of its other fields, and a copy keeps the one it had.
+   */
+  private static void keptAsTheyWere(Set<?> before, Set<?> after) {
+    Map<Object, Object> had = null;
+    for (Object e : before) {
+      if (!value(e)) {
+        if (had == null) {
+          had = new java.util.HashMap<>();
+        }
+        had.put(e, e);
+      }
+    }
+    if (had == null) {
+      return;
+    }
+    for (Object e : after) {
+      if (!value(e)) {
+        Object was = had.get(e);
+        if (was != null && was != e) {
+          throw WHOLE;
+        }
+      }
+    }
+  }
+
 
   /**
    * A list: the elements that stayed, by identity or by id, in the order they stayed, and splices for what went and
