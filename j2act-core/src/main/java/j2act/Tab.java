@@ -2254,6 +2254,11 @@ public final class Tab {
   private final List<HeldEvent> awaitingRender = new ArrayList<>();
   /** Events in the order they came, the first one waiting. Lane-only. */
   private final java.util.ArrayDeque<HeldEvent> heldEvents = new java.util.ArrayDeque<>();
+  /**
+   * Events in heldEvents and awaitingRender, read off the lane where a message is admitted: they left the lane's queue,
+   * and a render a load holds can keep them as long as it takes, so they count toward the bound the lane's queue has.
+   */
+  private final java.util.concurrent.atomic.AtomicInteger waitingEvents = new java.util.concurrent.atomic.AtomicInteger();
   /** Acknowledgements of events run in this job, sent after its patches. Lane-only. */
   private final List<String> pendingAcks = new ArrayList<>();
 
@@ -2264,6 +2269,7 @@ public final class Tab {
    * refused if it does not, as a click on a button that is gone. Events after it wait in order.
    */
   void event(Map<String, String> message, String ack) {
+    waitingEvents.incrementAndGet();
     heldEvents.add(new HeldEvent(message, ack));
     if (heldEvents.size() == 1) {
       runEvents();
@@ -2283,6 +2289,11 @@ public final class Tab {
       }
     }
     return false;
+  }
+
+  /** Any thread. Events this page took and has not run yet: waiting to catch up, or for a held render. */
+  int waitingEvents() {
+    return waitingEvents.get();
   }
 
   /** Lane-only. How many events wait for a held render: for tests. */
@@ -2348,6 +2359,7 @@ public final class Tab {
         return;
       }
       heldEvents.poll();
+      waitingEvents.decrementAndGet();
       boolean ok = dispatch(event.message);
       pendingAcks.add(Json.object("type", "ack", "id", event.ack, "ok", ok));
       if (!heldEvents.isEmpty()) {

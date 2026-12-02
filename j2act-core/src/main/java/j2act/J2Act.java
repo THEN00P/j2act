@@ -1338,7 +1338,7 @@ public final class J2Act implements AutoCloseable {
 
   /** Rate limit and queue bound for one socket message; sustained overflow closes the socket. */
   private boolean admit(Tab tab, Connection connection) {
-    if (tab.limits.admit(false) && tab.lane.backlog() < maxQueuedEvents) {
+    if (tab.limits.admit(false) && tab.lane.backlog() + tab.waitingEvents() < maxQueuedEvents) {
       return true;
     }
     stats.rateLimited.incrementAndGet();
@@ -1982,7 +1982,10 @@ public final class J2Act implements AutoCloseable {
       return this;
     }
 
-    /** Events a tab may have waiting on its lane before new ones are dropped. Default 100. */
+    /**
+     * Events a tab may have waiting before new ones are dropped: on its lane, and taken but not run yet, as events
+     * waiting for a shared value or a held render. Default 100.
+     */
     public Builder withMaxQueuedEvents(int events) {
       this.maxQueuedEvents = events;
       return this;

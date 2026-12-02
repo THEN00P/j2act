@@ -363,6 +363,60 @@ class SharedPermissionsTest {
     clickDuringAHeldRender(true, false, true);
   }
 
+  /**
+   * Clicks waiting for a render a load holds count toward the events a tab may have waiting: a client that keeps
+   * clicking while the load never ends has the clicks over the bound refused, and the tab keeps no more of them.
+   */
+  @Test
+  void clicksWaitingForAHeldRenderAreBounded() throws Exception {
+    GATED.set(0);
+    try (Harness h = new Harness(HeldPage::new, b -> b
+      .withReconnectGrace(java.time.Duration.ofMillis(150))
+      .withMaxQueuedEvents(5)
+      .withIdentity(ex -> ex.cookie("user").map(u -> AuthCtx.of(u, java.util.Collections.emptySet()))
+        .orElse(AuthCtx.anonymous())))) {
+      BrowserStoreTest.Page alice = open(h, "alice");
+      Gate gate = h.engine.sharedStore(Gate.class, "g");
+      CountDownLatch loading = new CountDownLatch(1);
+      LOADING = loading;
+      try {
+        gate.revoke();
+        Harness.eventually(() -> !gate.allows(), "the store has it");
+        published(h);
+        Tab tab = h.engine.liveTab(alice.token);
+        Harness.eventually(() -> {
+          boolean[] held = new boolean[1];
+          tab.host.hop(() -> held[0] = tab.rt.holding());
+          return held[0];
+        }, "the render is held");
+        List<String> clicks = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+          clicks.add(clickWithoutWaiting(alice, "act"));
+          int n = i + 1;
+          long[] waiting = new long[1];
+          Harness.eventually(() -> {
+            tab.host.hop(() -> waiting[0] = tab.awaitingRender());
+            return waiting[0] == n;
+          }, "the click waits for the render");
+        }
+        String over = clickWithoutWaiting(alice, "act");
+        assertFalse(ran(alice, over), "a click over the bound is refused at once");
+        long[] waiting = new long[1];
+        tab.host.hop(() -> waiting[0] = tab.awaitingRender());
+        assertEquals(5, waiting[0], "the tab keeps no more than the bound");
+        loading.countDown();
+        for (String click : clicks) {
+          assertFalse(ran(alice, click), "refused once the render went: its button is gone");
+        }
+        assertEquals(0, tab.waitingEvents(), "none left counted");
+        assertEquals(0, GATED.get());
+      } finally {
+        LOADING = null;
+        loading.countDown();
+      }
+    }
+  }
+
   private static void clickDuringAHeldRender(boolean regions, boolean byStore, boolean releasedByALaterClick) throws Exception {
     REGIONS = regions;
     BY_STORE = byStore;
