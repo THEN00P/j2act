@@ -282,6 +282,37 @@ class ChangesTest {
     assertEquals("b", has.get("item").getLabel());
   }
 
+  /**
+   * One list under two keys. A copy holds it the same way, as one object, so what goes into it shows under both keys:
+   * the store replacing the list under one key leaves the other's as it was on the copy too, and the store adding to
+   * the list itself adds once under both.
+   */
+  @Test
+  void aListUnderTwoKeysChangesOnTheCopyAsInTheStore() {
+    java.util.function.BiConsumer<String, java.util.function.Consumer<java.util.Map<String, List<String>>>> check =
+      (what, write) -> {
+        Supplier<java.util.Map<String, List<String>>> initial = () -> {
+          List<String> shared = new ArrayList<>(List.of("x"));
+          java.util.Map<String, List<String>> m = new java.util.LinkedHashMap<>();
+          m.put("a", shared);
+          m.put("b", shared);
+          return m;
+        };
+        Object store = shape.create(initial.get());
+        Object copy = shape.create(initial.get());
+        Object before = shape.snapshot(store);
+        shape.update(store, write);
+        rt.flush();
+        Changes changes = Changes.between(before, shape.snapshot(store), JavaShape.ROW_KEY);
+        assertNotNull(changes, what);
+        shape.<java.util.Map<String, List<String>>>update(copy, d -> changes.applyTo(shape, d, new Changes.Run(shape)));
+        rt.flush();
+        assertEquals(String.valueOf(shape.snapshot(store)), String.valueOf(shape.snapshot(copy)), what);
+      };
+    check.accept("replaced under one key", d -> d.put("a", new ArrayList<>(List.of("y"))));
+    check.accept("added to in place", d -> d.get("a").add("y"));
+  }
+
   public static class Member {
     private long id;
     private String label;

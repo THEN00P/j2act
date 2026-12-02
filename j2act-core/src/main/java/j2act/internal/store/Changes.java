@@ -109,9 +109,56 @@ public final class Changes {
     /** Objects the store holds as one value (withStoreOpaque): never looked into, replaced whole. */
     final java.util.function.Predicate<Object> opaque;
 
-    Walk(Function<Object, Object> key, java.util.function.Predicate<Object> opaque) {
+    /** The root of before, and the objects it reaches more than once, found when first asked. */
+    private final Object before;
+    private Map<Object, Boolean> twice;
+
+    Walk(Object before, Function<Object, Object> key, java.util.function.Predicate<Object> opaque) {
+      this.before = before;
       this.key = key;
       this.opaque = opaque;
+    }
+
+    /**
+     * Whether before reaches o by more than one way, as one list under two keys. A copy holds it the same way, as one
+     * object, so a change written into it shows at every way there: o is not changed but replaced where it changed.
+     */
+    boolean reachedTwice(Object o) {
+      if (twice == null) {
+        twice = new IdentityHashMap<>();
+        Map<Object, Boolean> seen = new IdentityHashMap<>();
+        java.util.ArrayDeque<Object> todo = new java.util.ArrayDeque<>();
+        push(todo, before);
+        while (!todo.isEmpty()) {
+          Object x = todo.pop();
+          if (seen.put(x, Boolean.TRUE) != null) {
+            twice.put(x, Boolean.TRUE);
+            continue;
+          }
+          children(x, todo);
+        }
+      }
+      return twice.containsKey(o);
+    }
+
+    private void children(Object o, java.util.ArrayDeque<Object> todo) {
+      if (o instanceof Map) {
+        for (Map.Entry<?, ?> e : ((Map<?, ?>) o).entrySet()) {
+          push(todo, e.getKey());
+          push(todo, e.getValue());
+        }
+      } else if (o instanceof java.util.Collection) {
+        for (Object e : (java.util.Collection<?>) o) {
+          push(todo, e);
+        }
+      } else {
+        Kinds.Layout l = layout(o);
+        if (l != null) {
+          for (int i = 0; i < l.fields.length; i++) {
+            push(todo, field(l, o, i));
+          }
+        }
+      }
     }
 
     /** What is not looked into: a plain value, or an object the store holds as one value. */
@@ -138,23 +185,7 @@ public final class Changes {
         if (inside.containsKey(o)) {
           throw CYCLE;
         }
-        if (o instanceof Map) {
-          for (Map.Entry<?, ?> e : ((Map<?, ?>) o).entrySet()) {
-            push(todo, e.getKey());
-            push(todo, e.getValue());
-          }
-        } else if (o instanceof java.util.Collection) {
-          for (Object e : (java.util.Collection<?>) o) {
-            push(todo, e);
-          }
-        } else {
-          Kinds.Layout l = layout(o);
-          if (l != null) {
-            for (int i = 0; i < l.fields.length; i++) {
-              push(todo, field(l, o, i));
-            }
-          }
-        }
+        children(o, todo);
       }
       return value;
     }
@@ -186,7 +217,7 @@ public final class Changes {
     }
     try {
       List<Op> ops = new ArrayList<>();
-      Walk w = new Walk(key, opaque);
+      Walk w = new Walk(before, key, opaque);
       w.inside.put(after, Boolean.TRUE);
       diff(before, after, w, ops);
       return new Changes(ops);
@@ -243,7 +274,8 @@ public final class Changes {
         && (was == null || was.getClass() == now.getClass())) {
       return;
     }
-    if (!w.leaf(was) && !w.leaf(now) && kindOf(was) == kindOf(now) && (layout(was) == layout(now))) {
+    if (!w.leaf(was) && !w.leaf(now) && kindOf(was) == kindOf(now) && (layout(was) == layout(now))
+        && !w.reachedTwice(was)) {
       if (w.inside.put(now, Boolean.TRUE) != null) {
         throw CYCLE;
       }
