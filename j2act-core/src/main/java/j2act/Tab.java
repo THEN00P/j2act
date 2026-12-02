@@ -1767,7 +1767,19 @@ public final class Tab {
     if (scope.isList()) {
       // Its patch, or what was around it, brought all of its rows: as they are, or left as the page had them. A list's
       // rows are a list no pass changes, so the page's are those very rows.
+      List<Scope> had = scope.pageRows;
       scope.pageRows = scope.rowScopes;
+      if (had != null && had != scope.rowScopes) {
+        // A row the page had and this patch left out is gone from the page, though its scope can stay a while, as a
+        // pass that has not shown can take it back: should it come back, the page has to get it whole.
+        java.util.Set<Scope> now = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        now.addAll(scope.rowScopes);
+        for (Scope row : had) {
+          if (!now.contains(row)) {
+            forgetOnPage(row);
+          }
+        }
+      }
       if (scope.rowsCarriedStamp == patch) {
         // Its own operations went: only the rows they carried are told.
         for (Scope row : scope.rowsCarried) {
@@ -1815,6 +1827,10 @@ public final class Tab {
     scope.pageRows = null;
     scope.placed = false;
     for (Scope child : scope.children.values()) {
+      forgetOnPage(child);
+    }
+    // And what a pass that has not shown took out, which a later pass can take back (Renderer.placeRow, place).
+    for (Scope child : scope.removing) {
       forgetOnPage(child);
     }
   }
