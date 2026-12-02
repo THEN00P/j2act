@@ -965,7 +965,7 @@ class RandomAppTest {
       String id = String.valueOf(++ack);
       log.append("  click ").append(label).append('\n');
       h.engine.onMessage(tab.conn, Json.object("type", "event", "id", id, "handler", m.group(1), "value", ""));
-      tab.conn.await(0, x -> "ack".equals(x.get("type")) && id.equals(x.get("id")));
+      awaitAck(tab, id);
       tab.apply();
       if (tab.conn.closed) {
         return false;
@@ -975,6 +975,44 @@ class RandomAppTest {
         return true;
       }
       return false;
+    }
+
+    /**
+     * A click whose element is in a render a shared revision's load holds waits for that render (ADR 0037), so the
+     * world goes on meanwhile as it does for a person: loads land, actions end and calls are answered, one at a time,
+     * until the click is acknowledged.
+     */
+    private void awaitAck(BrowserTab tab, String id) {
+      java.util.function.Predicate<Map<String, String>> acked = x -> "ack".equals(x.get("type")) && id.equals(x.get("id"));
+      int idle = 0;
+      while (tab.conn.since(0, acked).isEmpty() && !tab.conn.closed) {
+        settleLanes();
+        int[] waiting = new int[1];
+        tab.tab.host.hop(() -> waiting[0] = tab.tab.awaitingRender());
+        if (waiting[0] == 0) {
+          break;
+        }
+        if (!w.pending.isEmpty()) {
+          Landing landing = w.pending.remove(0);
+          log.append("a load lands while a click waits: ").append(landing.value).append('\n');
+          landing.land();
+        } else if (!gates.isEmpty()) {
+          log.append("an action goes on while a click waits\n");
+          gates.remove(0).open.complete(null);
+        } else if (!tab.calls.isEmpty()) {
+          answer(tab, tab.calls.remove(0));
+        } else if (idle++ < 100) {
+          // What landed can start more, as an action's write starts a load of what it changed, off the lane.
+          try {
+            Thread.sleep(10);
+          } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+          }
+        } else {
+          break;
+        }
+      }
+      tab.conn.await(0, acked);
     }
 
     /** Some component this tab shows, of a kind whose marker starts with prefix. */

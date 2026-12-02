@@ -1907,10 +1907,9 @@ public final class Tab {
       return;
     }
     host.mirrors.rendered();
-    if (eventsWaitForRender) {
-      // A render went: the event waiting for one is checked again.
-      eventsWaitForRender = false;
-      post(this::runEvents);
+    if (!awaitingRender.isEmpty()) {
+      // A render went: the events waiting for one are checked again.
+      post(this::resumeAwaitingRender);
     }
     RouteException route = deferredRoute;
     deferredRoute = null;
@@ -2208,9 +2207,6 @@ public final class Tab {
     int waits;
     /** It has what the stores it reads had when it came. */
     boolean caughtUp;
-    /** Waiting for a held render (renderHeld): since when it counts, and whether it waited pendingMs. */
-    boolean renderTimed;
-    boolean renderOverdue;
 
     HeldEvent(Map<String, String> message, String ack) {
       this.message = message;
@@ -2220,8 +2216,11 @@ public final class Tab {
 
   /** How often an event waits for this page to catch up before it runs on what the page shows then. */
   private static final int CATCH_UPS = 4;
-  /** The first event waits for a held render to show a shared revision (Mirrors.heldBack). Lane-only. */
-  private boolean eventsWaitForRender;
+  /**
+   * Events whose element is in a render held back with a shared revision (renderHeld), in the order they came, each
+   * waiting for that render to show. Events after them do not wait for them. Lane-only.
+   */
+  private final List<HeldEvent> awaitingRender = new ArrayList<>();
   /** Events in the order they came, the first one waiting. Lane-only. */
   private final java.util.ArrayDeque<HeldEvent> heldEvents = new java.util.ArrayDeque<>();
   /** Acknowledgements of events run in this job, sent after its patches. Lane-only. */
@@ -2255,28 +2254,47 @@ public final class Tab {
     return false;
   }
 
+  /** Lane-only. How many events wait for a held render: for tests. */
+  int awaitingRender() {
+    return awaitingRender.size();
+  }
+
+  /** Lane-only. The events whose held render showed go on, in the order they came, after any event still waiting. */
+  private void resumeAwaitingRender() {
+    if (disposed) {
+      return;
+    }
+    List<HeldEvent> ready = new ArrayList<>();
+    for (java.util.Iterator<HeldEvent> it = awaitingRender.iterator(); it.hasNext();) {
+      HeldEvent event = it.next();
+      if (!renderHeld(handlers.get(event.message.get("handler")))) {
+        it.remove();
+        ready.add(event);
+      }
+    }
+    if (ready.isEmpty()) {
+      return;
+    }
+    boolean idle = heldEvents.isEmpty();
+    heldEvents.addAll(ready);
+    if (idle) {
+      runEvents();
+    }
+  }
+
   private void runEvents() {
     while (!heldEvents.isEmpty() && !disposed) {
       HeldEvent event = heldEvents.peek();
       // Behind on any shared value this page reads: it waits until it has what was there when it came, and has
       // rendered it, so a check in the view decides on what is true now, and so does one in the handler itself.
-      if (!event.renderOverdue && renderHeld(handlers.get(event.message.get("handler")))) {
+      if (renderHeld(handlers.get(event.message.get("handler")))) {
         // The page has a shared revision a held render does not show yet, as one that started a load, and that render
-        // takes in the event's element, so the element may be gone once it shows. The event waits for the render, as
-        // a navigation waits for its loads, for no longer than pendingMs, since a load can wait on an event behind
-        // this one; then it runs on what the page shows, as one that caught up CATCH_UPS times does. A hold elsewhere
-        // on the page keeps no event waiting.
-        eventsWaitForRender = true;
-        if (!event.renderTimed) {
-          event.renderTimed = true;
-          engine.later(this, engine.pendingMillis, () -> {
-            event.renderOverdue = true;
-            if (heldEvents.peek() == event) {
-              runEvents();
-            }
-          });
-        }
-        return;
+        // takes in the event's element, so the element may be gone once it shows. The event is decided on that render
+        // when it shows, whatever the load takes, and the events after it go on meanwhile: a load can wait on one of
+        // them. A hold elsewhere on the page keeps no event waiting.
+        heldEvents.poll();
+        awaitingRender.add(event);
+        continue;
       }
       Map<Cell, Long> changed = event.caughtUp ? null : host.mirrors.behind();
       if (changed != null && event.waits++ < CATCH_UPS) {

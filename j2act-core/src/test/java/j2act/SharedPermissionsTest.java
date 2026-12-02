@@ -320,7 +320,13 @@ class SharedPermissionsTest {
       });
       if (REGIONS) {
         return () -> T.page("h", T.div(j2act.internal.regions.Regions.of(() -> T.span("label:" + label.get() + ";")),
-          j2act.internal.regions.Regions.of(() -> gate.allows() ? T.button("act").onClick(e -> GATED.incrementAndGet()) : null)));
+          j2act.internal.regions.Regions.of(() -> gate.allows() ? T.button("act").onClick(e -> GATED.incrementAndGet()) : null),
+          T.button("release").onClick(e -> {
+            CountDownLatch loading = LOADING;
+            if (loading != null) {
+              loading.countDown();
+            }
+          })));
       }
       return () -> T.page("h", T.div(T.span("label:" + label.get() + ";"),
         gate.allows() ? T.button("act").onClick(e -> GATED.incrementAndGet()) : null));
@@ -349,15 +355,15 @@ class SharedPermissionsTest {
   }
 
   /**
-   * A load that does not land within pendingMs: the click waits no longer, since the load could wait on an event
-   * behind it, and runs on what the page shows, as a click that caught up as often as it may does.
+   * A load that waits on a click after the one waiting for it: that click runs meanwhile, so the load lands, and the
+   * first click is decided on what the page then shows.
    */
   @Test
-  void aClickWaitsForAHeldRenderNoLongerThanPendingMs() throws Exception {
+  void aClickWaitingForAHeldRenderLetsTheClicksAfterItRun() throws Exception {
     clickDuringAHeldRender(true, false, true);
   }
 
-  private static void clickDuringAHeldRender(boolean regions, boolean byStore, boolean landsLate) throws Exception {
+  private static void clickDuringAHeldRender(boolean regions, boolean byStore, boolean releasedByALaterClick) throws Exception {
     REGIONS = regions;
     BY_STORE = byStore;
     GATED.set(0);
@@ -379,11 +385,11 @@ class SharedPermissionsTest {
           return held[0];
         }, "the render is held");
         String click = clickWithoutWaiting(alice, "act");
-        if (landsLate) {
-          long from = System.nanoTime();
-          assertTrue(ran(alice, click), "it ran on what the page shows once pendingMs went by");
-          assertTrue(System.nanoTime() - from >= TimeUnit.MILLISECONDS.toNanos(500), "it waited for the render first");
-          assertEquals(1, GATED.get());
+        if (releasedByALaterClick) {
+          String release = clickWithoutWaiting(alice, "release");
+          assertTrue(ran(alice, release), "the later click ran while the first one waited");
+          assertFalse(ran(alice, click), "refused once the render the load held showed: its button is gone");
+          assertEquals(0, GATED.get());
           return;
         }
         Thread.sleep(200);
