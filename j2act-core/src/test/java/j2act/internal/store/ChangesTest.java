@@ -260,6 +260,28 @@ class ChangesTest {
     assertNull(Changes.between(before, shape.snapshot(store), JavaShape.ROW_KEY));
   }
 
+  /**
+   * An object the store holds as one value (withStoreOpaque) is never looked into: another one in its place goes whole,
+   * since the copy has nothing below it to change.
+   */
+  @Test
+  void anOpaqueValueReplacedGoesWhole() {
+    shape.opaque(o -> o instanceof Row);
+    java.util.Map<String, Row> initial = new java.util.LinkedHashMap<>();
+    initial.put("item", new Row(1, "a"));
+    Object store = shape.create(new java.util.LinkedHashMap<>(initial));
+    Object copy = shape.create(new java.util.LinkedHashMap<>(initial));
+    Object before = shape.snapshot(store);
+    shape.<java.util.Map<String, Row>>update(store, d -> d.put("item", new Row(1, "b")));
+    rt.flush();
+    Changes changes = Changes.between(before, shape.snapshot(store), JavaShape.ROW_KEY, shape::opaque);
+    assertNotNull(changes);
+    shape.<java.util.Map<String, Row>>update(copy, d -> changes.applyTo(shape, d, new Changes.Run(shape)));
+    rt.flush();
+    @SuppressWarnings("unchecked") java.util.Map<String, Row> has = (java.util.Map<String, Row>) shape.value(copy);
+    assertEquals("b", has.get("item").getLabel());
+  }
+
   /** A list edited at random, as a room is: what the changes make of a copy is what the store has. */
   @Test
   void changesMakeTheCopyWhatTheStoreHas() {

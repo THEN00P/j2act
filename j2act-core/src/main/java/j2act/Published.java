@@ -272,7 +272,7 @@ final class Published {
       }
       State numbered = now.at(next);
       if (entry.cell instanceof StoreCell) {
-        numbered = withChanges(entry.last, numbered);
+        numbered = withChanges(entry.last, numbered, host.stores()::opaque);
       }
       entry.last = numbered.after(entry.last, host.writing);
       host.lastStates.put(entry.cell, entry.last);
@@ -305,13 +305,13 @@ final class Published {
    * A store's state with what changed since the last one, worked out once here for every reader (ADR 0037): only between
    * two values, neither pending nor failed, and only when changes can tell them apart.
    */
-  private static State withChanges(State last, State now) {
+  private static State withChanges(State last, State now, java.util.function.Predicate<Object> opaque) {
     if (SNAPSHOTS_ONLY || last == null || !last.hasValue || !now.hasValue || last.pending || now.pending || last.error != null
         || now.error != null || last.value == null || now.value == null) {
       return now;
     }
     j2act.internal.store.Changes changes = j2act.internal.store.Changes.between(last.value, now.value,
-      j2act.internal.store.JavaShape.ROW_KEY);
+      j2act.internal.store.JavaShape.ROW_KEY, opaque);
     return changes == null ? now : now.withChanges(changes, last.revision);
   }
 

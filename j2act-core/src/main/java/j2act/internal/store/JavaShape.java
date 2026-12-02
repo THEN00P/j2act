@@ -64,6 +64,11 @@ public final class JavaShape implements StoreShape {
   /** What a host knows a store must not look into, beyond what a class says of itself. */
   private java.util.function.Predicate<Object> opaque = value -> false;
 
+  /** Whether a store holds value as one value, as a test added here says. */
+  public boolean opaque(Object value) {
+    return value != null && opaque.test(value);
+  }
+
   /** Adds a test for objects a store treats as one value: never copied, never read into. */
   public void opaque(java.util.function.Predicate<Object> test) {
     java.util.function.Predicate<Object> before = opaque;

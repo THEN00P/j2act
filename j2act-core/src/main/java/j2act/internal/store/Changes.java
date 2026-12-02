@@ -106,9 +106,17 @@ public final class Changes {
   private static final class Walk {
     final Function<Object, Object> key;
     final Map<Object, Boolean> inside = new IdentityHashMap<>();
+    /** Objects the store holds as one value (withStoreOpaque): never looked into, replaced whole. */
+    final java.util.function.Predicate<Object> opaque;
 
-    Walk(Function<Object, Object> key) {
+    Walk(Function<Object, Object> key, java.util.function.Predicate<Object> opaque) {
       this.key = key;
+      this.opaque = opaque;
+    }
+
+    /** What is not looked into: a plain value, or an object the store holds as one value. */
+    boolean leaf(Object o) {
+      return value(o) || !(o instanceof Copy) && opaque.test(o);
     }
 
     /**
@@ -116,7 +124,7 @@ public final class Changes {
      * copy has its own of. A cycle through it would close on after's object, not the copy's.
      */
     Object whole(Object value) {
-      if (value(value)) {
+      if (leaf(value)) {
         return value;
       }
       Map<Object, Boolean> seen = new IdentityHashMap<>();
@@ -124,7 +132,7 @@ public final class Changes {
       todo.push(value);
       while (!todo.isEmpty()) {
         Object o = todo.pop();
-        if (value(o) || seen.put(o, Boolean.TRUE) != null) {
+        if (leaf(o) || seen.put(o, Boolean.TRUE) != null) {
           continue;
         }
         if (inside.containsKey(o)) {
@@ -151,8 +159,8 @@ public final class Changes {
       return value;
     }
 
-    private static void push(java.util.ArrayDeque<Object> todo, Object o) {
-      if (!value(o)) {
+    private void push(java.util.ArrayDeque<Object> todo, Object o) {
+      if (!leaf(o)) {
         todo.push(o);
       }
     }
@@ -164,12 +172,21 @@ public final class Changes {
    * key pairs a list's elements that are not the same object, as the copy's reconcile pairs them; null pairs nothing.
    */
   public static Changes between(Object before, Object after, Function<Object, Object> key) {
+    return between(before, after, key, o -> false);
+  }
+
+  /**
+   * The same, for a store that holds the objects opaque says as one value (withStoreOpaque): one of them that is
+   * another object goes whole, as the store's copy never has anything below it.
+   */
+  public static Changes between(Object before, Object after, Function<Object, Object> key,
+      java.util.function.Predicate<Object> opaque) {
     if (before == after) {
       return new Changes(new ArrayList<>(0));
     }
     try {
       List<Op> ops = new ArrayList<>();
-      Walk w = new Walk(key);
+      Walk w = new Walk(key, opaque);
       w.inside.put(after, Boolean.TRUE);
       diff(before, after, w, ops);
       return new Changes(ops);
@@ -183,7 +200,7 @@ public final class Changes {
   }
 
   private static void diff(Object before, Object after, Walk w, List<Op> ops) {
-    if (value(before) || value(after)) {
+    if (w.leaf(before) || w.leaf(after)) {
       throw WHOLE;
     }
     if (before instanceof List && after instanceof List) {
@@ -226,7 +243,7 @@ public final class Changes {
         && (was == null || was.getClass() == now.getClass())) {
       return;
     }
-    if (!value(was) && !value(now) && kindOf(was) == kindOf(now) && (layout(was) == layout(now))) {
+    if (!w.leaf(was) && !w.leaf(now) && kindOf(was) == kindOf(now) && (layout(was) == layout(now))) {
       if (w.inside.put(now, Boolean.TRUE) != null) {
         throw CYCLE;
       }
