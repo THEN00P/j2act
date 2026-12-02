@@ -426,6 +426,74 @@ class SharedStoreTest {
     }
   }
 
+  /** Keeps snapshots in memory; once holding, holds each save until its own latch lets it through. */
+  static final class QueuedStorage implements RetainedStateStorage {
+    final java.util.Map<String, String> saved = new java.util.concurrent.ConcurrentHashMap<>();
+    volatile boolean holding;
+    final List<CountDownLatch> entered = List.of(new CountDownLatch(1), new CountDownLatch(1));
+    final List<CountDownLatch> letThrough = List.of(new CountDownLatch(1), new CountDownLatch(1));
+    final AtomicInteger held = new AtomicInteger();
+
+    @Override public java.util.Optional<String> load(String id) {
+      return java.util.Optional.ofNullable(saved.get(id));
+    }
+
+    @Override public void save(String id, String snapshot, java.time.Instant expiresAt) {
+      if (holding) {
+        int n = held.getAndIncrement();
+        if (n < 2) {
+          entered.get(n).countDown();
+          try {
+            letThrough.get(n).await(5, java.util.concurrent.TimeUnit.SECONDS);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        }
+      }
+      saved.put(id, snapshot);
+    }
+
+    @Override public void delete(String id) {
+      saved.remove(id);
+    }
+  }
+
+  /**
+   * A write while a store saves to end, which a checkpoint saves after that save: the store ends after the last save,
+   * so the next start of its key has the write.
+   */
+  @Test
+  void aStoreEndsAfterTheLastSaveQueued() throws Exception {
+    QueuedStorage storage = new QueuedStorage();
+    try (Harness h = new Harness(HandlePage::new, b -> b.withReconnectGrace(java.time.Duration.ofMillis(150))
+      .withCheckpointInterval(java.time.Duration.ofMillis(20))
+      .withRetainedStateStorage(storage))) {
+      Room room = h.engine.sharedStore(Room.class, "q");
+      room.visits.set(1);
+      SharedHub entry = h.engine.shared.values().iterator().next();
+      Harness.eventually(() -> !storage.saved.isEmpty(), "a checkpoint saved it");
+      storage.holding = true;
+      try {
+        assertTrue(storage.entered.get(0).await(5, java.util.concurrent.TimeUnit.SECONDS), "it saves to end");
+        room.visits.set(2);
+        Harness.eventually(() -> {
+          boolean[] queued = new boolean[1];
+          entry.hub.host.hop(() -> queued[0] = room.visits.get() == 2 && !entry.hub.snapshot.dirty);
+          return queued[0];
+        }, "a checkpoint queued a save of the write, after the one it ends with");
+        storage.letThrough.get(0).countDown();
+        assertTrue(storage.entered.get(1).await(5, java.util.concurrent.TimeUnit.SECONDS), "the checkpoint's save runs");
+        // Its own save is done, the checkpoint's is not: a lookup now gets the store as it is.
+        Thread.sleep(100);
+        Room again = h.engine.sharedStore(Room.class, "q");
+        Harness.eventually(() -> again.visits.get() == 2, "the write is there: " + again.visits.get());
+      } finally {
+        storage.letThrough.get(0).countDown();
+        storage.letThrough.get(1).countDown();
+      }
+    }
+  }
+
   /** Keys that are equal find the same retained state, though their entries came in another order. */
   @Test
   void equalKeysRestoreTheSameRetainedState() {

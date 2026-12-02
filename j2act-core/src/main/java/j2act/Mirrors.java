@@ -410,10 +410,12 @@ final class Mirrors implements Published.Reader {
     for (Published.Update update : updates) {
       Mirror mirror = cells.get(update.cell);
       if (mirror != null) {
-        if (update.state.author != host) {
+        long had = mirror.feed().revision();
+        mirror.accept(update.state);
+        // Only a revision it did not have: one said again, as a page that shows again gets, changes nothing here.
+        if (update.state.author != host && mirror.feed().revision() > had) {
           othersApplied++;
         }
-        mirror.accept(update.state);
       }
     }
     runCaughtUp();

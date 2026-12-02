@@ -838,37 +838,50 @@ public final class J2Act implements AutoCloseable {
       hub.snapshot.persisting();
       hub.snapshot.stored = true;
       CompletableFuture<Void> saving = snapshots.persistHub(hub, entry.storageId(), null, "a shared store");
-      // Decided on the hub's lane, where a page subscribes and a write lands: one that came while it saved keeps it.
-      saving.whenComplete((v, e) -> hub.post(() -> {
-        boolean end;
-        boolean stays = false;
-        synchronized (entry) {
-          // Only the latest retirement ends it, as for a browser.
-          end = closing || entry.retired && entry.saved == saved;
-          if (end && !closing && (entry.holders > 0 || hub.host.published().size() > 0 || hub.snapshot.dirty)) {
-            // A page read it, a lookup came, or a retained value changed while it saved: it lives on, and ends when
-            // nothing holds or reads it again, saving anew.
-            end = false;
-            stays = true;
-            entry.retired = false;
-            entry.changes++;
-          }
-          if (end) {
-            entry.ended = true;
-            shared.remove(new SharedId(entry.type, entry.key), entry);
-          }
-        }
-        if (end) {
-          forgetUsers(entry);
-          hub.dispose(null);
-        }
-        saved.complete(null);
-        if (stays) {
-          idleShared(entry);
-        }
-      }));
+      endAfter(entry, saved, saving, closing);
     });
     return saved;
+  }
+
+  /**
+   * Ends a retiring shared store once waited, its save, is done, decided on the hub's lane, where a page subscribes and
+   * a write lands. A save queued after it, as a checkpoint's of a write that came meanwhile, is waited for too: a new
+   * start of the key reads what was saved last. A page that read it, a lookup, or a retained value that changed since
+   * the last save keeps it.
+   */
+  private void endAfter(SharedHub entry, CompletableFuture<Void> saved, CompletableFuture<Void> waited, boolean closing) {
+    Tab hub = entry.hub;
+    waited.whenComplete((v, e) -> hub.post(() -> {
+      if (hub.snapshot.writes != waited && !hub.disposed) {
+        endAfter(entry, saved, hub.snapshot.writes, closing);
+        return;
+      }
+      boolean end;
+      boolean stays = false;
+      synchronized (entry) {
+        // Only the latest retirement ends it, as for a browser.
+        end = closing || entry.retired && entry.saved == saved;
+        if (end && !closing && (entry.holders > 0 || hub.host.published().size() > 0 || hub.snapshot.dirty)) {
+          // It lives on, and ends when nothing holds or reads it again, saving anew.
+          end = false;
+          stays = true;
+          entry.retired = false;
+          entry.changes++;
+        }
+        if (end) {
+          entry.ended = true;
+          shared.remove(new SharedId(entry.type, entry.key), entry);
+        }
+      }
+      if (end) {
+        forgetUsers(entry);
+        hub.dispose(null);
+      }
+      saved.complete(null);
+      if (stays) {
+        idleShared(entry);
+      }
+    }));
   }
 
   /** What components reach with application() (ADR 0027). */

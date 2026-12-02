@@ -250,6 +250,35 @@ class SharedPermissionsTest {
     }
   }
 
+  /**
+   * A state the page already has, said again, as a page that shows again gets its values, is no revision by another:
+   * a button the page's own change removed keeps working until its patch goes (Handlers.eligible).
+   */
+  @Test
+  void aStateSaidAgainIsNoNewRevision() {
+    try (Harness h = new Harness(SwitchPage::new)) {
+      h.load();
+      h.connect();
+      Tab tab = h.engine.liveTab(h.token);
+      Switch sw = h.engine.sharedStore(Switch.class, "s");
+      int from = h.conn.size();
+      sw.version.set(1);
+      h.awaitPatch(from, p -> p.contains("1;"));
+      long[] counts = new long[2];
+      tab.host.hop(() -> {
+        counts[0] = tab.host.mirrors.othersApplied;
+        for (Cell cell : tab.host.mirrors.readCells()) {
+          Published.State state = cell.tab.host.lastState(cell);
+          tab.host.mirrors.apply(cell.tab.host, state.revision,
+            java.util.Collections.singletonList(new Published.Update(cell, state)));
+        }
+        counts[1] = tab.host.mirrors.othersApplied;
+      });
+      assertTrue(counts[0] > 0, "the write was another's");
+      assertEquals(counts[0], counts[1], "the same states again are nothing new");
+    }
+  }
+
   /** A client module's callback waits for the page to catch up as a click does, and runs on what is true now. */
   @Test
   void aClientCallbackWaitsForThePageToCatchUp() throws Exception {
