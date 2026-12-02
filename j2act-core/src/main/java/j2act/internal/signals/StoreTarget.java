@@ -51,6 +51,8 @@ public final class StoreTarget implements Node.Host {
   boolean d;
   /** Projection family, null for plain stores. */
   StoreFamily fam;
+  /** Where this target's earlier backings point at its current one (Stores.moved); null until a write replaced one. */
+  Stores.Moved moved;
   /**
    * StoreOptimistic's guess carriers, one per lane, oldest first: Solid's WeakMap from the target. A carrier's host is
    * its target, so a Java WeakHashMap would keep the target alive through its own value.
@@ -120,6 +122,8 @@ public final class StoreTarget implements Node.Host {
     java.util.function.Function<Object, Object> key;
     /** raw to target for this family: one raw wraps once per family. */
     Map<Object, java.lang.ref.WeakReference<StoreTarget>> mapRefs;
+    /** A backing a write replaced, to where its target's backing is now: Stores.moved, for this family. */
+    Map<Object, Stores.Moved> movedRefs;
     /** The projection computed. */
     Node node;
     /** Targets of the family that carry nodes. */

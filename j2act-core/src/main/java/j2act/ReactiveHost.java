@@ -196,6 +196,13 @@ final class ReactiveHost {
     }
     writing = null;
     sendOutgoing();
+    if (whenSettled != null && !rt.holding()) {
+      List<Runnable> settled = whenSettled;
+      whenSettled = null;
+      for (Runnable body : settled) {
+        runQuietly(body);
+      }
+    }
   }
 
   // ---- other graphs (ADR 0037)
@@ -240,6 +247,24 @@ final class ReactiveHost {
   /** Runs body at the end of this job, after the flush in progress. Lane-only. */
   void later(Runnable body) {
     microtasks.add(body);
+  }
+
+  /** What waits for no write here to be held: run at the end of the first job that ends with none. Lane-only. */
+  private List<Runnable> whenSettled;
+
+  /**
+   * Runs body once no transaction here holds a write, as an action that is still running does: at once when none
+   * does, else at the end of the job that lands the last one. Lane-only.
+   */
+  void whenSettled(Runnable body) {
+    if (!rt.holding()) {
+      body.run();
+      return;
+    }
+    if (whenSettled == null) {
+      whenSettled = new ArrayList<>();
+    }
+    whenSettled.add(body);
   }
 
   /** Like hop, but only if no other task of the lane runs now; false when it did not run. */

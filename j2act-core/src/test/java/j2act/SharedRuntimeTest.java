@@ -446,6 +446,44 @@ class SharedRuntimeTest {
     }
   }
 
+  /** Reads whether the status failed in a click only, outside anything reactive, as a handler deciding what to do. */
+  static final class ChecksHealth extends ComponentTag {
+    static volatile String checked;
+
+    @Override protected View setup() {
+      Health health = useSharedStore(Health.class, "h");
+      return () -> T.button("check").onClick(e -> checked = failed(health.status) ? "failed" : "fine");
+    }
+  }
+
+  static final class TogglesCheck extends LiveComponent {
+    @Override protected View setup() {
+      var shown = createSignal(true);
+      return () -> T.page("t", T.div(shown.get() ? new ChecksHealth() : T.span("hidden;"),
+        T.button("hide").onClick(e -> shown.set(false))));
+    }
+  }
+
+  /**
+   * A handler that read a shared value, with nothing reactive around it, holds it no longer than its job: once the
+   * component holding the store leaves, the store ends.
+   */
+  @Test
+  void aSharedValueReadInAHandlerIsLetGoAfterIt() {
+    ChecksHealth.checked = null;
+    try (Harness h = new Harness(TogglesCheck::new, b -> b.withReconnectGrace(Duration.ofMillis(150)))) {
+      h.load();
+      h.connect();
+      Harness.eventually(() -> h.engine.shared.size() == 1, "the store lives");
+      h.click(Harness.clickOn(h.html, "check"));
+      assertEquals("fine", ChecksHealth.checked);
+      int from = h.conn.size();
+      h.click(Harness.clickOn(h.html, "hide"));
+      h.awaitPatch(from, p -> p.contains("hidden;"));
+      Harness.eventually(() -> h.engine.shared.isEmpty(), "nothing reads or holds it: it ends");
+    }
+  }
+
   // ---- until(...) takes any value but null and false
 
   static final class WaitsForZero extends LiveComponent {

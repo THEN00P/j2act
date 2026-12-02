@@ -2257,6 +2257,7 @@ public final class Tab {
   /**
    * Events in heldEvents and awaitingRender, read off the lane where a message is admitted: they left the lane's queue,
    * and a render a load holds can keep them as long as it takes, so they count toward the bound the lane's queue has.
+   * The one running is not waiting, as the lane's running task is not in its queue.
    */
   private final java.util.concurrent.atomic.AtomicInteger waitingEvents = new java.util.concurrent.atomic.AtomicInteger();
   /** Acknowledgements of events run in this job, sent after its patches. Lane-only. */
@@ -2286,9 +2287,8 @@ public final class Tab {
     }
   }
 
-  /** Lane-only. The intent is done, run or refused: it no longer counts as waiting, and an event gets its ack. */
+  /** Lane-only. The intent is done, run or refused: an event gets its ack. */
   private void finish(HeldEvent event, boolean ok) {
-    waitingEvents.decrementAndGet();
     if (event.ack != null) {
       pendingAcks.add(Json.object("type", "ack", "id", event.ack, "ok", ok));
     }
@@ -2377,6 +2377,9 @@ public final class Tab {
         return;
       }
       heldEvents.poll();
+      // Running now, so no longer waiting: the bound is on what waits (J2Act.admit), and a click while a handler runs
+      // is the one that waits.
+      waitingEvents.decrementAndGet();
       boolean ok;
       try {
         ok = dispatch(event.message);

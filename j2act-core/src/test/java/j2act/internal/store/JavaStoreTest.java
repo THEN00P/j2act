@@ -1,6 +1,7 @@
 package j2act.internal.store;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -762,5 +763,71 @@ class JavaStoreTest {
     IllegalStateException written = assertThrows(IllegalStateException.class,
       () -> shape.<List<Row>>update(shallow, d -> d.set(1, rows.get(0))));
     assertTrue(written.getMessage().contains("row at 1"), written.getMessage());
+  }
+
+  /**
+   * Collects what nothing holds strongly, until ref is cleared: the records of a store's objects that nothing reads
+   * are held weakly, so a store must keep what was written without them.
+   */
+  private static void collect(java.lang.ref.WeakReference<?> ref) {
+    for (int i = 0; i < 50 && ref.get() != null; i++) {
+      System.gc();
+    }
+    assertNull(ref.get(), "the record nothing read was collected");
+  }
+
+  @SuppressWarnings("unchecked")
+  private java.lang.ref.WeakReference<Object> recordAt(Object store, String key) {
+    return new java.lang.ref.WeakReference<>(rt.untrack(() -> ((java.util.Map<String, Object>) store).get(key)));
+  }
+
+  /**
+   * A list put in by one write and changed by another, with the root written in the same one: the change is the
+   * store's, not only its record's, so it stays once nothing reads the list.
+   */
+  @Test
+  void aChangeBelowAKeyStaysOnceNothingReadsIt() {
+    java.util.Map<String, List<String>> initial = new java.util.LinkedHashMap<>();
+    initial.put("a", new ArrayList<>(List.of("x")));
+    Object store = shape.create(initial);
+    shape.<java.util.Map<String, List<String>>>update(store, d -> d.put("c", new ArrayList<>(List.of("old"))));
+    rt.flush();
+    shape.<java.util.Map<String, List<String>>>update(store, d -> {
+      d.get("c").set(0, "new");
+      d.put("a", d.get("a"));
+    });
+    rt.flush();
+
+    collect(recordAt(store, "c"));
+    assertEquals("{a=[x], c=[new]}", String.valueOf(shape.snapshot(store)));
+  }
+
+  /**
+   * One list under two keys is one list, as in Java and in Solid: a write through either key shows under both, while
+   * something reads it and after nothing does.
+   */
+  @Test
+  void oneListUnderTwoKeysShowsAWriteThroughEither() {
+    java.util.Map<String, List<String>> initial = new java.util.LinkedHashMap<>();
+    initial.put("a", new ArrayList<>(List.of("x")));
+    initial.put("b", new ArrayList<>(List.of("y")));
+    Object store = shape.create(initial);
+    shape.<java.util.Map<String, List<String>>>update(store, d -> d.put("c", d.get("b")));
+    rt.flush();
+    shape.<java.util.Map<String, List<String>>>update(store, d -> d.get("c").add("through c"));
+    rt.flush();
+    assertEquals("{a=[x], b=[y, through c], c=[y, through c]}", String.valueOf(shape.snapshot(store)));
+
+    collect(recordAt(store, "b"));
+    assertEquals("{a=[x], b=[y, through c], c=[y, through c]}", String.valueOf(shape.snapshot(store)),
+      "once nothing reads it");
+    shape.<java.util.Map<String, List<String>>>update(store, d -> d.get("b").add("through b"));
+    rt.flush();
+    collect(recordAt(store, "c"));
+    assertEquals("{a=[x], b=[y, through c, through b], c=[y, through c, through b]}",
+      String.valueOf(shape.snapshot(store)));
+    Object snapshot = shape.snapshot(store);
+    assertTrue(((java.util.Map<?, ?>) snapshot).get("b") == ((java.util.Map<?, ?>) snapshot).get("c"),
+      "a snapshot holds it as one list too");
   }
 }

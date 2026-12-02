@@ -642,6 +642,59 @@ class SharedPermissionsTest {
     }
   }
 
+  static volatile CountDownLatch SLOW_STARTED;
+  static volatile CountDownLatch SLOW_RELEASE;
+
+  /** A handler that runs until the test lets it go, and one beside it. */
+  static final class SlowPage extends LiveComponent {
+    @Override protected View setup() {
+      return () -> T.page("h", T.div(
+        T.button("slow").onClick(e -> {
+          SLOW_STARTED.countDown();
+          try {
+            SLOW_RELEASE.await(5, TimeUnit.SECONDS);
+          } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+          }
+        }),
+        T.button("next").onClick(e -> GATED.incrementAndGet())));
+    }
+  }
+
+  /**
+   * The bound is on the events that wait: the one whose handler runs is not one of them, so with room for one, a
+   * click while a handler runs waits for it and runs, as the lane's queue would hold it.
+   */
+  @Test
+  void aClickWhileAHandlerRunsIsTheOneThatWaits() throws Exception {
+    GATED.set(0);
+    SLOW_STARTED = new CountDownLatch(1);
+    SLOW_RELEASE = new CountDownLatch(1);
+    try (Harness h = new Harness(SlowPage::new, b -> b
+      .withMaxQueuedEvents(1)
+      .withIdentity(ex -> ex.cookie("user").map(u -> AuthCtx.of(u, java.util.Collections.emptySet()))
+        .orElse(AuthCtx.anonymous())))) {
+      BrowserStoreTest.Page alice = open(h, "alice");
+      Tab tab = h.engine.liveTab(alice.token);
+      // With room for one, nothing else may be queued when the first click comes: what the page did on connecting ran.
+      Harness.eventually(() -> {
+        tab.host.hop(() -> { });
+        return tab.lane.backlog() == 0;
+      }, "the lane is idle");
+      String slow = clickWithoutWaiting(alice, "slow");
+      assertTrue(SLOW_STARTED.await(5, TimeUnit.SECONDS), "the slow handler runs");
+      assertEquals(0, tab.waitingEvents(), "the click whose handler runs is not waiting");
+      String next = clickWithoutWaiting(alice, "next");
+      SLOW_RELEASE.countDown();
+      assertTrue(ran(alice, slow));
+      assertTrue(ran(alice, next), "the click that came while it ran waited, and ran");
+      assertEquals(1, GATED.get());
+      assertEquals(0, tab.waitingEvents());
+    } finally {
+      SLOW_RELEASE.countDown();
+    }
+  }
+
   private static void clickDuringAHeldRender(boolean regions, boolean byStore, boolean releasedByALaterClick) throws Exception {
     REGIONS = regions;
     BY_STORE = byStore;

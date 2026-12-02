@@ -129,14 +129,25 @@ final class Mirrors implements Published.Reader {
 
   /** Lane-only. This graph's mirror of the value, subscribed on first use. */
   MirrorCell of(ValueCell source) {
-    return mirror(source, first -> MirrorCell.of(host.tab, source, first, () -> host.later(() -> {
-      // The engine lets go of a reader while it runs it in another lane too: only one nobody read since goes.
-      Mirror now = cells.get(source);
-      if (now instanceof MirrorCell && !host.rt.observed(((MirrorCell) now).node)
-          && !((MirrorCell) now).feed().failedObserved()) {
-        release(source);
-      }
-    })));
+    boolean fresh = !cells.containsKey(source);
+    MirrorCell mirror = mirror(source, first -> MirrorCell.of(host.tab, source, first,
+      () -> host.later(() -> releaseIfUnread(source))));
+    if (fresh) {
+      // One that only untracked code read, as a handler's, is never observed, so it hears no last reader leave: it
+      // goes again at the end of the job, as a store's copy does (storeOf).
+      host.later(() -> releaseIfUnread(source));
+    }
+    return mirror;
+  }
+
+  /** Lane-only, at the end of a job. The mirror goes when nothing reads it, nor whether it failed. */
+  private void releaseIfUnread(ValueCell source) {
+    // The engine lets go of a reader while it runs it in another lane too: only one nobody read since goes.
+    Mirror now = cells.get(source);
+    if (now instanceof MirrorCell && !host.rt.observed(((MirrorCell) now).node)
+        && !((MirrorCell) now).feed().failedObserved()) {
+      release(source);
+    }
   }
 
   /** The copies of other graphs' stores here, by their root target, for what reads them. */

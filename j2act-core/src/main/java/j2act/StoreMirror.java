@@ -21,7 +21,9 @@ final class StoreMirror extends StoreCell implements Mirrors.Mirror {
       }
       return null;
     })));
-    Object seed = first != null && first.value != null ? first.value : tab.host.stores().emptyLike(source.view);
+    // A copy of the snapshot, as each reconcile takes (Copying.derive): a store's raw objects are its own.
+    Object seed = first != null && first.value != null ? tab.host.stores().detach(first.value, false)
+      : tab.host.stores().emptyLike(source.view);
     if (first != null) {
       feed.accept(first);
     }
@@ -102,7 +104,10 @@ final class StoreMirror extends StoreCell implements Mirrors.Mirror {
         }
       }
       if (value != null) {
-        // Reconciled, the snapshot is the root's backing from now on.
+        // Reconciled with a copy of the snapshot that shares nothing with it: a reconcile puts the objects it is given
+        // where they go, and the snapshot's may be ones the copy holds elsewhere still, which would tie the two places
+        // (Changes.applyTo). The copy is the root's backing from now on.
+        value = shape.detach(value, false);
         revisions.put(value, now);
       }
       reconciled++;

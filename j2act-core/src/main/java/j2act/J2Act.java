@@ -847,7 +847,7 @@ public final class J2Act implements AutoCloseable {
    * Ends a retiring shared store once waited, its save, is done, decided on the hub's lane, where a page subscribes and
    * a write lands. A save queued after it, as a checkpoint's of a write that came meanwhile, is waited for too: a new
    * start of the key reads what was saved last. A page that read it, a lookup, or a retained value that changed since
-   * the last save keeps it.
+   * the last save keeps it, as does a write still held, which the save could not have: it ends after that lands.
    */
   private void endAfter(SharedHub entry, CompletableFuture<Void> saved, CompletableFuture<Void> waited, boolean closing) {
     Tab hub = entry.hub;
@@ -879,7 +879,9 @@ public final class J2Act implements AutoCloseable {
       }
       saved.complete(null);
       if (stays) {
-        idleShared(entry);
+        // A write held here, as by an action of the store's own that still runs, was not in the save and keeps it:
+        // it tries again once that write landed, not each time nothing read it for a while, saving the same again.
+        hub.host.whenSettled(() -> idleShared(entry));
       }
     }));
   }
@@ -1382,7 +1384,10 @@ public final class J2Act implements AutoCloseable {
 
   /** Rate limit and queue bound for one socket message; sustained overflow closes the socket. */
   private boolean admit(Tab tab, Connection connection) {
-    if (tab.limits.admit(false) && tab.lane.backlog() + tab.waitingEvents() < maxQueuedEvents) {
+    // What waits before this message, read first: the rate limit resolves the tab's user on its first use, which posts
+    // to the lane, and that is no event waiting.
+    int queued = tab.lane.backlog() + tab.waitingEvents();
+    if (tab.limits.admit(false) && queued < maxQueuedEvents) {
       return true;
     }
     stats.rateLimited.incrementAndGet();

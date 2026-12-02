@@ -521,4 +521,50 @@ class ChangesTest {
     @SuppressWarnings("unchecked") List<Row> has = (List<Row>) shape.value(copy);
     assertTrue(labels(has).endsWith(",101:new,"), labels(has));
   }
+
+  /**
+   * A copy lives in a graph of its own, as a page's does, and holds an object at two places only where the store
+   * does: a list the store moved to another key, while a new one took its place, is two lists on the copy too, though
+   * the copy still reads the first under its old key.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void aListMovedToAnotherKeyIsItsOwnOnTheCopy() {
+    Runtime copyRt = new Runtime(Runnable::run, x -> { });
+    JavaShape copyShape = new JavaShape(copyRt);
+    java.util.Map<String, List<String>> initial = new java.util.LinkedHashMap<>();
+    initial.put("a", new ArrayList<>(List.of("x")));
+    Object store = shape.create(initial);
+    Object[] before = {shape.snapshot(store)};
+    Object copy = copyShape.create(copyShape.detach(before[0], false));
+    List<Object> reading = new ArrayList<>();
+    java.util.function.BiConsumer<String, java.util.function.Consumer<java.util.Map<String, List<String>>>> step =
+      (what, write) -> {
+        shape.update(store, write);
+        rt.flush();
+        Object after = shape.snapshot(store);
+        Changes changes = Changes.between(before[0], after, JavaShape.ROW_KEY);
+        assertNotNull(changes, what);
+        copyShape.<java.util.Map<String, List<String>>>update(copy, d -> {
+          Changes.Run run = new Changes.Run(copyShape);
+          changes.applyTo(copyShape, d, run);
+          run.close();
+        });
+        copyRt.flush();
+        assertEquals(String.valueOf(after), String.valueOf(copyShape.snapshot(copy)), what);
+        // What a page reads stays read, so the copy's records live on as a page's do.
+        for (Object key : ((java.util.Map<?, ?>) after).keySet()) {
+          reading.add(copyRt.untrack(() -> ((java.util.Map<Object, Object>) copy).get(key)));
+        }
+        before[0] = after;
+      };
+    step.accept("a list put under b", d -> d.put("b", new ArrayList<>(List.of("y"))));
+    step.accept("b's list moved to c, a new one under b", d -> {
+      List<String> moved = d.get("b");
+      d.put("b", new ArrayList<>(List.of("z")));
+      d.put("c", moved);
+    });
+    step.accept("the moved list changed", d -> d.get("c").add("w"));
+    assertTrue(reading.size() > 0);
+  }
 }

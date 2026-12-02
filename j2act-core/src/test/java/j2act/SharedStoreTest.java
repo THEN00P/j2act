@@ -494,6 +494,76 @@ class SharedStoreTest {
     }
   }
 
+  /** A store that runs an action of its own, as one that saves somewhere when asked: its write is held meanwhile. */
+  @SharedScoped
+  public static class Saver extends Store {
+    static volatile java.util.concurrent.CompletableFuture<Void> gate;
+    final Signal<Integer> visits = createRetained(0);
+    final Signal<Integer> asked = createSignal(0);
+    final Action<Integer, Void> save = Reactive.action((Integer v) -> {
+      visits.set(v);
+      gate.join();
+    });
+
+    public Saver() {
+      createEffect(asked::get, v -> {
+        if (v > 0) {
+          save.run(v);
+        }
+        return null;
+      });
+    }
+  }
+
+  /** Counts its saves, keeping the last of each in memory. */
+  static final class CountingStorage implements RetainedStateStorage {
+    final java.util.Map<String, String> saved = new java.util.concurrent.ConcurrentHashMap<>();
+    final AtomicInteger saves = new AtomicInteger();
+
+    @Override public java.util.Optional<String> load(String id) {
+      return java.util.Optional.ofNullable(saved.get(id));
+    }
+
+    @Override public void save(String id, String snapshot, java.time.Instant expiresAt) {
+      saves.incrementAndGet();
+      saved.put(id, snapshot);
+    }
+
+    @Override public void delete(String id) {
+      saved.remove(id);
+    }
+  }
+
+  /**
+   * A store nothing reads, with a write of its own held by an action still running: it stays until the write lands,
+   * as the write would be lost with it, and saves once more then, not again each time nothing has read it for a while.
+   */
+  @Test
+  void aStoreWithAWriteHeldEndsOnceTheWriteLanded() throws Exception {
+    Saver.gate = new java.util.concurrent.CompletableFuture<>();
+    CountingStorage storage = new CountingStorage();
+    try (Harness h = new Harness(HandlePage::new, b -> b.withReconnectGrace(java.time.Duration.ofMillis(30))
+      .withRetainedStateStorage(storage))) {
+      Saver saver = h.engine.sharedStore(Saver.class, "s");
+      SharedHub entry = h.engine.shared.values().iterator().next();
+      saver.asked.set(7);
+      Harness.eventually(() -> {
+        boolean[] holding = new boolean[1];
+        entry.hub.host.hop(() -> holding[0] = entry.hub.rt.holding());
+        return holding[0];
+      }, "the action holds its write");
+      Thread.sleep(400);
+      assertTrue(h.engine.shared.containsValue(entry), "it lives while its write is held");
+      assertTrue(storage.saves.get() <= 1, "saved " + storage.saves.get() + " times while it waited for the write");
+      Saver.gate.complete(null);
+      Harness.eventually(() -> !h.engine.shared.containsValue(entry), "it ends once the write landed");
+      Saver again = h.engine.sharedStore(Saver.class, "s");
+      Harness.eventually(() -> again.visits.get() == 7, "the write was saved: " + again.visits.get());
+    } finally {
+      Saver.gate.complete(null);
+    }
+  }
+
   /** Keys that are equal find the same retained state, though their entries came in another order. */
   @Test
   void equalKeysRestoreTheSameRetainedState() {

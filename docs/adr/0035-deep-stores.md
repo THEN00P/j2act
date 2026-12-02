@@ -167,6 +167,8 @@ Not yet:
 
 - A draft hands out the store's own collection for a collection field, so a field declared as a class, such as `ArrayList`, says to declare `List`.
 
+One object a store holds at two places, as one list under two keys, is one object, as in Solid and in Java: a write through either shows at both. Solid writes into it in place; the port copies a record on its first write in a batch, so the copy goes into the place its record knows, into its parent's staged copy when the parent was written in the same batch, and the object it replaced points to it (`Stores.Moved`, held weakly by that object), so another place still holding the old one reads the copy, also once nothing keeps the record and it is made again. An adoption is not such a copy: the object it gives up is no longer the store's, as in Solid, where it stops resolving to the record. `JavaStoreTest` writes through each place with the records collected in between.
+
 Solid's own store tests run against the port in `j2act-signals-conformance` with JavaScript objects behind the seam. Every one passes but the listed, and each listed one says what it asserts that the port does not do:
 
 - The prototype overlay, a JavaScript speed-up: the backing's identity, its clone counts and its key counter `kc`. The same files pass with only those assertions removed. Its effect is speed: the port copies a record on its first write in a batch, so 2,000 batches into one 2,000-key record take about 3 s in GraalJS where the test allows 250 ms.

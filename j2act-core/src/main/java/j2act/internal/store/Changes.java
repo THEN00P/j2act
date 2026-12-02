@@ -872,7 +872,11 @@ public final class Changes {
     }
   }
 
-  /** Writes these changes into the draft view of a copy, as its derive does: each place written once. */
+  /**
+   * Writes these changes into the draft view of a copy, as its derive does: each place written once. What goes in
+   * whole, a value put or an element spliced in, goes in as a copy that shares nothing with the snapshot, so the copy
+   * holds an object at two places only where the store does: a copy changed by places would otherwise change both.
+   */
   public void applyTo(JavaShape shape, Object draft, Run run) {
     j2act.internal.signals.StoreTarget root = shape.targetOf(draft);
     apply(shape, root, run);
@@ -905,7 +909,11 @@ public final class Changes {
         if (entry != null) {
           entry.splice(s.at, s.count, s.items.length);
         }
-        shape.rt.storeSplice(target, s.at, s.count, s.items);
+        Object[] items = new Object[s.items.length];
+        for (int i = 0; i < items.length; i++) {
+          items[i] = shape.detach(s.items[i], false);
+        }
+        shape.rt.storeSplice(target, s.at, s.count, items);
       } else if (op instanceof Put) {
         Put p = (Put) op;
         if (p.key instanceof Integer && run != null) {
@@ -917,7 +925,10 @@ public final class Changes {
         if (p.gone) {
           shape.rt.storeDelete(target, p.key);
         } else {
-          shape.rt.storeSet(target, p.key, p.value);
+          // A copy of its own: the snapshot's object may be one the copy holds elsewhere still, as a list moved from
+          // one key to another, and a store's one object is one node, which a change below one place would change at
+          // both (fresh). A map's key or a set's member goes as it is, matched by equals.
+          shape.rt.storeSet(target, p.key, shape.detach(p.value, false));
         }
       } else {
         Into into = (Into) op;
