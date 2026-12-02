@@ -8,6 +8,7 @@ import static j2act.Reactive.loading;
 import static j2act.Reactive.refresh;
 import static j2act.Reactive.resolve;
 import static j2act.Reactive.until;
+import static j2act.Reactive.useSharedStore;
 import static j2act.Reactive.useBrowserStore;
 import static j2act.Reactive.useTab;
 import static j2act.Reactive.useTabStore;
@@ -405,6 +406,43 @@ class SharedRuntimeTest {
     try (Harness h = new Harness(ShowsFailedOutside::new)) {
       String html = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(5), () -> h.load());
       assertTrue(html.contains("waiting;") && html.contains("failed:false;"), html);
+    }
+  }
+
+  @SharedScoped
+  public static class Health extends Store {
+    final Memo<String> status = createMemo((AsyncSupplier<String>) () -> CompletableFuture.completedFuture("ok"))
+      .withStaleOnError();
+  }
+
+  /** Shows only whether the status failed to load, as a warning badge would. */
+  static final class FailedBadge extends ComponentTag {
+    @Override protected View setup() {
+      Health health = useSharedStore(Health.class, "h");
+      return () -> T.span("failed:" + failed(health.status) + ";");
+    }
+  }
+
+  static final class TogglesBadge extends LiveComponent {
+    @Override protected View setup() {
+      var shown = createSignal(true);
+      return () -> T.page("t", T.div(shown.get() ? new FailedBadge() : T.span("hidden;"),
+        T.button("hide").onClick(e -> shown.set(false))));
+    }
+  }
+
+  /** A page that read only whether a shared memo failed lets go of it once that part leaves: the store ends. */
+  @Test
+  void readingOnlyWhetherASharedMemoFailedLetsGoWithTheReader() {
+    try (Harness h = new Harness(TogglesBadge::new, b -> b.withReconnectGrace(Duration.ofMillis(150)))) {
+      h.load();
+      h.connect();
+      assertTrue(h.html.contains("failed:false;"), h.html);
+      Harness.eventually(() -> h.engine.shared.size() == 1, "the store lives");
+      int from = h.conn.size();
+      h.click(Harness.clickOn(h.html, "hide"));
+      h.awaitPatch(from, p -> p.contains("hidden;"));
+      Harness.eventually(() -> h.engine.shared.isEmpty(), "nothing reads or holds it: it ends");
     }
   }
 

@@ -313,6 +313,32 @@ class ChangesTest {
     check.accept("added to in place", d -> d.get("a").add("y"));
   }
 
+  /**
+   * A map or set replaced by another kind, or one sorted another way: the copy, changed by puts, would keep its own
+   * kind and order, so the whole value goes, and asking one of the other's keys fails nothing.
+   */
+  @Test
+  void aMapOrSetOfAnotherKindGoesWhole() {
+    java.util.Map<String, String> withNull = new java.util.LinkedHashMap<>();
+    withNull.put(null, "n");
+    java.util.Map<String, Object> before = new java.util.LinkedHashMap<>();
+    before.put("m", withNull);
+    java.util.Map<String, Object> after = new java.util.LinkedHashMap<>();
+    after.put("m", new java.util.TreeMap<>(java.util.Map.of("k", "v")));
+    Changes map = Changes.between(before, after, JavaShape.ROW_KEY);
+    assertTrue(map != null && map.size() == 1, "the map under m is written whole");
+
+    java.util.TreeSet<String> reverse = new java.util.TreeSet<>(java.util.Comparator.reverseOrder());
+    reverse.add("a");
+    java.util.TreeSet<String> natural = new java.util.TreeSet<>(List.of("a", "b"));
+    assertNull(Changes.between(reverse, natural, JavaShape.ROW_KEY), "another order: the whole set");
+    assertNull(Changes.between(new java.util.HashSet<>(List.of("a")), new java.util.LinkedHashSet<>(List.of("a", "b")),
+      JavaShape.ROW_KEY), "another kind of set: the whole set");
+    java.util.TreeSet<String> more = new java.util.TreeSet<>(java.util.Comparator.reverseOrder());
+    more.addAll(List.of("a", "0"));
+    assertNotNull(Changes.between(reverse, more, JavaShape.ROW_KEY), "the same order, a key at its end: a change");
+  }
+
   public static class Member {
     private long id;
     private String label;

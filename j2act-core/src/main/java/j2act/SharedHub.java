@@ -44,9 +44,10 @@ final class SharedHub {
   }
 
   /**
-   * The id its Retained State is saved under: its class and its key's, and the key as JSON, or, for a key the app's
-   * JSON cannot write, as it prints. With the key's class, keys that write or
-   * print alike, as 1L and "1", are kept apart, as they are on the server.
+   * The id its Retained State is saved under: its class and its key, written so that keys that are equal, which find
+   * the same live store, are written alike: a map's entries and a set's members in an order of their own, whatever
+   * order they came in, a list's in its order, a record's or a bean's fields by name, and a plain value with its class,
+   * so that 1L and "1" are kept apart, as they are on the server.
    */
   String storageId() {
     if (key == Store.APPLICATION) {
@@ -54,11 +55,74 @@ final class SharedHub {
     }
     String written;
     try {
-      written = engine.json.write(key);
+      written = canonical(key, new java.util.IdentityHashMap<>());
     } catch (RuntimeException e) {
-      written = String.valueOf(key);
+      // A key that reaches itself: as the app's JSON writes it, or as it prints.
+      try {
+        written = key.getClass().getName() + ":" + engine.json.write(key);
+      } catch (RuntimeException again) {
+        written = key.getClass().getName() + ":" + key;
+      }
     }
-    return Retained.id("shared:" + type.getName() + ":k:" + key.getClass().getName() + ":" + written);
+    return Retained.id("shared:" + type.getName() + ":k:" + written);
+  }
+
+  private String canonical(Object o, java.util.Map<Object, Boolean> inside) {
+    if (o == null) {
+      return "null";
+    }
+    j2act.internal.store.Kinds.Kind kind = j2act.internal.store.Kinds.of(o);
+    if (kind == j2act.internal.store.Kinds.Kind.VALUE) {
+      return o.getClass().getName() + ":" + plain(o);
+    }
+    if (inside.put(o, Boolean.TRUE) != null) {
+      throw new IllegalStateException("a key that reaches itself");
+    }
+    try {
+      if (o instanceof java.util.List) {
+        StringBuilder out = new StringBuilder("[");
+        for (Object e : (java.util.List<?>) o) {
+          out.append(canonical(e, inside)).append(',');
+        }
+        return out.append(']').toString();
+      }
+      if (o instanceof java.util.Set) {
+        java.util.List<String> members = new java.util.ArrayList<>();
+        for (Object e : (java.util.Set<?>) o) {
+          members.add(canonical(e, inside));
+        }
+        java.util.Collections.sort(members);
+        return "set" + members;
+      }
+      if (o instanceof java.util.Map) {
+        java.util.List<String> entries = new java.util.ArrayList<>();
+        for (java.util.Map.Entry<?, ?> e : ((java.util.Map<?, ?>) o).entrySet()) {
+          entries.add(canonical(e.getKey(), inside) + "=" + canonical(e.getValue(), inside));
+        }
+        java.util.Collections.sort(entries);
+        return "map" + entries;
+      }
+      java.util.Map<String, Object> fields = j2act.internal.store.Kinds.fieldsOf(o);
+      if (fields != null) {
+        StringBuilder out = new StringBuilder(o.getClass().getName()).append('(');
+        for (java.util.Map.Entry<String, Object> f : fields.entrySet()) {
+          out.append(f.getKey()).append('=').append(canonical(f.getValue(), inside)).append(',');
+        }
+        return out.append(')').toString();
+      }
+      return o.getClass().getName() + ":" + plain(o);
+    } finally {
+      inside.remove(o);
+    }
+  }
+
+  /** A value as the app's JSON writes it, or as it prints. */
+  private String plain(Object o) {
+    try {
+      return engine.json.write(o);
+    } catch (RuntimeException e) {
+      return String.valueOf(o);
+    }
   }
 
   /** For logs and errors: the class and the key's type, never the key itself, which may say who it is for. */

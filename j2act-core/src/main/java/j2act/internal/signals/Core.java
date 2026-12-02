@@ -1165,6 +1165,19 @@ final class Core {
     }
   }
 
+  /** Not Solid's: what an update's fn gets now, as updateSignal and setMemo would give it. */
+  Object updateInput(Node el) {
+    if (el.fn != null) {
+      Scheduler q = s();
+      boolean held = (el.config & CONFIG_HELD) != 0 && (el.flags & REACTIVE_MANUAL_WRITE) == 0
+        && q.txOf(el) != q.flushTransaction;
+      if (held) {
+        return el.value;
+      }
+    }
+    return el.pendingValue == NOT_PENDING ? el.value : el.pendingValue;
+  }
+
   /** Solid's setMemo: a write to a writable derived signal. */
   Object setMemo(Node el, Object v, UnaryOperator<Object> fn) {
     Scheduler q = s();

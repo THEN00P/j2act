@@ -14,6 +14,7 @@ final class MirrorCell extends ValueCell implements Mirrors.Mirror {
   static MirrorCell of(Tab tab, ValueCell source, Published.State first, Runnable unobserved) {
     ReactiveHost from = source.tab.host;
     Feed feed = new Feed(tab.host, () -> from.job(() -> Tracking.in(source.tab, null, () -> from.rt.refresh(source.node))));
+    feed.unobserved = unobserved;
     if (first != null) {
       feed.accept(first);
     }

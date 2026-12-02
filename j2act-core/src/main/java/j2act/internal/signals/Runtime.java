@@ -498,6 +498,14 @@ public final class Runtime {
     return core.signal(value, options);
   }
 
+  /** The same, running unobserved when the last thing reading it stops. */
+  public Node signalNode(Object value, boolean ownedWrite, Runnable unobserved) {
+    Core.NodeOptions options = new Core.NodeOptions();
+    options.ownedWrite = ownedWrite;
+    options.unobserved = unobserved;
+    return core.signal(value, options);
+  }
+
   public Node memoNode(Node.Compute compute) {
     return memoNode(compute, null);
   }
@@ -536,6 +544,11 @@ public final class Runtime {
 
   public Object update(Node node, UnaryOperator<Object> fn) {
     return node.fn != null ? core.setMemo(node, null, fn) : core.updateSignal(node, fn);
+  }
+
+  /** What update(node, fn) gives fn now: the staged value if there is one, as Solid's setter gives it. */
+  public Object updateInput(Node node) {
+    return core.updateInput(node);
   }
 
   public Object guess(Node node, UnaryOperator<Object> fn) {

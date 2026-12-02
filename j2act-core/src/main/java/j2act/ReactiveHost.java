@@ -348,7 +348,8 @@ final class ReactiveHost {
   Throwable applyHere(ReactiveHost from, List<Runnable> writes) {
     Tab owner = tab;
     if (owner == null || owner.disposed) {
-      return null;
+      // The store ended before the writes reached it: they are lost, and an action that sent them fails.
+      return ended();
     }
     writing = from;
     Throwable[] failed = new Throwable[1];
@@ -362,6 +363,11 @@ final class ReactiveHost {
       return null;
     });
     return failed[0];
+  }
+
+  /** What a write to a graph that ended fails with. */
+  static IllegalStateException ended() {
+    return new IllegalStateException("the shared store ended before this write reached it, so it was not written");
   }
 
   /**

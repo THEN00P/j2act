@@ -1028,6 +1028,20 @@ final class Scope {
     }
     pageHasHtml = what;
     pageHasStamp = stamp;
+    pageHasOthers = tab.host.mirrors.othersApplied;
+  }
+
+  /** Mirrors.othersApplied when the page last had this scope's render. Lane-only. */
+  long pageHasOthers;
+
+  /**
+   * Whether the handler is one the latest render of this scope stopped using, while another graph's revision was
+   * applied since the page had this scope. The page may not have the patch yet, as when its socket is full (ADR 0032),
+   * and still sends it; a page's own changes keep such a handler working until the patch goes, but one another graph's
+   * write may have removed, as a revoked button, is decided on the latest render (ADR 0037).
+   */
+  boolean droppedSinceOthers(String handlerId) {
+    return tab.host.mirrors.othersApplied != pageHasOthers && droppedHandlers.contains(handlerId);
   }
 
   /** The user changed, so what the last render stopped using goes now, though the patch saying so may have to wait. */

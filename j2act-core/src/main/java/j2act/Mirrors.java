@@ -132,7 +132,8 @@ final class Mirrors implements Published.Reader {
     return mirror(source, first -> MirrorCell.of(host.tab, source, first, () -> host.later(() -> {
       // The engine lets go of a reader while it runs it in another lane too: only one nobody read since goes.
       Mirror now = cells.get(source);
-      if (now instanceof MirrorCell && !host.rt.observed(((MirrorCell) now).node)) {
+      if (now instanceof MirrorCell && !host.rt.observed(((MirrorCell) now).node)
+          && !((MirrorCell) now).feed().failedObserved()) {
         release(source);
       }
     })));
@@ -399,10 +400,19 @@ final class Mirrors implements Published.Reader {
     host.rt.recordingWrites(unrendered, () -> applyEach(updates));
   }
 
+  /**
+   * How many revisions by another graph this one applied, counting on: a part of the page that changed since what the
+   * page has of it may have changed by one, as a revocation, which the page decides on before it hears of it. Lane-only.
+   */
+  long othersApplied;
+
   private void applyEach(List<Published.Update> updates) {
     for (Published.Update update : updates) {
       Mirror mirror = cells.get(update.cell);
       if (mirror != null) {
+        if (update.state.author != host) {
+          othersApplied++;
+        }
         mirror.accept(update.state);
       }
     }

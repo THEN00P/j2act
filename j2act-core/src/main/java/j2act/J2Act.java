@@ -634,13 +634,17 @@ public final class J2Act implements AutoCloseable {
     SharedHub entry = joinShared(type, key == null ? Store.APPLICATION : key);
     Scope scope = Tracking.scope() != null ? Tracking.scope() : Scope.settingUp();
     Runnable release = () -> releaseShared(entry);
-    boolean held;
-    if (scope != null && !scope.disposed && scope.tab == tab) {
-      held = scope.holdOnce(entry, release);
-    } else {
-      held = tab.holdOnce(entry, release);
-    }
-    if (!held) {
+    boolean[] held = new boolean[1];
+    // On the tab's lane, where a scope is disposed: from async code on another thread, a scope that left meanwhile
+    // runs its releases before this could add one, so the tab holds it instead.
+    tab.host.hop(() -> {
+      if (scope != null && !scope.disposed && scope.tab == tab) {
+        held[0] = scope.holdOnce(entry, release);
+      } else {
+        held[0] = tab.holdOnce(entry, release);
+      }
+    });
+    if (!held[0]) {
       // It holds the store already: the lookup's count goes again.
       releaseShared(entry);
     }
@@ -834,11 +838,21 @@ public final class J2Act implements AutoCloseable {
       hub.snapshot.persisting();
       hub.snapshot.stored = true;
       CompletableFuture<Void> saving = snapshots.persistHub(hub, entry.storageId(), null, "a shared store");
-      saving.whenComplete((v, e) -> {
+      // Decided on the hub's lane, where a page subscribes and a write lands: one that came while it saved keeps it.
+      saving.whenComplete((v, e) -> hub.post(() -> {
         boolean end;
+        boolean stays = false;
         synchronized (entry) {
           // Only the latest retirement ends it, as for a browser.
           end = closing || entry.retired && entry.saved == saved;
+          if (end && !closing && (entry.holders > 0 || hub.host.published().size() > 0 || hub.snapshot.dirty)) {
+            // A page read it, a lookup came, or a retained value changed while it saved: it lives on, and ends when
+            // nothing holds or reads it again, saving anew.
+            end = false;
+            stays = true;
+            entry.retired = false;
+            entry.changes++;
+          }
           if (end) {
             entry.ended = true;
             shared.remove(new SharedId(entry.type, entry.key), entry);
@@ -846,10 +860,13 @@ public final class J2Act implements AutoCloseable {
         }
         if (end) {
           forgetUsers(entry);
-          hub.post(() -> hub.dispose(null));
+          hub.dispose(null);
         }
         saved.complete(null);
-      });
+        if (stays) {
+          idleShared(entry);
+        }
+      }));
     });
     return saved;
   }
@@ -1266,8 +1283,8 @@ public final class J2Act implements AutoCloseable {
       String ack = message.get("id");
       tab.post(() -> tab.event(message, ack));
     } else if ("callback".equals(type)) {
-      // A client callback into Java: same identity re-check and stale-id rejection as events.
-      tab.post(() -> tab.dispatch(message));
+      // A client callback into Java: the same catch-up, identity re-check and stale-id rejection as events (ADR 0037).
+      tab.post(() -> tab.callback(message));
     } else if ("callResult".equals(type)) {
       tab.post(() -> tab.clients.onResult(message));
     } else if ("clientError".equals(type)) {

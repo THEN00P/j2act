@@ -237,12 +237,40 @@ public final class Changes {
     if (before instanceof List && after instanceof List) {
       diffList((List<?>) before, (List<?>) after, w, ops);
     } else if (before instanceof Map && after instanceof Map) {
-      diffMap((Map<?, ?>) before, (Map<?, ?>) after, w, ops);
+      sameKind(before, after);
+      try {
+        diffMap((Map<?, ?>) before, (Map<?, ?>) after, w, ops);
+      } catch (ClassCastException | NullPointerException e) {
+        // A key one of them cannot hold, as a sorted map asked of a null key.
+        throw WHOLE;
+      }
     } else if (before instanceof Set && after instanceof Set) {
-      diffSet((Set<?>) before, (Set<?>) after, w, ops);
+      sameKind(before, after);
+      try {
+        diffSet((Set<?>) before, (Set<?>) after, w, ops);
+      } catch (ClassCastException | NullPointerException e) {
+        throw WHOLE;
+      }
     } else if (sameClass(before, after)) {
       diffFields(before, after, w, ops);
     } else {
+      throw WHOLE;
+    }
+  }
+
+  /**
+   * A map or set that is another kind of map or set, or sorted another way, goes whole: a copy changed by puts keeps
+   * the kind and the order it has, and asking one of them of the other's keys can fail.
+   */
+  private static void sameKind(Object before, Object after) {
+    if (before.getClass() != after.getClass()) {
+      throw WHOLE;
+    }
+    java.util.Comparator<?> was = before instanceof java.util.SortedMap ? ((java.util.SortedMap<?, ?>) before).comparator()
+      : before instanceof java.util.SortedSet ? ((java.util.SortedSet<?>) before).comparator() : null;
+    java.util.Comparator<?> now = after instanceof java.util.SortedMap ? ((java.util.SortedMap<?, ?>) after).comparator()
+      : after instanceof java.util.SortedSet ? ((java.util.SortedSet<?>) after).comparator() : null;
+    if (!Objects.equals(was, now)) {
       throw WHOLE;
     }
   }

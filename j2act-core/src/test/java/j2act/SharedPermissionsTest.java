@@ -184,6 +184,202 @@ class SharedPermissionsTest {
     return chat.messages.get().stream().map(Message::getId).collect(Collectors.toList());
   }
 
+  @SharedScoped
+  public static class Switch extends Store {
+    final Signal<Boolean> on = createSignal(true);
+    final Signal<Integer> version = createSignal(0);
+  }
+
+  static final java.util.concurrent.atomic.AtomicInteger SWITCHED = new java.util.concurrent.atomic.AtomicInteger();
+  static final java.util.concurrent.atomic.AtomicInteger SAW_OFF = new java.util.concurrent.atomic.AtomicInteger();
+
+  /** A button shown while the switch is on, under a large text, so a patch can fill what the client may be behind by. */
+  static final class SwitchPage extends LiveComponent {
+    @Override protected View setup() {
+      Switch sw = useSharedStore(Switch.class, "s");
+      return () -> T.page("s", T.span(sw.version.get() + ";" + "x".repeat(40_000)),
+        sw.on.get() ? T.button("act").onClick(e -> SWITCHED.incrementAndGet()) : T.span("off"));
+    }
+  }
+
+  private static long lastNumber(Harness.FakeConnection conn) {
+    long last = 0;
+    for (java.util.Map<String, String> m : conn.since(0, x -> x.get("n") != null)) {
+      last = Math.max(last, Long.parseLong(m.get("n")));
+    }
+    return last;
+  }
+
+  /** Runs on the tab's lane and waits for it: what was posted before has run. */
+  private static void drain(Tab tab) {
+    java.util.concurrent.CompletableFuture<Void> lane = new java.util.concurrent.CompletableFuture<>();
+    tab.post(() -> lane.complete(null));
+    lane.join();
+  }
+
+  /**
+   * A revocation the page rendered while its socket was full, so the patch removing the button waits for room: a click
+   * on that button is refused, the latest render deciding, though a page's own change keeps a button working until its
+   * patch goes (ADR 0032).
+   */
+  @Test
+  void aButtonAnotherRevokedIsRefusedThoughItsPatchWaitsForRoom() {
+    SWITCHED.set(0);
+    try (Harness h = new Harness(SwitchPage::new, b -> b.withMaxUnacknowledged(1000))) {
+      h.load();
+      h.connect();
+      h.engine.onMessage(h.conn, "{\"type\":\"seen\",\"n\":" + lastNumber(h.conn) + "}");
+      Tab tab = h.engine.liveTab(h.token);
+      Harness.eventually(() -> tab.unacknowledged() == 0, "everything so far is acknowledged");
+      String button = Harness.clickOn(h.html, "act");
+      Switch sw = h.engine.sharedStore(Switch.class, "s");
+      int from = h.conn.size();
+      sw.version.set(1);
+      h.awaitPatch(from, p -> p.contains("1;"));
+      sw.on.set(false);
+      Harness.eventually(() -> {
+        boolean[] caught = new boolean[1];
+        tab.host.hop(() -> caught[0] = tab.host.mirrors.behind() == null && tab.host.mirrors.othersApplied >= 2);
+        return caught[0];
+      }, "the page has the revocation");
+      drain(tab);
+      assertEquals(0, h.conn.since(from, m -> "patch".equals(m.get("type")) && m.get("html").contains("off")).size(),
+        "the patch waits for room");
+      h.click(button);
+      assertEquals(0, SWITCHED.get(), "the latest render has no such button");
+    }
+  }
+
+  /** A client module's callback waits for the page to catch up as a click does, and runs on what is true now. */
+  @Test
+  void aClientCallbackWaitsForThePageToCatchUp() throws Exception {
+    SWITCHED.set(0);
+    SAW_OFF.set(0);
+    try (Harness h = new Harness(CallbackPage::new)) {
+      h.load();
+      h.connect();
+      String fn = Harness.find(h.html, "&quot;\\$fn&quot;:&quot;([^&]+)&quot;");
+      Tab tab = h.engine.liveTab(h.token);
+      Switch sw = h.engine.sharedStore(Switch.class, "s");
+      CountDownLatch release = new CountDownLatch(1);
+      CountDownLatch blocked = new CountDownLatch(1);
+      tab.post(() -> {
+        blocked.countDown();
+        try {
+          release.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      });
+      assertTrue(blocked.await(5, TimeUnit.SECONDS));
+      h.send("type", "callback", "handler", fn, "args", "[1]");
+      sw.on.set(false);
+      Harness.eventually(() -> !sw.on.get(), "the store has it");
+      published(h);
+      release.countDown();
+      Harness.eventually(() -> SWITCHED.get() + SAW_OFF.get() == 1, "the callback ran");
+      assertEquals(1, SAW_OFF.get(), "it ran on what the store has");
+    }
+  }
+
+  static final class CallbackPage extends LiveComponent {
+    @Override protected View setup() {
+      Switch sw = useSharedStore(Switch.class, "s");
+      var meter = Reactive.createClient(ClientTest.Meter.class);
+      var export = Reactive.createUpload();
+      return () -> T.page("cb", T.div().withId("meter").withClient(meter.mount("v", v -> {
+        if (sw.on.get()) {
+          SWITCHED.incrementAndGet();
+        } else {
+          SAW_OFF.incrementAndGet();
+        }
+      }, T.span("legend"), export)), T.span(sw.on.get() ? "on" : "off"));
+    }
+  }
+
+  @SharedScoped
+  public static class Ratio extends Store {
+    final Signal<Integer> n = createSignal(0);
+    final Stored<List<String>> words = createStore(new ArrayList<>());
+  }
+
+  static final class RatioPage extends LiveComponent {
+    @Override protected View setup() {
+      Ratio r = useSharedStore(Ratio.class, "r");
+      return () -> T.page("r", T.span("n:" + r.n.get() + ";words:" + String.join(",", r.words.get()) + ";"),
+        T.button("go").onClick(e -> {
+          r.n.set(10);
+          r.n.update(x -> 1000 / x);
+          r.words.set(new ArrayList<>(List.of("a")));
+          r.words.update(list -> list.set(0, list.get(0) + "b"));
+        }));
+    }
+  }
+
+  /**
+   * The check that runs a shared value's update twice gives it what the update itself gets: what the same handler
+   * wrote before it, not what was there before the handler.
+   */
+  @Test
+  void anUpdateAfterAWriteRunsTwiceOnWhatItGets() {
+    try (Harness h = new Harness(RatioPage::new)) {
+      h.load();
+      h.connect();
+      int from = h.conn.size();
+      h.click(Harness.clickOn(h.html, "go"));
+      h.awaitPatch(from, p -> p.contains("n:100;words:ab;"));
+    }
+  }
+
+  static final java.util.concurrent.atomic.AtomicInteger FAIL_IDENTITY = new java.util.concurrent.atomic.AtomicInteger();
+
+  /**
+   * An event that fails before its handler runs, as when the identity provider throws, is refused, and the events
+   * queued behind it still run.
+   */
+  @Test
+  void anEventFailingBeforeItsHandlerLetsTheOnesBehindItRun() throws Exception {
+    SWITCHED.set(0);
+    FAIL_IDENTITY.set(0);
+    try (Harness h = new Harness(SwitchPage::new, b -> b.withIdentity(ex -> {
+      if (FAIL_IDENTITY.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+        throw new IllegalStateException("identity provider down");
+      }
+      return AuthCtx.of("alice", java.util.Collections.emptySet());
+    }))) {
+      h.load();
+      h.connect();
+      Tab tab = h.engine.liveTab(h.token);
+      Switch sw = h.engine.sharedStore(Switch.class, "s");
+      String button = Harness.clickOn(h.html, "act");
+      CountDownLatch release = new CountDownLatch(1);
+      CountDownLatch blocked = new CountDownLatch(1);
+      tab.post(() -> {
+        blocked.countDown();
+        try {
+          release.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      });
+      assertTrue(blocked.await(5, TimeUnit.SECONDS));
+      int from = h.conn.size();
+      h.send("type", "event", "id", "e1", "handler", button, "value", "");
+      h.send("type", "event", "id", "e2", "handler", button, "value", "");
+      // The page is behind when they come, so they queue behind the first one's catching up.
+      sw.version.set(1);
+      Harness.eventually(() -> sw.version.get() == 1, "the store has it");
+      published(h);
+      FAIL_IDENTITY.set(1);
+      release.countDown();
+      java.util.Map<String, String> first = h.conn.await(from, m -> "ack".equals(m.get("type")) && "e1".equals(m.get("id")));
+      java.util.Map<String, String> second = h.conn.await(from, m -> "ack".equals(m.get("type")) && "e2".equals(m.get("id")));
+      assertEquals("false", first.get("ok"), "the first one failed");
+      assertEquals("true", second.get("ok"), "the second one ran");
+      assertEquals(1, SWITCHED.get());
+    }
+  }
+
   @Test
   void aClickFromBeforeARevocationTheStoreHasIsRefused() throws Exception {
     try (Harness h = BrowserStoreTest.harness(ChatPage::new)) {

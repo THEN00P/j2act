@@ -374,7 +374,8 @@ class ValueCell extends Cell {
     if (runsTwice()) {
       // Once on what another server would have, the value as JSON read back, as a server retrying the write would run
       // it again; a value that cannot make that trip is the wire check's to report.
-      Object copy = Wire.copy(this, rt.untrack(() -> committed()), tab.engine);
+      // The value the update itself gets: what this job or action wrote before it, if anything.
+      Object copy = Wire.copy(this, rt.untrack(() -> rt.updateInput(node)), tab.engine);
       if (copy != Wire.NO_COPY) {
         fn.apply(copy);
       }

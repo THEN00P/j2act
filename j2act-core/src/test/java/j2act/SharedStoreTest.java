@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
@@ -312,6 +313,134 @@ class SharedStoreTest {
         System.gc();
         return entry.get() == null;
       }, "nothing keeps the store that ended, while the tab goes on");
+    }
+  }
+
+  static CountDownLatch saveGate = new CountDownLatch(0);
+  static java.util.concurrent.CompletableFuture<String> saveResult = new java.util.concurrent.CompletableFuture<>();
+
+  /** A room's visits, with an action that sets them once let through. */
+  static final class SavingView extends LiveComponent {
+    @Override protected View setup() {
+      Room room = useSharedStore(Room.class, "f");
+      var save = Reactive.action(() -> {
+        saveGate.await(5, java.util.concurrent.TimeUnit.SECONDS);
+        room.visits.set(42);
+        return "saved";
+      });
+      return () -> T.div(T.span("visits:" + room.visits.get() + ";"),
+        T.button("save").onClick(e -> save.run(null).whenComplete((v, error) -> saveResult.complete(
+          error == null ? v : "failed"))));
+    }
+  }
+
+  static final class SavingPage extends LiveComponent {
+    @Override protected View setup() {
+      var shown = createSignal(true);
+      return () -> T.page("s", T.div(shown.get() ? new SavingView() : T.span("away;"),
+        T.button("leave").onClick(e -> shown.set(false))));
+    }
+  }
+
+  /** An action whose write reaches a store that ended meanwhile fails: the write is lost, and it says so. */
+  @Test
+  void anActionWhoseStoreEndedBeforeItsWriteFails() throws Exception {
+    saveGate = new CountDownLatch(1);
+    saveResult = new java.util.concurrent.CompletableFuture<>();
+    try (Harness h = BrowserStoreTest.harness(SavingPage::new)) {
+      BrowserStoreTest.Page alice = new BrowserStoreTest.Page(h.engine, "/", BrowserStoreTest.withCookieAs(null, "alice"))
+        .connect();
+      assertTrue(alice.html.contains("visits:0;"), alice.html);
+      alice.click("save");
+      int from = alice.conn.size();
+      alice.click("leave");
+      alice.awaitPatch(from, "away;");
+      Harness.eventually(() -> h.engine.shared.isEmpty(), "the room ended");
+      saveGate.countDown();
+      assertEquals("failed", saveResult.get(5, java.util.concurrent.TimeUnit.SECONDS));
+    } finally {
+      saveGate.countDown();
+    }
+  }
+
+  /** Keeps snapshots in memory, and holds a save until let through. */
+  static final class HeldStorage implements RetainedStateStorage {
+    final java.util.Map<String, String> saved = new java.util.concurrent.ConcurrentHashMap<>();
+    final CountDownLatch saving = new CountDownLatch(1);
+    final CountDownLatch letThrough = new CountDownLatch(1);
+
+    @Override public java.util.Optional<String> load(String id) {
+      return java.util.Optional.ofNullable(saved.get(id));
+    }
+
+    @Override public void save(String id, String snapshot, java.time.Instant expiresAt) {
+      saving.countDown();
+      try {
+        letThrough.await(5, java.util.concurrent.TimeUnit.SECONDS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      saved.put(id, snapshot);
+    }
+
+    @Override public void delete(String id) {
+      saved.remove(id);
+    }
+  }
+
+  static volatile Room handle;
+
+  /** Reads a room it got from elsewhere, holding nothing. */
+  static final class HandlePage extends LiveComponent {
+    @Override protected View setup() {
+      return () -> T.page("hp", T.span("msgs:" + String.join(",", handle.messages.get()) + ";"));
+    }
+  }
+
+  /** A page that starts reading a store while it saves to end keeps it: it does not end under the page. */
+  @Test
+  void aStoreReadWhileItSavesToEndLivesOn() throws Exception {
+    HeldStorage storage = new HeldStorage();
+    try (Harness h = new Harness(HandlePage::new, b -> b.withReconnectGrace(java.time.Duration.ofMillis(150))
+      .withRetainedStateStorage(storage))) {
+      handle = h.engine.sharedStore(Room.class, "z");
+      handle.visits.set(1);
+      SharedHub entry = h.engine.shared.values().iterator().next();
+      try {
+        assertTrue(storage.saving.await(5, java.util.concurrent.TimeUnit.SECONDS), "nothing holds it: it saves to end");
+        h.load();
+        h.connect();
+        assertTrue(h.html.contains("msgs:;"), h.html);
+        Harness.eventually(() -> {
+          int[] n = new int[1];
+          entry.hub.host.hop(() -> n[0] = entry.hub.host.published().size());
+          return n[0] > 0;
+        }, "the page reads it");
+      } finally {
+        storage.letThrough.countDown();
+      }
+      int from = h.conn.size();
+      handle.post("still here");
+      h.awaitPatch(from, p -> p.contains("msgs:still here;"));
+      assertTrue(!entry.ended && h.engine.shared.containsValue(entry), "it lives on");
+    }
+  }
+
+  /** Keys that are equal find the same retained state, though their entries came in another order. */
+  @Test
+  void equalKeysRestoreTheSameRetainedState() {
+    try (Harness h = BrowserStoreTest.harness(RoomPage::new)) {
+      java.util.Map<String, Object> first = new java.util.LinkedHashMap<>();
+      first.put("team", "red");
+      first.put("tags", new java.util.LinkedHashSet<>(List.of("x", "y")));
+      java.util.Map<String, Object> second = new java.util.LinkedHashMap<>();
+      second.put("tags", new java.util.LinkedHashSet<>(List.of("y", "x")));
+      second.put("team", "red");
+      assertEquals(first, second);
+      h.engine.sharedStore(Room.class, first).visits.set(42);
+      Harness.eventually(() -> h.engine.shared.isEmpty(), "the room ended, saving its visits");
+      Room again = h.engine.sharedStore(Room.class, second);
+      Harness.eventually(() -> again.visits.get() == 42, "the equal key has them back: " + again.visits.get());
     }
   }
 

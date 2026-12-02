@@ -163,9 +163,10 @@ public final class Action<V, R> {
     void queueTo(Tab target, Runnable write) {
       synchronized (outgoing) {
         outgoing.computeIfAbsent(target.host, h -> new java.util.ArrayList<>()).add(() -> {
-          if (!target.disposed) {
-            write.run();
+          if (target.disposed) {
+            throw ReactiveHost.ended();
           }
+          write.run();
         });
       }
     }

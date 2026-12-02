@@ -2268,6 +2268,11 @@ public final class Tab {
    * when the event came and rendered it, then its handler runs if its element still renders, and the event is
    * refused if it does not, as a click on a button that is gone. Events after it wait in order.
    */
+  /** Lane-only. A client module's callback into Java: it waits and is decided as a click is, and has no ack. */
+  void callback(Map<String, String> message) {
+    event(message, null);
+  }
+
   void event(Map<String, String> message, String ack) {
     waitingEvents.incrementAndGet();
     heldEvents.add(new HeldEvent(message, ack));
@@ -2360,8 +2365,17 @@ public final class Tab {
       }
       heldEvents.poll();
       waitingEvents.decrementAndGet();
-      boolean ok = dispatch(event.message);
-      pendingAcks.add(Json.object("type", "ack", "id", event.ack, "ok", ok));
+      boolean ok;
+      try {
+        ok = dispatch(event.message);
+      } catch (RuntimeException e) {
+        // Failing outside the handler, as the identity provider can: this event is refused, the ones after it go on.
+        engine.log(System.Logger.Level.WARNING, "event failed before its handler ran", e);
+        ok = false;
+      }
+      if (event.ack != null) {
+        pendingAcks.add(Json.object("type", "ack", "id", event.ack, "ok", ok));
+      }
       if (!heldEvents.isEmpty()) {
         // The next one in a job of its own, after this one's renders: a handler this one removed is gone for it.
         post(this::runEvents);
@@ -2378,7 +2392,7 @@ public final class Tab {
     recheckIdentity();
     String handlerId = message.get("handler");
     Handlers.Entry entry = handlerId == null ? null : handlers.get(handlerId);
-    if (entry == null || entry.scope.disposed) {
+    if (entry == null || entry.scope.disposed || entry.scope.droppedSinceOthers(handlerId)) {
       engine.stats.rejectedEvents.incrementAndGet();
       return false;
     }

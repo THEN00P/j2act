@@ -206,6 +206,19 @@ public final class Kinds {
     return INFO.get(type).rec;
   }
 
+  /** A bean's or a record's fields by name, in their order, as a store reads them; null for anything else. */
+  public static Map<String, Object> fieldsOf(Object o) {
+    Layout l = o == null ? null : layout(o.getClass());
+    if (l == null) {
+      return null;
+    }
+    Map<String, Object> out = new LinkedHashMap<>();
+    for (int i = 0; i < l.fields.length; i++) {
+      out.put(l.names[i], read(l.fields[i], o));
+    }
+    return out;
+  }
+
   /** A bean's or a record's layout, null for anything else. */
   static Layout layout(Class<?> type) {
     return INFO.get(type).layout;

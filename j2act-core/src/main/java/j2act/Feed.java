@@ -150,9 +150,21 @@ final class Feed {
     rt.write(failedVersion(), ++versions);
   }
 
+  /**
+   * What runs when the last reader of whether it failed stops, as when the value's last reader stops: a page may read
+   * only that, failed(memo), and the mirror goes when nothing reads either. Lane-only.
+   */
+  Runnable unobserved;
+
+  /** Lane-only. Whether anything reads whether it failed. */
+  boolean failedObserved() {
+    return failedVersion != null && rt.observed(failedVersion);
+  }
+
   private Node failedVersion() {
     if (failedVersion == null) {
-      failedVersion = rt.signalNode(0L, true);
+      Runnable then = unobserved;
+      failedVersion = then == null ? rt.signalNode(0L, true) : rt.signalNode(0L, true, then);
     }
     return failedVersion;
   }
