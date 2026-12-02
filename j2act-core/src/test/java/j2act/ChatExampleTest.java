@@ -100,22 +100,37 @@ class ChatExampleTest {
       ChatUser user = useSharedStore(ChatUser.class, auth().name());
       Chat chat = useSharedStore(Chat.class, "myChat");
       var draft = createSignal("");
-      return () -> T.page("chat", T.div(
-        ChatHelper.isOwner(chat, user) ? T.button("Delete Chat").onClick(e -> chat.delete()) : null,
-        T.div(KeyedListTest.keyed(chat.messages.get(), Message::getId, message -> T.div(
-          T.span(message.getText()),
-          message.getSender().equals(user.name.get())
-            ? T.button("delete " + message.getId()).onClick(e -> ChatHelper.deleteMessage(chat, message)) : null
-        ))).withId("messages"),
-        T.input().withId("draft").onChange(e -> draft.set(e.value())),
-        T.button("Send").onClick(e -> {
-          Message appended = ChatHelper.appendMessageAndPersist(chat, user, draft.get());
-          if (user.admin.get()) {
-            chat.highlightMessage(appended.getId());
-          }
-          draft.set("");
-        }),
-        T.span("highlighted:" + chat.highlighted.get() + ";deleted:" + chat.deleted.get() + ";")));
+      return () -> T.page(
+        "chat",
+        T.div(
+          ChatHelper.isOwner(chat, user)
+            ? T.button("Delete Chat")
+              .onClick(e -> chat.delete())
+            : null,
+          T.div(
+            KeyedListTest.keyed(chat.messages.get(), Message::getId, message -> T.div(
+              T.span(message.getText()),
+              message.getSender().equals(user.name.get())
+                ? T.button("delete " + message.getId())
+                  .onClick(e -> ChatHelper.deleteMessage(chat, message))
+                : null
+            ))
+          )
+            .withId("messages"),
+          T.input()
+            .withId("draft")
+            .onChange(e -> draft.set(e.value())),
+          T.button("Send")
+            .onClick(e -> {
+              Message appended = ChatHelper.appendMessageAndPersist(chat, user, draft.get());
+              if (user.admin.get()) {
+                chat.highlightMessage(appended.getId());
+              }
+              draft.set("");
+            }),
+          T.span("highlighted:" + chat.highlighted.get() + ";deleted:" + chat.deleted.get() + ";")
+        )
+      );
     }
   }
 

@@ -2,6 +2,7 @@ package j2act.internal.store;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import j2act.internal.signals.Runtime;
@@ -144,6 +145,56 @@ class ChangesTest {
   }
 
   /** A list edited at random, as a room is: what the changes make of a copy is what the store has. */
+  public static class Node {
+    private String label;
+    private Node next;
+
+    public String getLabel() {
+      return label;
+    }
+
+    public void setLabel(String label) {
+      this.label = label;
+    }
+
+    public Node getNext() {
+      return next;
+    }
+
+    public void setNext(Node next) {
+      this.next = next;
+    }
+  }
+
+  /**
+   * A cycle is built anew in each snapshot, and changes cannot point back up at an object above them: the whole value
+   * goes, where descending into it would never end.
+   */
+  @Test
+  void aCycleGoesWhole() {
+    Node a = new Node();
+    Node b = new Node();
+    a.setLabel("a");
+    b.setLabel("b");
+    a.setNext(b);
+    b.setNext(a);
+    Object store = shape.create(a);
+    Object before = shape.snapshot(store);
+    shape.<Node>update(store, d -> d.getNext().setLabel("b2"));
+    rt.flush();
+    Object after = shape.snapshot(store);
+    assertNull(Changes.between(before, after, JavaShape.ROW_KEY));
+
+    Node self = new Node();
+    self.setLabel("self");
+    self.setNext(self);
+    Object alone = shape.create(self);
+    Object was = shape.snapshot(alone);
+    shape.<Node>update(alone, d -> d.setLabel("self2"));
+    rt.flush();
+    assertNull(Changes.between(was, shape.snapshot(alone), JavaShape.ROW_KEY));
+  }
+
   @Test
   void changesMakeTheCopyWhatTheStoreHas() {
     java.util.function.Function<Object, Object> id = r -> r instanceof Row ? ((Row) r).getId() : null;

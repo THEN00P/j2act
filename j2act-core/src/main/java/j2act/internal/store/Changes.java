@@ -90,7 +90,31 @@ public final class Changes {
   private static final Whole WHOLE = new Whole();
 
   /**
-   * The changes that make before into after, or null when only the whole will do: another kind of object at the root.
+   * Gives up on the whole value: an object reached again below itself, a cycle, which a snapshot builds anew each time
+   * and changes cannot point back up. Unlike a Whole, no place below takes it, for a value written whole at one place
+   * of a cycle would no longer be the object the cycle closes on.
+   */
+  private static final class Cycle extends RuntimeException {
+    Cycle() {
+      super(null, null, false, false);
+    }
+  }
+
+  private static final Cycle CYCLE = new Cycle();
+
+  /** One working out: what pairs a list's elements, and the objects of after being descended into. */
+  private static final class Walk {
+    final Function<Object, Object> key;
+    final Map<Object, Boolean> inside = new IdentityHashMap<>();
+
+    Walk(Function<Object, Object> key) {
+      this.key = key;
+    }
+  }
+
+  /**
+   * The changes that make before into after, or null when only the whole will do: another kind of object at the root,
+   * or a cycle in after.
    * key pairs a list's elements that are not the same object, as the copy's reconcile pairs them; null pairs nothing.
    */
   public static Changes between(Object before, Object after, Function<Object, Object> key) {
@@ -99,9 +123,11 @@ public final class Changes {
     }
     try {
       List<Op> ops = new ArrayList<>();
-      diff(before, after, key, ops);
+      Walk w = new Walk(key);
+      w.inside.put(after, Boolean.TRUE);
+      diff(before, after, w, ops);
       return new Changes(ops);
-    } catch (Whole e) {
+    } catch (Whole | Cycle e) {
       return null;
     }
   }
@@ -110,18 +136,18 @@ public final class Changes {
     return o == null || !(o instanceof Copy) && Kinds.of(o) == Kinds.Kind.VALUE;
   }
 
-  private static void diff(Object before, Object after, Function<Object, Object> key, List<Op> ops) {
+  private static void diff(Object before, Object after, Walk w, List<Op> ops) {
     if (value(before) || value(after)) {
       throw WHOLE;
     }
     if (before instanceof List && after instanceof List) {
-      diffList((List<?>) before, (List<?>) after, key, ops);
+      diffList((List<?>) before, (List<?>) after, w, ops);
     } else if (before instanceof Map && after instanceof Map) {
-      diffMap((Map<?, ?>) before, (Map<?, ?>) after, key, ops);
+      diffMap((Map<?, ?>) before, (Map<?, ?>) after, w, ops);
     } else if (before instanceof Set && after instanceof Set) {
       diffSet((Set<?>) before, (Set<?>) after, ops);
     } else if (sameClass(before, after)) {
-      diffFields(before, after, key, ops);
+      diffFields(before, after, w, ops);
     } else {
       throw WHOLE;
     }
@@ -149,21 +175,26 @@ public final class Changes {
   }
 
   /** What is at a place now: written as it is, or descended into when it is still the same kind of object there. */
-  private static void place(Object at, Object was, Object now, Function<Object, Object> key, List<Op> ops) {
+  private static void place(Object at, Object was, Object now, Walk w, List<Op> ops) {
     if (was == now || value(was) && value(now) && Objects.equals(was, now) && (was == null) == (now == null)
         && (was == null || was.getClass() == now.getClass())) {
       return;
     }
     if (!value(was) && !value(now) && kindOf(was) == kindOf(now) && (layout(was) == layout(now))) {
+      if (w.inside.put(now, Boolean.TRUE) != null) {
+        throw CYCLE;
+      }
       List<Op> below = new ArrayList<>();
       try {
-        diff(was, now, key, below);
+        diff(was, now, w, below);
         if (!below.isEmpty()) {
           ops.add(new Into(at, new Changes(below)));
         }
         return;
       } catch (Whole e) {
         // Written whole, below.
+      } finally {
+        w.inside.remove(now);
       }
     }
     ops.add(new Put(at, now, false));
@@ -173,14 +204,14 @@ public final class Changes {
     return o instanceof List ? 1 : o instanceof Map ? 2 : o instanceof Set ? 3 : 4;
   }
 
-  private static void diffFields(Object before, Object after, Function<Object, Object> key, List<Op> ops) {
+  private static void diffFields(Object before, Object after, Walk w, List<Op> ops) {
     Kinds.Layout l = layout(before);
     for (int i = 0; i < l.fields.length; i++) {
-      place(l.names[i], field(l, before, i), field(l, after, i), key, ops);
+      place(l.names[i], field(l, before, i), field(l, after, i), w, ops);
     }
   }
 
-  private static void diffMap(Map<?, ?> before, Map<?, ?> after, Function<Object, Object> key, List<Op> ops) {
+  private static void diffMap(Map<?, ?> before, Map<?, ?> after, Walk w, List<Op> ops) {
     for (Map.Entry<?, ?> e : before.entrySet()) {
       if (!after.containsKey(e.getKey())) {
         ops.add(new Put(e.getKey(), null, true));
@@ -190,7 +221,7 @@ public final class Changes {
       if (!before.containsKey(e.getKey())) {
         ops.add(new Put(e.getKey(), e.getValue(), false));
       } else {
-        place(e.getKey(), before.get(e.getKey()), e.getValue(), key, ops);
+        place(e.getKey(), before.get(e.getKey()), e.getValue(), w, ops);
       }
     }
     // A map keeps its keys in its order, which a copy keeps too: an order the puts cannot give is the whole map's.
@@ -271,7 +302,8 @@ public final class Changes {
    * A list: the elements that stayed, by identity or by id, in the order they stayed, and splices for what went and
    * came around them. An element that moved out of that order goes and comes again.
    */
-  private static void diffList(List<?> before, List<?> after, Function<Object, Object> key, List<Op> ops) {
+  private static void diffList(List<?> before, List<?> after, Walk w, List<Op> ops) {
+    Function<Object, Object> key = w.key;
     int n = before.size();
     int m = after.size();
     int start = 0;
