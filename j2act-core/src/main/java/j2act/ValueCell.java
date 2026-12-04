@@ -283,11 +283,20 @@ class ValueCell extends Cell {
       return this;
     }
     if (reader.lane.isCurrent()) {
-      return reader.host.mirrors.of(this);
+      return mirrorFor(reader, call);
     }
     ValueCell[] mirror = new ValueCell[1];
-    reader.host.hop(() -> mirror[0] = reader.host.mirrors.of(this));
+    reader.host.hop(() -> mirror[0] = mirrorFor(reader, call));
     return mirror[0];
+  }
+
+  /** Lane-only, the reader's: its mirror of this, kept while the action reading through it runs. */
+  private MirrorCell mirrorFor(Tab reader, Action.Call call) {
+    MirrorCell mirror = reader.host.mirrors.of(this);
+    if (call != null) {
+      reader.host.mirrors.heldBy(call, this);
+    }
+    return mirror;
   }
 
   /** Tracked: the last load failed, whether or not the value stays through it. */
@@ -455,7 +464,7 @@ class ValueCell extends Cell {
     Action.Call call = Action.Call.current();
     if (call.tab.host != tab.host) {
       call.enter(call.tab, () -> {
-        MirrorCell mirror = call.tab.host.mirrors.of(this);
+        MirrorCell mirror = mirrorFor(call.tab, call);
         return mirror.rt.guess(mirror.node, fn);
       });
       return;

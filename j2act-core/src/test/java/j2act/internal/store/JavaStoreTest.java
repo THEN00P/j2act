@@ -800,6 +800,8 @@ class JavaStoreTest {
 
     collect(recordAt(store, "c"));
     assertEquals("{a=[x], c=[new]}", String.valueOf(shape.snapshot(store)));
+    assertEquals("[new]", String.valueOf(((java.util.Map<?, ?>) shape.targetOf(store).backing()).get("c")),
+      "the store's own map holds the changed list, not only what the old one became");
   }
 
   /**
@@ -829,5 +831,145 @@ class JavaStoreTest {
     Object snapshot = shape.snapshot(store);
     assertTrue(((java.util.Map<?, ?>) snapshot).get("b") == ((java.util.Map<?, ?>) snapshot).get("c"),
       "a snapshot holds it as one list too");
+  }
+
+  public static class Link {
+    private int n;
+    private Link next;
+
+    public int getN() {
+      return n;
+    }
+
+    public void setN(int n) {
+      this.n = n;
+    }
+
+    public Link getNext() {
+      return next;
+    }
+
+    public void setNext(Link next) {
+      this.next = next;
+    }
+  }
+
+  /**
+   * One list under two keys stays one after many writes through one key, the record of each collected before the
+   * next: what the other key holds stands for the list as it is now, however often it was replaced.
+   */
+  @Test
+  void oneListUnderTwoKeysStaysOneAfterManyWrites() {
+    java.util.Map<String, List<String>> initial = new java.util.LinkedHashMap<>();
+    List<String> list = new ArrayList<>(List.of("0"));
+    initial.put("a", list);
+    initial.put("b", list);
+    Object store = shape.create(initial);
+    for (int i = 1; i <= 70; i++) {
+      String item = String.valueOf(i);
+      shape.<java.util.Map<String, List<String>>>update(store, d -> d.get("a").add(item));
+      rt.flush();
+      collect(recordAt(store, "a"));
+    }
+    shape.<java.util.Map<String, List<String>>>update(store, d -> d.get("b").add("through b"));
+    rt.flush();
+    @SuppressWarnings("unchecked")
+    List<String> a = (List<String>) ((java.util.Map<?, ?>) shape.snapshot(store)).get("a");
+    assertEquals(72, a.size());
+    assertEquals("70", a.get(70));
+    assertEquals("through b", a.get(71));
+  }
+
+  /**
+   * A deep reader that starts after the list's record was collected follows the list where the other key holds it,
+   * and runs again when it changes there.
+   */
+  @Test
+  void aDeepReaderFollowsAListUnderAnotherKeyOnceItsRecordWent() {
+    java.util.Map<String, List<String>> initial = new java.util.LinkedHashMap<>();
+    List<String> list = new ArrayList<>(List.of("x"));
+    initial.put("a", list);
+    initial.put("b", list);
+    Object store = shape.create(initial);
+    shape.<java.util.Map<String, List<String>>>update(store, d -> d.get("a").set(0, "y"));
+    rt.flush();
+    shape.<java.util.Map<String, List<String>>>update(store, d -> d.remove("a"));
+    rt.flush();
+    collect(recordAt(store, "b"));
+
+    Reader<String> deep = new Reader<>(() -> String.valueOf(shape.deep(store)));
+    assertEquals("{b=[y]}", deep.last);
+    shape.<java.util.Map<String, List<String>>>update(store, d -> d.get("b").set(0, "z"));
+    rt.flush();
+    assertEquals("{b=[z]}", deep.last);
+  }
+
+  /**
+   * An object one store holds and another is over: replacing the second store's value (an adoption) is what the
+   * object is for the first too, while something reads it and after nothing does, as Solid keeps the object's lookup.
+   */
+  @Test
+  void anObjectAnotherStoreReplacedIsWhatItBecame() {
+    java.util.Map<String, Object> inner = new java.util.LinkedHashMap<>();
+    inner.put("n", 0);
+    java.util.Map<String, Object> outer = new java.util.LinkedHashMap<>();
+    outer.put("k", inner);
+    Object first = shape.create(outer);
+    java.lang.ref.WeakReference<Object> second = replaceInSecondStore(inner);
+    assertEquals("{k={n=2}}", String.valueOf(shape.snapshot(first)));
+    collect(second);
+    collect(recordAt(first, "k"));
+    assertEquals("{k={n=2}}", String.valueOf(shape.snapshot(first)), "once nothing reads it");
+  }
+
+  private java.lang.ref.WeakReference<Object> replaceInSecondStore(java.util.Map<String, Object> inner) {
+    Object second = shape.create(inner);
+    shape.<java.util.Map<String, Object>>update(second, d -> d.put("n", 1));
+    rt.flush();
+    java.util.Map<String, Object> replacement = new java.util.LinkedHashMap<>();
+    replacement.put("n", 2);
+    shape.set(second, replacement);
+    rt.flush();
+    return new java.lang.ref.WeakReference<>(second);
+  }
+
+  /**
+   * A derived store seeded with a list a plain store wrote starts as the list is, as Solid's: what a write did to it
+   * in another store is that store's.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void aDerivedStoreSeededWithAnotherStoresListStartsAsTheListIs() {
+    List<String> raw = new ArrayList<>(List.of("x"));
+    Object plain = shape.create(raw);
+    shape.<List<String>>update(plain, d -> d.set(0, "y"));
+    rt.flush();
+    Object derived = shape.createMirror(draft -> draft, raw, false);
+    assertEquals("[x]", String.valueOf(rt.untrack(() -> shape.snapshot(derived))));
+    assertEquals("[y]", String.valueOf(shape.snapshot(plain)));
+  }
+
+  /**
+   * A record in a cycle that a write replaced and the store then let go of is collected: the record of what it
+   * became, which reaches it, does not keep it.
+   */
+  @Test
+  void aCycleTheStoreLetGoOfIsCollected() {
+    Object store = shape.create(new java.util.LinkedHashMap<String, Link>());
+    java.lang.ref.WeakReference<Link> first = null;
+    for (int i = 0; i < 5000; i++) {
+      Link link = new Link();
+      link.setNext(link);
+      if (first == null) {
+        first = new java.lang.ref.WeakReference<>(link);
+      }
+      shape.<java.util.Map<String, Link>>update(store, d -> d.put("l", link));
+      rt.flush();
+      shape.<java.util.Map<String, Link>>update(store, d -> d.get("l").setN(1));
+      rt.flush();
+      shape.<java.util.Map<String, Link>>update(store, d -> d.remove("l"));
+      rt.flush();
+    }
+    collect(first);
   }
 }

@@ -8,10 +8,12 @@ import j2act.internal.signals.Scheduler.Transaction;
 import j2act.internal.signals.StoreTarget.StoreFamily;
 import j2act.internal.signals.StoreTarget.WrittenKeys;
 import java.lang.ref.WeakReference;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -228,7 +230,7 @@ public final class Stores {
 
   // ---- target.ts: lookup and ownership
 
-  private static StoreTarget deref(WeakReference<StoreTarget> ref) {
+  private static <T> T deref(WeakReference<T> ref) {
     return ref != null ? ref.get() : null;
   }
 
@@ -248,72 +250,217 @@ public final class Stores {
    * Here a write gives the target a new backing instead (a copy, so what was published or held keeps the old one),
    * which goes into the one place the target knows, its parent's slot; another place holding the old object still
    * finds the target while it lives, through the lookup, and finds this once nothing kept the target: the old object
-   * points here, and this at the backing the target has now, whichever target it is then. Lane-only.
+   * points here, and this at the backing the target has now, whichever target it is then. A target has one holder,
+   * which a target made again for the holder's backing takes up (Moves.to), so every object it had points at its
+   * backing now in one step. Lane-only.
    */
   static final class Moved {
     Object now;
   }
 
-  private Map<Object, Moved> storeMoved;
+  /**
+   * One family's moved objects, or the plain stores'. An object a write replaced keeps its holder, and the holder its
+   * backing, as Solid's WeakMap keeps a target while its raw lives. Java has no such map: an entry whose backing
+   * reaches its own key, an object in a cycle, would keep itself, so the sweep (sweepMoves) lets go of those the
+   * store no longer reaches.
+   */
+  static final class Moves {
+    final StoreFamily fam;
+    final Map<Object, Moved> from;
+    /** A holder's backing to the holder, weakly: a target made for that backing takes the holder. */
+    final Map<Object, WeakReference<Moved>> to;
 
-  private Map<Object, Moved> movedMap(StoreFamily fam, boolean create) {
-    if (fam == null) {
-      if (storeMoved == null && create) {
-        storeMoved = shape.identityMap();
+    Moves(StoreFamily fam, StoreShape shape) {
+      this.fam = fam;
+      this.from = shape.identityMap();
+      this.to = shape.identityMap();
+    }
+  }
+
+  private Moves plainMoves;
+  /** Every Moves made, for the sweep; a family's goes with it. */
+  private final List<WeakReference<Moves>> allMoves = new ArrayList<>();
+  /** Objects recorded as moved since the last sweep, and how many entries the last sweep kept. */
+  private int movesAdded;
+  private int movesKept;
+  /** How many moved objects are recorded before the first sweep looks at them. */
+  static int sweepAfter = 4096;
+
+  private Moves moves(StoreFamily fam, boolean create) {
+    Moves m = fam == null ? plainMoves : fam.moves;
+    if (m == null && create) {
+      m = new Moves(fam, shape);
+      if (fam == null) {
+        plainMoves = m;
+      } else {
+        fam.moves = m;
       }
-      return storeMoved;
+      allMoves.add(new WeakReference<>(m));
     }
-    if (fam.movedRefs == null && create) {
-      fam.movedRefs = shape.identityMap();
-    }
-    return fam.movedRefs;
+    return m;
   }
 
   /**
-   * The committed backing of t went from old to its copy now, which Solid would have written in place: old, wherever
-   * the store still holds it, stands for now. Held weakly by old, so it goes when nothing holds old any more.
+   * The committed backing of t went from old to now, which Solid would have written in place: old, wherever the
+   * store still holds it, stands for now.
    */
   private void moved(StoreTarget t, Object old, Object now) {
     if (old == null || now == null || same(old, now) || isView(old) || isView(now) || !shape.isWrappable(old)) {
       return;
     }
+    Moves ms = moves(t.fam, true);
     Moved m = t.moved;
     if (m == null) {
       m = t.moved = new Moved();
     }
     m.now = now;
-    movedMap(t.fam, true).put(old, m);
+    if (ms.from.put(old, m) == null) {
+      movesAdded++;
+    }
+    ms.to.put(now, new WeakReference<>(m));
   }
 
-  /** The holder raw points at when a write replaced it, in fam or in the plain stores; null if none did. */
-  private Moved movedOf(Object raw, StoreFamily fam) {
-    Map<Object, Moved> m = movedMap(fam, false);
-    Moved found = m != null ? m.get(raw) : null;
-    if (found == null && fam != null && storeMoved != null) {
-      found = storeMoved.get(raw);
+  /** The holder a target made for value takes up: value is what an earlier target of its family became. */
+  private Moved movedTo(Object value, StoreFamily fam) {
+    Moves ms = moves(fam, false);
+    Moved m = ms != null && shape.isWrappable(value) ? deref(ms.to.get(value)) : null;
+    return m != null && same(m.now, value) ? m : null;
+  }
+
+  /** What raw stands for in fam when a write replaced it: its target's backing now; null if no write did. */
+  private Moved movedNow(Object raw, StoreFamily fam) {
+    Moves ms = moves(fam, false);
+    Moved m = ms != null ? ms.from.get(raw) : null;
+    return m == null || same(m.now, raw) ? null : m;
+  }
+
+  /** raw no longer stands for the target it stood for, as Solid deletes or rebinds its lookup: nor for what it became. */
+  private void forgetMoved(Object raw, StoreFamily fam) {
+    Moves ms = moves(fam, false);
+    if (ms != null && raw != null) {
+      ms.from.remove(raw);
     }
-    return found;
+  }
+
+  /** Sweeps once enough was recorded since the last sweep: as many as it kept, and at least sweepAfter. */
+  private void sweepMovesIfDue() {
+    if (movesAdded >= Math.max(sweepAfter, movesKept)) {
+      sweepMoves();
+    }
   }
 
   /**
-   * What raw is now when a write replaced it (moved), followed to the last backing, else null. Bounded: a backing a
-   * write gave back an earlier object, as an adoption can, would otherwise point in a circle.
+   * Lets go of what only a cycle keeps. An entry for an object no live target's backing reaches, which its own
+   * holder's backing reaches, keeps itself: nothing else would ever let it go. What the store no longer reaches and
+   * only a reader still holds (a record get() handed out) keeps its entry while the reader holds it.
    */
-  private Moved movedNow(Object raw, StoreFamily fam) {
-    Moved last = null;
-    Object at = raw;
-    for (int i = 0; i < 64; i++) {
-      Moved m = movedOf(at, fam);
-      if (m == null || m == last || same(m.now, at)) {
-        break;
+  void sweepMoves() {
+    movesAdded = 0;
+    int kept = 0;
+    for (Iterator<WeakReference<Moves>> it = allMoves.iterator(); it.hasNext();) {
+      Moves ms = it.next().get();
+      if (ms == null) {
+        it.remove();
+        continue;
       }
-      last = m;
-      at = m.now;
+      kept += sweep(ms);
     }
-    return last;
+    movesKept = kept;
+  }
+
+  private int sweep(Moves ms) {
+    Map<Object, Boolean> reached = shape.identityMap();
+    ArrayDeque<Object> todo = new ArrayDeque<>();
+    for (StoreTarget t : liveTargets(ms.fam)) {
+      push(todo, t.v);
+      push(todo, t.pb);
+    }
+    reach(ms, todo, reached, null, null);
+    List<Object> dropped = new ArrayList<>();
+    for (Map.Entry<Object, Moved> e : new ArrayList<>(ms.from.entrySet())) {
+      Object old = e.getKey();
+      if (reached.containsKey(old)) {
+        continue;
+      }
+      // Does its own backing reach it, through what the store no longer reaches?
+      Map<Object, Boolean> seen = shape.identityMap();
+      push(todo, e.getValue().now);
+      if (reach(ms, todo, seen, reached, old)) {
+        dropped.add(old);
+      }
+    }
+    for (Object old : dropped) {
+      ms.from.remove(old);
+    }
+    return ms.from.size();
+  }
+
+  private void push(ArrayDeque<Object> todo, Object o) {
+    if (o != null && shape.isObject(o)) {
+      todo.push(o);
+    }
+  }
+
+  /**
+   * Marks into seen what todo's objects reach, as a read through them would, an object a write replaced reaching
+   * what it became, passing over what stop holds; stops at target when it is reached, and returns whether it was.
+   */
+  private boolean reach(Moves ms, ArrayDeque<Object> todo, Map<Object, Boolean> seen, Map<Object, Boolean> stop,
+      Object target) {
+    while (!todo.isEmpty()) {
+      Object o = todo.pop();
+      StoreTarget v = shape.targetOf(o);
+      if (v != null && same(v.px, o)) {
+        push(todo, v.v);
+        push(todo, v.pb);
+        continue;
+      }
+      if (!shape.isWrappable(o) || isRawValue(o) || (stop != null && stop.containsKey(o))
+          || seen.put(o, Boolean.TRUE) != null) {
+        continue;
+      }
+      if (target != null && same(o, target)) {
+        todo.clear();
+        return true;
+      }
+      Moved m = ms.from.get(o);
+      if (m != null) {
+        push(todo, m.now);
+      }
+      for (Object key : shape.keys(o)) {
+        push(todo, shape.get(o, key));
+      }
+    }
+    return false;
+  }
+
+  /** The targets of fam (null: the plain stores') that are alive now. */
+  private List<StoreTarget> liveTargets(StoreFamily fam) {
+    List<StoreTarget> out = new ArrayList<>();
+    Map<Object, WeakReference<StoreTarget>> lookup = fam == null ? storeLookup : fam.mapRefs;
+    if (lookup != null) {
+      for (WeakReference<StoreTarget> ref : new ArrayList<>(lookup.values())) {
+        StoreTarget t = deref(ref);
+        if (t != null && t.fam == fam) {
+          out.add(t);
+        }
+      }
+    }
+    for (WeakReference<StoreTarget> ref : new ArrayList<>(owned.values())) {
+      StoreTarget t = deref(ref);
+      if (t != null && t.fam == fam) {
+        out.add(t);
+      }
+    }
+    return out;
   }
 
   void setLookup(Object raw, StoreTarget t) {
+    Moves ms = moves(t.fam, false);
+    Moved was = ms != null ? ms.from.get(raw) : null;
+    if (was != null && was != t.moved) {
+      forgetMoved(raw, t.fam);
+    }
     lookupMap(t.fam).put(raw, new WeakReference<>(t));
   }
 
@@ -341,6 +488,7 @@ public final class Stores {
     // A guess never sits on the container: it is the target's carrier's (StoreOptimistic, S2).
     t.containerEquals = this::same;
     t.px = shape.view(t);
+    t.moved = movedTo(value, fam);
     setLookup(value, t);
     return t;
   }
@@ -442,12 +590,7 @@ public final class Stores {
     if (m != null) {
       // An object a write replaced, at a place the write did not reach, and its target gone: it is what it became.
       existing = lookupTarget(m.now, fam);
-      if (existing != null) {
-        return existing.px;
-      }
-      StoreTarget again = createTarget(m.now, parent, parentKey, fam);
-      again.moved = m;
-      return again.px;
+      return existing != null ? existing.px : createTarget(m.now, parent, parentKey, fam).px;
     }
     return createTarget(value, parent, parentKey, fam).px;
   }
@@ -771,8 +914,11 @@ public final class Stores {
       target.pb = incoming;
       stageOn(target, incoming);
     }
-    // Not moved: an adoption gives the target another object, and the outgoing one is no longer the store's, as in
-    // Solid, where it stops resolving to the target. Only a copy this port makes of the same object moves (moved).
+    // The outgoing object still stands for the target where Solid's lookup still finds it (an ordinary adoption), and
+    // not where it was disowned (another entity at a keyed root), as Solid deletes its lookup there.
+    if (lookupTarget(target.v, target.fam) == target) {
+      moved(target, target.v, incoming);
+    }
     target.v = incoming;
     target.ch = isView(incoming);
     target.wk = null;
@@ -845,6 +991,9 @@ public final class Stores {
           releaseSlot(node);
         }
       }
+    }
+    if (foldList.isEmpty()) {
+      sweepMovesIfDue();
     }
   }
 
@@ -2043,6 +2192,7 @@ public final class Stores {
         } else {
           lookupMap(t.fam).remove(prev);
         }
+        forgetMoved(prev, t.fam);
         adoptPB(t, incoming, true);
         return;
       }
@@ -2250,6 +2400,7 @@ public final class Stores {
         return;
       }
       lookupMap(fam).remove(nv);
+      forgetMoved(nv, fam);
     }
     if (ct == null || !shape.isWrappable(nv) || isRawValue(nv) || shape.isArray(pv) != shape.isArray(nv)) {
       return;
@@ -2639,10 +2790,11 @@ public final class Stores {
         if (!shape.isWrappable(child)) {
           continue;
         }
-        wrap(child, t, key);
-        ct = lookupTarget(child, t.fam);
-        if (ct == null) {
-          ct = shape.targetOf(child);
+        // What it wraps to: an object a write replaced wraps to what it became, which its own lookup does not find.
+        Object w = wrap(child, t, key);
+        ct = shape.isObject(w) ? shape.targetOf(w) : null;
+        if (ct == null || !same(ct.px, w)) {
+          ct = lookupTarget(child, t.fam);
         }
       }
       if (ct != null) {
@@ -2746,22 +2898,28 @@ public final class Stores {
     }
     Object src = value;
     StoreTarget found = null;
+    int hops = 0;
     for (boolean entry = true;; entry = false) {
       StoreTarget viaView = shape.targetOf(src);
       boolean viaProxy = viaView != null && viaView.v != null;
       StoreTarget t = viaProxy ? viaView : null;
+      // In fam, then in the plain stores; in each, an object a write replaced, held where the write did not reach,
+      // its target gone, stands for what it became (moved). An adoption can give a target back an object another
+      // replaced, so what moved is followed a bounded number of times.
+      Moved m = null;
       if (t == null && fam != null) {
         t = lookupTarget(src, fam);
+        m = t == null && hops < 64 && shape.isWrappable(src) ? movedNow(src, fam) : null;
       }
-      if (t == null) {
+      if (t == null && m == null) {
         t = lookupTarget(src, null);
+        m = t == null && hops < 64 && shape.isWrappable(src) ? movedNow(src, null) : null;
       }
       if (t == null) {
-        // An object a write replaced, held where the write did not reach, its target gone: what it became (moved).
-        Moved m = shape.isWrappable(src) ? movedNow(src, fam) : null;
         if (m == null) {
           break;
         }
+        hops++;
         src = m.now;
         continue;
       }

@@ -42,10 +42,24 @@ final class Snapshots {
     return persist(tab, retentionMillis);
   }
 
+  /**
+   * Lane-only. A save takes the snapshot now. A write still held has not committed, so the save cannot have it: the
+   * snapshot is dirty again once that write lands, and not before, as each checkpoint until then would save the same.
+   */
+  private static void taken(Tab tab) {
+    tab.snapshot.dirty = false;
+    if (tab.rt.holding() && !tab.snapshot.dirtyWhenSettled) {
+      tab.snapshot.dirtyWhenSettled = true;
+      tab.host.whenSettled(() -> {
+        tab.snapshot.dirtyWhenSettled = false;
+        tab.snapshot.dirty = true;
+      });
+    }
+  }
+
   /** As persist(tab), with the snapshot kept for this long, such as a closed tab's (ADR 0030). */
   CompletableFuture<Boolean> persist(Tab tab, long keepMillis) {
-    // A write still held has not committed, so this save cannot have it: the next checkpoint looks again.
-    tab.snapshot.dirty = tab.rt.holding();
+    taken(tab);
     String snapshot = snapshot(tab, keepMillis);
     if (snapshot != null) {
       tab.snapshot.stored = true;
@@ -212,8 +226,7 @@ final class Snapshots {
 
   /** Lane-only, the hub's: saves a hub's Retained State under id, or deletes what was saved when it has none. */
   CompletableFuture<Void> persistHub(Tab hub, String id, String principal, String what) {
-    // A write still held has not committed, so this save cannot have it: the next checkpoint looks again.
-    hub.snapshot.dirty = hub.rt.holding();
+    taken(hub);
     String snapshot = null;
     try {
       Map<String, String> entries = hub.snapshot.values();

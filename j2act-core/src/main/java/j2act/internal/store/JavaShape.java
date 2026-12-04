@@ -161,8 +161,12 @@ public final class JavaShape implements StoreShape {
     return detach(raw, shallow, new java.util.IdentityHashMap<>());
   }
 
+  /**
+   * With what done maps each object detached before to, which it reuses and adds to: an object met again, in this
+   * value or one detached earlier with the same map, is the one copy, so what is one object in raw stays one.
+   */
   @SuppressWarnings("unchecked")
-  private Object detach(Object raw, boolean shallow, Map<Object, Object> done) {
+  public Object detach(Object raw, boolean shallow, Map<Object, Object> done) {
     if (raw instanceof StoreView) {
       raw = rt.snapshot(raw);
     }

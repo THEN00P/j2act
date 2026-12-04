@@ -12,6 +12,8 @@ final class StoreMirror extends StoreCell implements Mirrors.Mirror {
   private final Runnable released;
   /** The computations here whose last run read it. Lane-only. */
   private int holds;
+  /** Lane-only. Actions running that read or guess through it (Mirrors.heldBy). */
+  int calls;
 
   static StoreMirror of(Tab tab, StoreCell source, Published.State first, Runnable released) {
     ReactiveHost from = source.tab.host;
@@ -22,12 +24,12 @@ final class StoreMirror extends StoreCell implements Mirrors.Mirror {
       return null;
     })));
     // A copy of the snapshot, as each reconcile takes (Copying.derive): a store's raw objects are its own.
-    Object seed = first != null && first.value != null ? tab.host.stores().detach(first.value, false)
+    Copying copying = new Copying(tab, source.address, feed);
+    Object seed = first != null && first.value != null ? copying.copy(first.value)
       : tab.host.stores().emptyLike(source.view);
     if (first != null) {
       feed.accept(first);
     }
-    Copying copying = new Copying(tab, source.address, feed);
     StoreMirror mirror = new StoreMirror(tab, source, feed, seed, released, copying);
     mirror.copying = copying;
     return mirror;
@@ -60,6 +62,11 @@ final class StoreMirror extends StoreCell implements Mirrors.Mirror {
      * since; any other reconciles with the snapshot.
      */
     private java.util.Map<Object, Long> revisions;
+    /**
+     * Each object of a snapshot the copy took to the copy's own object for it, as long as the snapshot's lives: what is
+     * one object in the store is one in the copy, whether it came whole, in changes or in a reconcile.
+     */
+    private java.util.Map<Object, Object> copies;
     /** How often the derive applied changes, and how often it reconciled: for tests. */
     int applied;
     int reconciled;
@@ -73,25 +80,25 @@ final class StoreMirror extends StoreCell implements Mirrors.Mirror {
     Object derive(Object draft) throws Exception {
       Object value = feed.read();
       if (value instanceof java.util.concurrent.CompletionStage) {
-        return value;
+        // The first answer, once it comes, is taken as a reconcile takes one: a copy, at the revision it is.
+        @SuppressWarnings("unchecked")
+        java.util.concurrent.CompletionStage<Object> answer = (java.util.concurrent.CompletionStage<Object>) value;
+        return answer.thenApply(v -> v == null ? null : adopt(v, feed.revision()));
       }
       j2act.internal.store.JavaShape shape = tab.host.stores();
-      if (revisions == null) {
-        revisions = shape.identityMap();
-      }
       long now = feed.revision();
       Object backing = tab.rt.storeCommittedBacking(draft);
-      Long base = backing == null ? null : revisions.get(backing);
+      Long base = backing == null ? null : revisions().get(backing);
       if (base != null) {
         java.util.List<j2act.internal.store.Changes> steps = feed.changesSince(base);
         if (steps != null) {
-          j2act.internal.store.Changes.Run run = new j2act.internal.store.Changes.Run(shape);
+          j2act.internal.store.Changes.Run run = new j2act.internal.store.Changes.Run(shape, copies());
           for (j2act.internal.store.Changes step : steps) {
             step.applyTo(shape, draft, run);
           }
           run.close();
           Object staged = tab.rt.storeStagedBacking(draft);
-          revisions.put(staged != null ? staged : backing, now);
+          revisions().put(staged != null ? staged : backing, now);
           applied++;
           if (check && value != null) {
             Object has = tab.rt.untrack(() -> shape.snapshot(draft));
@@ -107,11 +114,36 @@ final class StoreMirror extends StoreCell implements Mirrors.Mirror {
         // Reconciled with a copy of the snapshot that shares nothing with it: a reconcile puts the objects it is given
         // where they go, and the snapshot's may be ones the copy holds elsewhere still, which would tie the two places
         // (Changes.applyTo). The copy is the root's backing from now on.
-        value = shape.detach(value, false);
-        revisions.put(value, now);
+        value = adopt(value, now);
       }
       reconciled++;
       return value;
+    }
+
+    /** The copy's own copy of a snapshot, which its root's backing becomes: at revision. Lane-only. */
+    private Object adopt(Object snapshot, long revision) {
+      Object value = copy(snapshot);
+      revisions().put(value, revision);
+      return value;
+    }
+
+    /** The copy's own object for a snapshot's, the one it made before for that very object if it did. Lane-only. */
+    Object copy(Object snapshot) {
+      return tab.host.stores().detach(snapshot, false, copies());
+    }
+
+    private java.util.Map<Object, Object> copies() {
+      if (copies == null) {
+        copies = tab.host.stores().identityMap();
+      }
+      return copies;
+    }
+
+    private java.util.Map<Object, Long> revisions() {
+      if (revisions == null) {
+        revisions = tab.host.stores().identityMap();
+      }
+      return revisions;
     }
   }
 
@@ -143,7 +175,7 @@ final class StoreMirror extends StoreCell implements Mirrors.Mirror {
 
   /** Lane-only, at the end of a job: nothing read it again since its last holder let go. */
   void releaseIfUnheld() {
-    if (holds == 0 && !disposed) {
+    if (holds == 0 && calls == 0 && !disposed) {
       released.run();
     }
   }

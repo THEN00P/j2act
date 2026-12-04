@@ -173,6 +173,19 @@ public final class Action<V, R> {
 
     /** The mirrors here this action's writes make pending until it ends. */
     private final java.util.List<Feed> sending = new java.util.ArrayList<>();
+    /** Lane-only, the action's tab's: the mirrors it keeps while it runs (Mirrors.heldBy), and what lets them go. */
+    private final java.util.Set<Object> held = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    private final java.util.List<Runnable> onEnded = new java.util.ArrayList<>();
+
+    /** Lane-only, the action's tab's: whether mirror is newly kept by it. */
+    boolean holds(Object mirror) {
+      return held.add(mirror);
+    }
+
+    /** Lane-only, the action's tab's: runs once it ended. */
+    void whenEnded(Runnable then) {
+      onEnded.add(then);
+    }
 
     /** Lane-only, the action's tab's: it ended, so what it wrote is no longer pending here. */
     void ended() {
@@ -184,6 +197,10 @@ public final class Action<V, R> {
       for (Feed feed : feeds) {
         feed.sending(-1);
       }
+      java.util.List<Runnable> then = new java.util.ArrayList<>(onEnded);
+      onEnded.clear();
+      held.clear();
+      then.forEach(Runnable::run);
     }
 
     boolean sends() {

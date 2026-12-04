@@ -564,6 +564,36 @@ class SharedStoreTest {
     }
   }
 
+  /**
+   * Checkpoints while a store's own write is held save what the store has once, not again at each interval, and save
+   * again once the write landed.
+   */
+  @Test
+  void checkpointsWhileAWriteIsHeldSaveOnceAndAgainWhenItLands() throws Exception {
+    Saver.gate = new java.util.concurrent.CompletableFuture<>();
+    CountingStorage storage = new CountingStorage();
+    try (Harness h = new Harness(HandlePage::new, b -> b.withReconnectGrace(java.time.Duration.ofSeconds(30))
+      .withCheckpointInterval(java.time.Duration.ofMillis(20))
+      .withRetainedStateStorage(storage))) {
+      Saver saver = h.engine.sharedStore(Saver.class, "s");
+      SharedHub entry = h.engine.shared.values().iterator().next();
+      saver.asked.set(7);
+      Harness.eventually(() -> {
+        boolean[] holding = new boolean[1];
+        entry.hub.host.hop(() -> holding[0] = entry.hub.rt.holding());
+        return holding[0];
+      }, "the action holds its write");
+      Thread.sleep(400);
+      assertTrue(storage.saves.get() <= 1, "saved " + storage.saves.get() + " times while it waited for the write");
+      int before = storage.saves.get();
+      Saver.gate.complete(null);
+      Harness.eventually(() -> storage.saves.get() > before && String.valueOf(storage.saved.values()).contains("7"),
+        "the write is saved once it landed: " + storage.saved);
+    } finally {
+      Saver.gate.complete(null);
+    }
+  }
+
   /** Keys that are equal find the same retained state, though their entries came in another order. */
   @Test
   void equalKeysRestoreTheSameRetainedState() {

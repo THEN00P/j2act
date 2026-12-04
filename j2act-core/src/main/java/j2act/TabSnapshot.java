@@ -30,6 +30,8 @@ final class TabSnapshot {
   boolean restored;
   /** Lane-only. A retained value changed since the last snapshot; checkpoints save only such tabs. */
   boolean dirty;
+  /** Lane-only. A save went while a write was held, and the snapshot is dirty once it lands (Snapshots.taken). */
+  boolean dirtyWhenSettled;
   /** Lane-only. Storage holds a checkpoint of this live tab, which bye deletes. */
   boolean stored;
   /** This tab's storage writes, in the order the lane took their snapshots, so an older one never lands last. */

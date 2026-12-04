@@ -105,7 +105,11 @@ class StoreCell extends Cell {
       Action.Call call = Action.Call.current();
       if (call != null && call.tab.host != tab.host) {
         StoreMirror[] mirror = new StoreMirror[1];
-        call.enter(call.tab, () -> mirror[0] = call.tab.host.mirrors.storeOf(this));
+        call.enter(call.tab, () -> {
+          mirror[0] = call.tab.host.mirrors.storeOf(this);
+          call.tab.host.mirrors.heldBy(call, this);
+          return null;
+        });
         return mirror[0];
       }
       return null;
@@ -256,6 +260,7 @@ class StoreCell extends Cell {
         if (optimistic) {
           // A guess on the page's copy, which shows at once and is undone when the action ends.
           guess.accept(call.tab.host.mirrors.storeOf(this));
+          call.tab.host.mirrors.heldBy(call, this);
           return null;
         }
         Mirrors.Mirror mirror = call.tab.host.mirrors.existing(this);

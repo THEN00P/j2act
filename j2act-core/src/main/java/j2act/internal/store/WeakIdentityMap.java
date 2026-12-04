@@ -183,7 +183,19 @@ final class WeakIdentityMap<V> extends AbstractMap<Object, V> {
     return size;
   }
 
+  /** The live entries as they are now, copied: walking it neither sees later changes nor keeps keys past the walk. */
+  @SuppressWarnings("unchecked")
   @Override public Set<Entry<Object, V>> entrySet() {
-    throw new UnsupportedOperationException("a weak identity map is not walked");
+    expunge();
+    // Kept apart by identity: keys whose equals says they are one are still two entries.
+    Set<Entry<Object, V>> out = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    for (int i = 0; i < keys.length; i++) {
+      Key k = keys[i];
+      Object key = k == null || k == REMOVED ? null : k.get();
+      if (key != null) {
+        out.add(new java.util.AbstractMap.SimpleImmutableEntry<>(key, (V) values[i]));
+      }
+    }
+    return out;
   }
 }

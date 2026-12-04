@@ -9,6 +9,8 @@ final class MirrorCell extends ValueCell implements Mirrors.Mirror {
 
   final ValueCell source;
   private final Feed feed;
+  /** Lane-only. Actions running that read or guess through it (Mirrors.heldBy). */
+  int calls;
 
   /** The mirror, with the first state the source answered, or null while the answer is on its way. */
   static MirrorCell of(Tab tab, ValueCell source, Published.State first, Runnable unobserved) {

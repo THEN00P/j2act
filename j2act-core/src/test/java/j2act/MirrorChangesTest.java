@@ -195,4 +195,54 @@ class MirrorChangesTest {
         String.valueOf(h.conn.since(0, m -> "list".equals(m.get("type")))));
     }
   }
+
+  static volatile java.util.concurrent.CompletableFuture<List<Line>> FIRST;
+
+  @SharedScoped
+  public static class Slow extends Store {
+    final Memo<List<Line>> loaded = Reactive.createMemo(() -> FIRST);
+    final Signal<String> extra = Reactive.createSignal("");
+    final Projection<Line> lines = Reactive.createProjection(() -> {
+      List<Line> out = new ArrayList<>(loaded.get());
+      if (!extra.get().isEmpty()) {
+        out.add(new Line(99, extra.get()));
+      }
+      return out;
+    }, Line::getId);
+
+    void add(String text) {
+      extra.set(text);
+    }
+  }
+
+  static final class SlowPage extends LiveComponent {
+    @Override protected View setup() {
+      Slow slow = Reactive.useSharedStore(Slow.class, "slow");
+      return () -> T.page("slow", Reactive.loading(() -> T.div(KeyedListTest.keyed(slow.lines.get(), Line::getId,
+        line -> T.div(T.span(line.getText())))).withId("messages")).withFallback(T.span("waiting")));
+    }
+  }
+
+  /**
+   * A page that first reads a shared store while it loads takes the first answer as its own copy, as it takes any
+   * other, and so applies only what changed in the next one.
+   */
+  @Test
+  void aCopyWhoseFirstAnswerCameLaterAppliesTheNext() {
+    FIRST = new java.util.concurrent.CompletableFuture<>();
+    try (Harness h = new Harness(SlowPage::new)) {
+      h.load();
+      h.connect();
+      Harness.eventually(() -> h.page().contains("waiting"), "the page waits for the store");
+      FIRST.complete(List.of(new Line(1, "one")));
+      Harness.eventually(() -> h.page().contains("<span>one</span>"), "the first answer shows");
+      StoreMirror.Copying c = copying(h);
+      int reconciled = c.reconciled;
+      int applied = c.applied;
+      h.engine.sharedStore(Slow.class, "slow").add("two");
+      Harness.eventually(() -> h.page().contains("<span>two</span>"), "the next shows");
+      assertEquals(reconciled, c.reconciled, "it compared with the whole snapshot");
+      assertTrue(c.applied > applied, c.applied + " applied");
+    }
+  }
 }

@@ -695,6 +695,54 @@ class SharedPermissionsTest {
     }
   }
 
+  /**
+   * A click the lane took off its queue, waiting for a task another thread runs as the lane's, is still waiting: with
+   * room for one, the click after it is refused.
+   */
+  @Test
+  void aClickWaitingForTheLaneCountsAgainstTheBound() throws Exception {
+    GATED.set(0);
+    CountDownLatch holding = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    Thread holder = null;
+    try (Harness h = new Harness(SlowPage::new, b -> b
+      .withMaxQueuedEvents(1)
+      .withIdentity(ex -> ex.cookie("user").map(u -> AuthCtx.of(u, java.util.Collections.emptySet()))
+        .orElse(AuthCtx.anonymous())))) {
+      BrowserStoreTest.Page alice = open(h, "alice");
+      Tab tab = h.engine.liveTab(alice.token);
+      // A first click, which resolves the page's user as the rate limit asks for it, a task of the lane's itself.
+      assertTrue(ran(alice, clickWithoutWaiting(alice, "next")));
+      Harness.eventually(() -> {
+        tab.host.hop(() -> { });
+        return tab.lane.backlog() == 0;
+      }, "the lane is idle");
+      holder = new Thread(() -> tab.lane.runInline(() -> {
+        holding.countDown();
+        try {
+          release.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException ex) {
+          Thread.currentThread().interrupt();
+        }
+      }));
+      holder.start();
+      assertTrue(holding.await(5, TimeUnit.SECONDS), "another thread runs a task as the lane's");
+      long refused = h.engine.stats().rateLimited.get();
+      String first = clickWithoutWaiting(alice, "next");
+      Harness.eventually(() -> !tab.lane.hasQueued(), "the lane took the click off its queue");
+      clickWithoutWaiting(alice, "next");
+      assertEquals(refused + 1, h.engine.stats().rateLimited.get(), "the second click is refused");
+      release.countDown();
+      assertTrue(ran(alice, first), "the first runs once the lane is free");
+      assertEquals(2, GATED.get());
+    } finally {
+      release.countDown();
+      if (holder != null) {
+        holder.join(5000);
+      }
+    }
+  }
+
   private static void clickDuringAHeldRender(boolean regions, boolean byStore, boolean releasedByALaterClick) throws Exception {
     REGIONS = regions;
     BY_STORE = byStore;

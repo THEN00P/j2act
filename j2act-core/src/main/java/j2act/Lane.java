@@ -36,7 +36,7 @@ final class Lane implements Executor {
     return owner == Thread.currentThread();
   }
 
-  /** Tasks queued and not yet started. */
+  /** Tasks queued and not yet started, those taken off the queue to wait for the lane included. */
   int backlog() {
     return backlog.get();
   }
@@ -90,8 +90,9 @@ final class Lane implements Executor {
       Runnable task;
       int ran = 0;
       while (ran++ < BATCH && (task = queue.poll()) != null) {
-        backlog.decrementAndGet();
         running.lock();
+        // Started only now: a task waiting for one another thread runs as the lane's (runInline) is still queued.
+        backlog.decrementAndGet();
         owner = Thread.currentThread();
         try {
           task.run();

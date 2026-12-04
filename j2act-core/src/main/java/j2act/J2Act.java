@@ -861,7 +861,8 @@ public final class J2Act implements AutoCloseable {
       synchronized (entry) {
         // Only the latest retirement ends it, as for a browser.
         end = closing || entry.retired && entry.saved == saved;
-        if (end && !closing && (entry.holders > 0 || hub.host.published().size() > 0 || hub.snapshot.dirty)) {
+        if (end && !closing && (entry.holders > 0 || hub.host.published().size() > 0 || hub.snapshot.dirty
+          || hub.rt.holding())) {
           // It lives on, and ends when nothing holds or reads it again, saving anew.
           end = false;
           stays = true;

@@ -140,13 +140,40 @@ final class Mirrors implements Published.Reader {
     return mirror;
   }
 
-  /** Lane-only, at the end of a job. The mirror goes when nothing reads it, nor whether it failed. */
+  /** Lane-only, at the end of a job. The mirror goes when nothing reads it, nor whether it failed, nor an action. */
   private void releaseIfUnread(ValueCell source) {
     // The engine lets go of a reader while it runs it in another lane too: only one nobody read since goes.
     Mirror now = cells.get(source);
-    if (now instanceof MirrorCell && !host.rt.observed(((MirrorCell) now).node)
+    if (now instanceof MirrorCell && ((MirrorCell) now).calls == 0 && !host.rt.observed(((MirrorCell) now).node)
         && !((MirrorCell) now).feed().failedObserved()) {
       release(source);
+    }
+  }
+
+  /**
+   * Lane-only. Keeps source's mirror here while call runs: the action reads and guesses through it, and nothing here
+   * observes an action, so the mirror would otherwise go at the end of the job that made it, and the action's guess
+   * with it. It goes, if nothing else reads it, once the action ended.
+   */
+  void heldBy(Action.Call call, Cell source) {
+    Mirror m = cells.get(source);
+    if (m == null || !call.holds(m)) {
+      return;
+    }
+    if (m instanceof MirrorCell) {
+      MirrorCell cell = (MirrorCell) m;
+      cell.calls++;
+      call.whenEnded(() -> {
+        cell.calls--;
+        host.later(() -> releaseIfUnread((ValueCell) source));
+      });
+    } else if (m instanceof StoreMirror) {
+      StoreMirror copy = (StoreMirror) m;
+      copy.calls++;
+      call.whenEnded(() -> {
+        copy.calls--;
+        host.later(copy::releaseIfUnheld);
+      });
     }
   }
 

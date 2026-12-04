@@ -122,8 +122,8 @@ public final class StoreTarget implements Node.Host {
     java.util.function.Function<Object, Object> key;
     /** raw to target for this family: one raw wraps once per family. */
     Map<Object, java.lang.ref.WeakReference<StoreTarget>> mapRefs;
-    /** A backing a write replaced, to where its target's backing is now: Stores.moved, for this family. */
-    Map<Object, Stores.Moved> movedRefs;
+    /** The backings a write replaced, to where their target's backing is now: Stores.moved, for this family. */
+    Stores.Moves moves;
     /** The projection computed. */
     Node node;
     /** Targets of the family that carry nodes. */

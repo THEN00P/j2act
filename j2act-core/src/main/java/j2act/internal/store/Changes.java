@@ -51,10 +51,19 @@ public final class Changes {
   static final class Into extends Op {
     final Object key;
     final Changes changes;
+    /** The snapshots' objects at key before and after, when worked out from them; null from the wire. */
+    final Object was;
+    final Object now;
 
     Into(Object key, Changes changes) {
+      this(key, changes, null, null);
+    }
+
+    Into(Object key, Changes changes, Object was, Object now) {
       this.key = key;
       this.changes = changes;
+      this.was = was;
+      this.now = now;
     }
   }
 
@@ -109,12 +118,17 @@ public final class Changes {
     /** Objects the store holds as one value (withStoreOpaque): never looked into, replaced whole. */
     final java.util.function.Predicate<Object> opaque;
 
-    /** The root of before, and the objects it reaches more than once, found when first asked. */
+    /** The roots of before and after; the objects each reaches, and those it reaches more than once, found when first asked. */
     private final Object before;
+    private final Object after;
+    private Map<Object, Boolean> inBefore;
     private Map<Object, Boolean> twice;
+    private Map<Object, Boolean> twiceAfter;
+    private Map<Object, Boolean> inAfter;
 
-    Walk(Object before, Function<Object, Object> key, java.util.function.Predicate<Object> opaque) {
+    Walk(Object before, Object after, Function<Object, Object> key, java.util.function.Predicate<Object> opaque) {
       this.before = before;
+      this.after = after;
       this.key = key;
       this.opaque = opaque;
     }
@@ -126,19 +140,55 @@ public final class Changes {
     boolean reachedTwice(Object o) {
       if (twice == null) {
         twice = new IdentityHashMap<>();
-        Map<Object, Boolean> seen = new IdentityHashMap<>();
-        java.util.ArrayDeque<Object> todo = new java.util.ArrayDeque<>();
-        push(todo, before);
-        while (!todo.isEmpty()) {
-          Object x = todo.pop();
-          if (seen.put(x, Boolean.TRUE) != null) {
-            twice.put(x, Boolean.TRUE);
-            continue;
-          }
-          children(x, todo);
-        }
+        inBefore = reach(before, twice);
       }
       return twice.containsKey(o);
+    }
+
+    /**
+     * Whether now goes to a place as an object of its own rather than as what was there changed: an object before held
+     * elsewhere, as a list put under a second key, or one after reaches by more than one way. The copy takes it as the
+     * object it has for it, or the one copy it makes of it for every place (Run), so the places hold one object there
+     * too, as they do in the store; changing what was there into it would make another.
+     */
+    boolean joins(Object now) {
+      reachedTwice(now);
+      if (inBefore.containsKey(now)) {
+        return true;
+      }
+      return afterReach().containsKey(now) && twiceAfter.containsKey(now);
+    }
+
+    /**
+     * Whether was is still in after, at another place: changing the copy's object for it into what is here now would
+     * change it there too, so what is here goes as an object of its own.
+     */
+    boolean stays(Object was) {
+      return afterReach().containsKey(was);
+    }
+
+    private Map<Object, Boolean> afterReach() {
+      if (inAfter == null) {
+        twiceAfter = new IdentityHashMap<>();
+        inAfter = reach(after, twiceAfter);
+      }
+      return inAfter;
+    }
+
+    /** What root reaches, with what it reaches more than once put into twice. */
+    private Map<Object, Boolean> reach(Object root, Map<Object, Boolean> twice) {
+      Map<Object, Boolean> seen = new IdentityHashMap<>();
+      java.util.ArrayDeque<Object> todo = new java.util.ArrayDeque<>();
+      push(todo, root);
+      while (!todo.isEmpty()) {
+        Object x = todo.pop();
+        if (seen.put(x, Boolean.TRUE) != null) {
+          twice.put(x, Boolean.TRUE);
+          continue;
+        }
+        children(x, todo);
+      }
+      return seen;
     }
 
     private void children(Object o, java.util.ArrayDeque<Object> todo) {
@@ -217,7 +267,7 @@ public final class Changes {
     }
     try {
       List<Op> ops = new ArrayList<>();
-      Walk w = new Walk(before, key, opaque);
+      Walk w = new Walk(before, after, key, opaque);
       w.inside.put(after, Boolean.TRUE);
       diff(before, after, w, ops);
       return new Changes(ops);
@@ -303,16 +353,15 @@ public final class Changes {
       return;
     }
     if (!w.leaf(was) && !w.leaf(now) && kindOf(was) == kindOf(now) && (layout(was) == layout(now))
-        && !w.reachedTwice(was)) {
+        && !w.reachedTwice(was) && !w.joins(now) && !w.stays(was)) {
       if (w.inside.put(now, Boolean.TRUE) != null) {
         throw CYCLE;
       }
       List<Op> below = new ArrayList<>();
       try {
         diff(was, now, w, below);
-        if (!below.isEmpty()) {
-          ops.add(new Into(at, new Changes(below)));
-        }
+        // Also with nothing below changed: the copy's object for was stands for now from here on (Run.changedInto).
+        ops.add(new Into(at, new Changes(below), was, now));
         return;
       } catch (Whole e) {
         // Written whole, below.
@@ -839,9 +888,33 @@ public final class Changes {
   public static final class Run {
     private final JavaShape shape;
     private final Map<j2act.internal.signals.StoreTarget, ListLog.Entry> lists = new IdentityHashMap<>();
+    /** Each snapshot object to the copy's object for it (JavaShape.detach). */
+    private final Map<Object, Object> copies;
 
     public Run(JavaShape shape) {
+      this(shape, new IdentityHashMap<>());
+    }
+
+    /** With the copies a copy made of the snapshots before, kept from run to run: see applyTo. */
+    public Run(JavaShape shape, Map<Object, Object> copies) {
       this.shape = shape;
+      this.copies = copies;
+    }
+
+    /** The copy's own object for a snapshot's: the one it made before for that very object, else a new copy. */
+    Object copy(Object value) {
+      return shape.detach(value, false, copies);
+    }
+
+    /**
+     * What the copy's object for was was changed into stands for now: put at another place later, now is that object,
+     * which the copy's store reads as it is now (ADR 0035, one object at two places).
+     */
+    void changedInto(Object was, Object now) {
+      Object had = was != null && now != null ? copies.get(was) : null;
+      if (had != null && !copies.containsKey(now)) {
+        copies.put(now, had);
+      }
     }
 
     /** A list about to be written: its entry, or null when another write is staged on it, which says nothing. */
@@ -876,6 +949,9 @@ public final class Changes {
    * Writes these changes into the draft view of a copy, as its derive does: each place written once. What goes in
    * whole, a value put or an element spliced in, goes in as a copy that shares nothing with the snapshot, so the copy
    * holds an object at two places only where the store does: a copy changed by places would otherwise change both.
+   * And where the store does, the copy does too: a snapshot keeps the object of what nobody wrote, so one object is
+   * one copy, in one run and, with the copies the run is given, in every run since the copy began (StoreMirror),
+   * as a copy that took the whole snapshot at once has it.
    */
   public void applyTo(JavaShape shape, Object draft, Run run) {
     j2act.internal.signals.StoreTarget root = shape.targetOf(draft);
@@ -911,7 +987,7 @@ public final class Changes {
         }
         Object[] items = new Object[s.items.length];
         for (int i = 0; i < items.length; i++) {
-          items[i] = shape.detach(s.items[i], false);
+          items[i] = run != null ? run.copy(s.items[i]) : shape.detach(s.items[i], false);
         }
         shape.rt.storeSplice(target, s.at, s.count, items);
       } else if (op instanceof Put) {
@@ -928,7 +1004,7 @@ public final class Changes {
           // A copy of its own: the snapshot's object may be one the copy holds elsewhere still, as a list moved from
           // one key to another, and a store's one object is one node, which a change below one place would change at
           // both (fresh). A map's key or a set's member goes as it is, matched by equals.
-          shape.rt.storeSet(target, p.key, shape.detach(p.value, false));
+          shape.rt.storeSet(target, p.key, run != null ? run.copy(p.value) : shape.detach(p.value, false));
         }
       } else {
         Into into = (Into) op;
@@ -944,6 +1020,9 @@ public final class Changes {
           }
         }
         into.changes.apply(shape, below, run);
+        if (run != null) {
+          run.changedInto(into.was, into.now);
+        }
       }
     }
   }

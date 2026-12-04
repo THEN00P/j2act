@@ -149,6 +149,51 @@ class SharedStateTest {
     }
   }
 
+  @BrowserScoped
+  public static class Guesses extends Store {
+    final Optimistic<Integer> likes = Reactive.createOptimistic(0);
+    final Stored<List<Note>> notes = Reactive.createOptimisticStore(new ArrayList<>(Arrays.asList(new Note(1, "a"))));
+  }
+
+  static final java.util.concurrent.atomic.AtomicReference<String> SEEN_IN_ACTION = new java.util.concurrent.atomic.AtomicReference<>();
+
+  /** A page that shows neither: what an action guesses, it reads back itself. */
+  static final class BlindPage extends LiveComponent {
+    @Override protected View setup() {
+      Guesses store = useBrowserStore(Guesses.class);
+      var guess = action(() -> {
+        store.likes.update(n -> n + 1);
+        store.notes.update(d -> d.add(new Note(2, "b")));
+        likeGate.get(5, TimeUnit.SECONDS);
+        SEEN_IN_ACTION.set(store.likes.get() + "," + store.notes.get().size());
+        return null;
+      });
+      return () -> T.page("b", T.div(T.button("guess").onClick(e -> guess.run())));
+    }
+  }
+
+  /**
+   * An action's guess at a shared value or store that its page does not show is the action's to read back while it
+   * runs: the page's copy it guessed on stays while the action runs, though nothing on the page reads it.
+   */
+  @Test
+  void anActionReadsBackWhatItGuessedWhereItsPageShowsNothingOfIt() {
+    likeGate = new CompletableFuture<>();
+    SEEN_IN_ACTION.set(null);
+    try (Harness h = BrowserStoreTest.harness(BlindPage::new)) {
+      BrowserStoreTest.Page page = new BrowserStoreTest.Page(h.engine, "/", Exchange.empty()).connect();
+      page.click("guess");
+      quiet();
+      likeGate.complete(null);
+      Harness.eventually(() -> SEEN_IN_ACTION.get() != null, "the action read them back");
+      assertEquals("1,2", SEEN_IN_ACTION.get());
+      ReactiveHost hub = h.engine.browsers.values().iterator().next().hub.host;
+      Harness.eventually(() -> sizeOn(hub) == 0, "once it ended, nothing reads them: " + sizeOn(hub));
+    } finally {
+      likeGate.complete(null);
+    }
+  }
+
   @Test
   void whatNothingReadsAnyMoreStopsComing() {
     try (Harness h = BrowserStoreTest.harness(LikePage::new)) {

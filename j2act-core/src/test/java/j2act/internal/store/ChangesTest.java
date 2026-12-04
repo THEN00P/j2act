@@ -567,4 +567,196 @@ class ChangesTest {
     step.accept("the moved list changed", d -> d.get("c").add("w"));
     assertTrue(reading.size() > 0);
   }
+
+  /**
+   * Where the store holds one object at two places, so does a copy that took its changes: one list put under two
+   * keys in one revision, and a list put under another key besides its own in a later one, as a copy that took the
+   * whole snapshot at once holds them.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void oneListAtTwoPlacesIsOneOnTheCopy() {
+    Runtime copyRt = new Runtime(Runnable::run, x -> { });
+    JavaShape copyShape = new JavaShape(copyRt);
+    java.util.Map<String, List<String>> initial = new java.util.LinkedHashMap<>();
+    initial.put("a", new ArrayList<>(List.of("x")));
+    Object store = shape.create(initial);
+    Object[] before = {shape.snapshot(store)};
+    java.util.Map<Object, Object> copies = new java.util.IdentityHashMap<>();
+    Object copy = copyShape.create(copyShape.detach(before[0], false, copies));
+    java.util.function.BiConsumer<String, java.util.function.Consumer<java.util.Map<String, List<String>>>> step =
+      (what, write) -> {
+        shape.update(store, write);
+        rt.flush();
+        Object after = shape.snapshot(store);
+        Changes changes = Changes.between(before[0], after, JavaShape.ROW_KEY);
+        assertNotNull(changes, what);
+        copyShape.<java.util.Map<String, List<String>>>update(copy, d -> {
+          Changes.Run run = new Changes.Run(copyShape, copies);
+          changes.applyTo(copyShape, d, run);
+          run.close();
+        });
+        copyRt.flush();
+        assertEquals(shared(after), shared(copyShape.snapshot(copy)), what);
+        before[0] = after;
+      };
+    java.util.function.BiPredicate<String, String> one = (k1, k2) -> {
+      java.util.Map<?, ?> has = (java.util.Map<?, ?>) copyShape.snapshot(copy);
+      return has.get(k1) == has.get(k2);
+    };
+    step.accept("one new list under b and c", d -> {
+      List<String> list = new ArrayList<>(List.of("p"));
+      d.put("b", list);
+      d.put("c", list);
+    });
+    assertTrue(one.test("b", "c"), "one list in one revision");
+    step.accept("changed under b", d -> d.get("b").add("q"));
+    assertTrue(one.test("b", "c"), "changed under one key, still one");
+    step.accept("a's list under e too", d -> d.put("e", d.get("a")));
+    assertTrue(one.test("a", "e"), "one list over two revisions");
+    step.accept("changed under e", d -> d.get("e").add("y"));
+    assertEquals("[x, y]", String.valueOf(((java.util.Map<?, ?>) copyShape.snapshot(copy)).get("a")));
+    step.accept("two empty lists", d -> {
+      d.put("f", new ArrayList<>());
+      d.put("g", new ArrayList<>());
+    });
+    step.accept("f's list onto g, an equal one", d -> d.put("g", d.get("f")));
+    assertTrue(one.test("f", "g"), "one list where an equal one was");
+    step.accept("g's list under h, a new one under g", d -> {
+      d.put("h", d.get("g"));
+      d.put("g", new ArrayList<>(List.of("n")));
+    });
+    assertTrue(!one.test("g", "h") && one.test("f", "h"), "the list that moved on is not the one that came");
+    step.accept("changed under f", d -> d.get("f").add("z"));
+  }
+
+  /** What a map holds, and which of its keys hold one object. */
+  private static String shared(Object map) {
+    java.util.Map<?, ?> m = (java.util.Map<?, ?>) map;
+    StringBuilder b = new StringBuilder(String.valueOf(m));
+    List<Object> keys = new ArrayList<>(m.keySet());
+    for (int i = 0; i < keys.size(); i++) {
+      for (int j = i + 1; j < keys.size(); j++) {
+        if (m.get(keys.get(i)) == m.get(keys.get(j))) {
+          b.append(' ').append(keys.get(i)).append('=').append(keys.get(j));
+        }
+      }
+    }
+    return b.toString();
+  }
+
+  /**
+   * Random writes to a map of lists, lists put under other keys among them, against plain Java maps and lists, and a
+   * copy that applies each revision's changes: both hold what Java holds, one list at two places included, also with
+   * the records of what nothing reads collected between writes (seeds: -Dchanges.seeds).
+   */
+  @Test
+  void randomWritesHoldWhatJavaHoldsOnTheStoreAndOnACopy() {
+    int seeds = Integer.getInteger("changes.seeds", 300);
+    for (int seed = 0; seed < seeds; seed++) {
+      String failed = randomWrites(seed, seed % 20 == 0);
+      if (failed != null) {
+        throw new AssertionError("seed " + seed + ": " + failed);
+      }
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static String randomWrites(long seed, boolean collect) {
+    java.util.Random r = new java.util.Random(seed);
+    Runtime srcRt = new Runtime(Runnable::run, x -> { });
+    JavaShape src = new JavaShape(srcRt);
+    Runtime copyRt = new Runtime(Runnable::run, x -> { });
+    JavaShape copyShape = new JavaShape(copyRt);
+    java.util.Map<String, List<String>> model = new java.util.LinkedHashMap<>();
+    java.util.Map<String, List<String>> initial = new java.util.LinkedHashMap<>();
+    initial.put("k0", new ArrayList<>(List.of("a")));
+    model.put("k0", new ArrayList<>(List.of("a")));
+    Object store = src.create(initial);
+    Object before = src.snapshot(store);
+    java.util.Map<Object, Object> copies = new java.util.IdentityHashMap<>();
+    Object copy = copyShape.create(copyShape.detach(before, false, copies));
+    List<Object> read = new ArrayList<>();
+    int n = 0;
+    for (int step = 0; step < 40; step++) {
+      List<java.util.function.Consumer<java.util.Map<String, List<String>>>> writes = new ArrayList<>();
+      for (int o = 1 + r.nextInt(3); o > 0; o--) {
+        String k = "k" + r.nextInt(4);
+        String k2 = "k" + r.nextInt(4);
+        String v = "v" + n++;
+        List<String> at = model.get(k);
+        switch (r.nextInt(6)) {
+          case 0:
+            model.put(k, new ArrayList<>(List.of(v)));
+            writes.add(d -> d.put(k, new ArrayList<>(List.of(v))));
+            break;
+          case 1:
+            if (at != null) {
+              model.put(k2, at);
+              writes.add(d -> d.put(k2, d.get(k)));
+            }
+            break;
+          case 2:
+            if (at != null) {
+              at.add(v);
+              writes.add(d -> d.get(k).add(v));
+            }
+            break;
+          case 3:
+            if (at != null && !at.isEmpty()) {
+              at.set(0, v);
+              writes.add(d -> d.get(k).set(0, v));
+            }
+            break;
+          case 4:
+            if (at != null) {
+              model.remove(k);
+              writes.add(d -> d.remove(k));
+            }
+            break;
+          default:
+            if (at != null && !at.isEmpty()) {
+              at.remove(0);
+              writes.add(d -> d.get(k).remove(0));
+            }
+        }
+      }
+      src.<java.util.Map<String, List<String>>>update(store, d -> writes.forEach(w -> w.accept(d)));
+      srcRt.flush();
+      if (r.nextInt(3) == 0) {
+        String k = "k" + r.nextInt(4);
+        read.add(srcRt.untrack(() -> ((java.util.Map<String, Object>) store).get(k)));
+      }
+      if (r.nextInt(4) == 0) {
+        read.clear();
+      }
+      if (collect) {
+        System.gc();
+      }
+      Object after = src.snapshot(store);
+      if (!shared(after).equals(shared(model))) {
+        return "step " + step + ": the store has " + shared(after) + ", Java " + shared(model);
+      }
+      Changes changes = Changes.between(before, after, JavaShape.ROW_KEY);
+      if (changes != null) {
+        copyShape.<java.util.Map<String, List<String>>>update(copy, d -> {
+          Changes.Run run = new Changes.Run(copyShape, copies);
+          changes.applyTo(copyShape, d, run);
+          run.close();
+        });
+      } else {
+        copyShape.set(copy, copyShape.detach(after, false, copies));
+      }
+      copyRt.flush();
+      if (collect) {
+        System.gc();
+      }
+      Object has = copyShape.snapshot(copy);
+      if (!shared(has).equals(shared(model))) {
+        return "step " + step + ": the copy has " + shared(has) + ", Java " + shared(model);
+      }
+      before = after;
+    }
+    return null;
+  }
 }
