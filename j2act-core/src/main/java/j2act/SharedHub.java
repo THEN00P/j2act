@@ -50,12 +50,17 @@ final class SharedHub {
    * so that 1L and "1" are kept apart, as they are on the server.
    */
   String storageId() {
+    return storageId(engine, type, key);
+  }
+
+  /** The id a key of a store class saves its Retained State under, as storageId() writes it. */
+  static String storageId(J2Act engine, Class<?> type, Object key) {
     if (key == Store.APPLICATION) {
       return Retained.id("shared:" + type.getName() + ":");
     }
     String written;
     try {
-      written = canonical(key, new java.util.IdentityHashMap<>());
+      written = canonical(engine, key, new java.util.IdentityHashMap<>());
     } catch (RuntimeException e) {
       // A key that reaches itself: as the app's JSON writes it, or as it prints.
       try {
@@ -67,13 +72,13 @@ final class SharedHub {
     return Retained.id("shared:" + type.getName() + ":k:" + written);
   }
 
-  private String canonical(Object o, java.util.Map<Object, Boolean> inside) {
+  private static String canonical(J2Act engine, Object o, java.util.Map<Object, Boolean> inside) {
     if (o == null) {
       return "null";
     }
     j2act.internal.store.Kinds.Kind kind = j2act.internal.store.Kinds.of(o);
     if (kind == j2act.internal.store.Kinds.Kind.VALUE) {
-      return o.getClass().getName() + ":" + plain(o);
+      return o.getClass().getName() + ":" + plain(engine, o);
     }
     if (inside.put(o, Boolean.TRUE) != null) {
       throw new IllegalStateException("a key that reaches itself");
@@ -82,14 +87,14 @@ final class SharedHub {
       if (o instanceof java.util.List) {
         StringBuilder out = new StringBuilder("[");
         for (Object e : (java.util.List<?>) o) {
-          out.append(canonical(e, inside)).append(',');
+          out.append(canonical(engine, e, inside)).append(',');
         }
         return out.append(']').toString();
       }
       if (o instanceof java.util.Set) {
         java.util.List<String> members = new java.util.ArrayList<>();
         for (Object e : (java.util.Set<?>) o) {
-          members.add(canonical(e, inside));
+          members.add(canonical(engine, e, inside));
         }
         java.util.Collections.sort(members);
         return "set" + members;
@@ -97,7 +102,7 @@ final class SharedHub {
       if (o instanceof java.util.Map) {
         java.util.List<String> entries = new java.util.ArrayList<>();
         for (java.util.Map.Entry<?, ?> e : ((java.util.Map<?, ?>) o).entrySet()) {
-          entries.add(canonical(e.getKey(), inside) + "=" + canonical(e.getValue(), inside));
+          entries.add(canonical(engine, e.getKey(), inside) + "=" + canonical(engine, e.getValue(), inside));
         }
         java.util.Collections.sort(entries);
         return "map" + entries;
@@ -106,18 +111,18 @@ final class SharedHub {
       if (fields != null) {
         StringBuilder out = new StringBuilder(o.getClass().getName()).append('(');
         for (java.util.Map.Entry<String, Object> f : fields.entrySet()) {
-          out.append(f.getKey()).append('=').append(canonical(f.getValue(), inside)).append(',');
+          out.append(f.getKey()).append('=').append(canonical(engine, f.getValue(), inside)).append(',');
         }
         return out.append(')').toString();
       }
-      return o.getClass().getName() + ":" + plain(o);
+      return o.getClass().getName() + ":" + plain(engine, o);
     } finally {
       inside.remove(o);
     }
   }
 
   /** A value as the app's JSON writes it, or as it prints. */
-  private String plain(Object o) {
+  private static String plain(J2Act engine, Object o) {
     try {
       return engine.json.write(o);
     } catch (RuntimeException e) {

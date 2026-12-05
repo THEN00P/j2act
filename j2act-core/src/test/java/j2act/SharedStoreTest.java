@@ -8,6 +8,7 @@ import static j2act.Reactive.useSharedStore;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -591,6 +592,57 @@ class SharedStoreTest {
         "the write is saved once it landed: " + storage.saved);
     } finally {
       Saver.gate.complete(null);
+    }
+  }
+
+  /** A key whose equals compares its id alone: two of them with other names are equal. */
+  public static final class RoomKey {
+    private final long id;
+    private final String name;
+
+    RoomKey(long id, String name) {
+      this.id = id;
+      this.name = name;
+    }
+
+    public long getId() {
+      return id;
+    }
+
+    public String getName() {
+      return name;
+    }
+
+    @Override public boolean equals(Object o) {
+      return o instanceof RoomKey && ((RoomKey) o).id == id;
+    }
+
+    @Override public int hashCode() {
+      return Long.hashCode(id);
+    }
+
+    @Override public String toString() {
+      return "RoomKey(" + id + ", " + name + ")";
+    }
+  }
+
+  /**
+   * Retained State is found by a key's fields, so a key equal to an earlier one whose fields differ, which would find
+   * other state once the store started again, fails under the checks: while the store lives and after it ended.
+   */
+  @Test
+  void anEqualKeyWithOtherFieldsFails() {
+    try (Harness h = BrowserStoreTest.harness(RoomPage::new)) {
+      h.engine.sharedStore(Room.class, new RoomKey(1, "first")).visits.set(3);
+      h.engine.sharedStore(Room.class, new RoomKey(1, "first"));
+      IllegalArgumentException live = assertThrows(IllegalArgumentException.class,
+        () -> h.engine.sharedStore(Room.class, new RoomKey(1, "renamed")));
+      assertTrue(live.getMessage().contains("their fields differ"), live.getMessage());
+      Harness.eventually(() -> h.engine.shared.isEmpty(), "the room ended");
+      assertThrows(IllegalArgumentException.class, () -> h.engine.sharedStore(Room.class, new RoomKey(1, "renamed")),
+        "and after it ended");
+      Room again = h.engine.sharedStore(Room.class, new RoomKey(1, "first"));
+      Harness.eventually(() -> again.visits.get() == 3, "the key as it was finds its state: " + again.visits.get());
     }
   }
 

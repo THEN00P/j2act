@@ -434,8 +434,40 @@ public final class Stores {
     return false;
   }
 
-  /** The targets of fam (null: the plain stores') that are alive now. */
+  /**
+   * The targets of fam (null: the plain stores') the store is reached through: its roots, and records something reads.
+   * A record nothing reads that GC has not cleared yet is no way in, or what it held would keep its cycle until then.
+   */
   private List<StoreTarget> liveTargets(StoreFamily fam) {
+    List<StoreTarget> out = new ArrayList<>();
+    for (StoreTarget t : allTargets(fam)) {
+      if (t.u == null || read(t)) {
+        out.add(t);
+      }
+    }
+    return out;
+  }
+
+  private static boolean read(StoreTarget t) {
+    return subscribed(t.k) || subscribed(t.dk) || subscribed(t.n) || subscribed(t.h);
+  }
+
+  private static boolean subscribed(Node node) {
+    return node != null && node.subs != null;
+  }
+
+  private static boolean subscribed(Map<Object, Node> nodes) {
+    if (nodes != null) {
+      for (Node node : nodes.values()) {
+        if (subscribed(node)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private List<StoreTarget> allTargets(StoreFamily fam) {
     List<StoreTarget> out = new ArrayList<>();
     Map<Object, WeakReference<StoreTarget>> lookup = fam == null ? storeLookup : fam.mapRefs;
     if (lookup != null) {

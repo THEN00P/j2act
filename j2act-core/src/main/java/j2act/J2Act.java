@@ -702,6 +702,7 @@ public final class J2Act implements AutoCloseable {
   /** The live hub for the key, made or revived, with one more holder. */
   private SharedHub joinShared(Class<? extends Store> type, Object key) {
     SharedId id = new SharedId(type, key);
+    checkKey(type, key, shared.get(id));
     while (true) {
       SharedHub entry = shared.get(id);
       if (entry == null) {
@@ -726,6 +727,49 @@ public final class J2Act implements AutoCloseable {
       // It ended between the lookup and the lock, after its snapshot landed: the next one restores it.
     }
   }
+
+  /**
+   * Under the shared store checks, the ids each key of a store class saved its Retained State under, by key: what a key
+   * equal to an earlier one would find. Kept for the engine's life, as the checks run in development and tests only.
+   */
+  private final Map<SharedId, String> keyIds = new ConcurrentHashMap<>();
+
+  /**
+   * A key equal to the one a store started with, by its equals, finds that store, while its Retained State is found by
+   * the key's fields (SharedHub.storageId), so equal keys must have equal fields: one whose equals leaves a field out
+   * would find other state, or none, once the store ended and started again. The checks fail on it, also across a
+   * store's end; without them a live store's lookup warns.
+   */
+  private void checkKey(Class<? extends Store> type, Object key, SharedHub live) {
+    if (key == Store.APPLICATION) {
+      return;
+    }
+    String had;
+    String id;
+    if (storeChecks()) {
+      id = SharedHub.storageId(this, type, key);
+      had = keyIds.putIfAbsent(new SharedId(type, key), id);
+    } else {
+      // A plain value's equals is what it is written as: only another key object of a class of the app's can differ.
+      if (live == null || key == live.key || j2act.internal.store.Kinds.of(key) == j2act.internal.store.Kinds.Kind.VALUE) {
+        return;
+      }
+      id = SharedHub.storageId(this, type, key);
+      had = live.storageId();
+    }
+    if (had != null && !had.equals(id)) {
+      String message = "j2act.sharedStore(" + type.getSimpleName() + ".class, key): the key " + key
+        + " is equal to one this store had" + (live != null ? " (" + live.key + " now)" : "") + ", but their fields"
+        + " differ. A shared store's Retained State is found by its key's fields (ADR 0037), so a key whose equals"
+        + " leaves a field out finds other state once the store ended and started again. Give the key's class an"
+        + " equals and hashCode over all its fields, or use what its equals compares, such as its id, as the key.";
+      if (storeChecks()) {
+        throw new IllegalArgumentException(message);
+      }
+      warnOnce("shared-key:" + type.getName(), message);
+    }
+  }
+
 
   /** A hub for the key, with its Retained State back if it saved some, and its store made on its lane. */
   private SharedHub newShared(Class<? extends Store> type, Object key) {
