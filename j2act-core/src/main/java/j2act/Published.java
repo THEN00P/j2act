@@ -272,7 +272,13 @@ final class Published {
       }
       State numbered = now.at(next);
       if (entry.cell instanceof StoreCell) {
-        numbered = withChanges(entry.last, numbered, host.stores()::opaque);
+        // A shallow store's slots each hold one value, served by reference: replaced whole, never looked into, as its
+        // copy holds them (StoreCell.shallow).
+        State was = entry.last;
+        State is = numbered;
+        numbered = withChanges(entry.last, numbered, ((StoreCell) entry.cell).shallow()
+          ? o -> was == null || o != was.value && o != is.value || host.stores().opaque(o)
+          : host.stores()::opaque);
       }
       entry.last = numbered.after(entry.last, host.writing);
       host.lastStates.put(entry.cell, entry.last);

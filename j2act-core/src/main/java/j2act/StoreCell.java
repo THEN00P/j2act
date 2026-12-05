@@ -10,6 +10,8 @@ class StoreCell extends Cell {
   final JavaShape shape;
   final Object view;
   private boolean optimistic;
+  /** A shallow store (createShallowStore): what it holds is served by reference, and so is a copy's (ADR 0035). */
+  private boolean shallow;
 
   StoreCell(Tab tab, String address, Object initial) {
     this(tab, address, initial, false);
@@ -18,6 +20,7 @@ class StoreCell extends Cell {
   StoreCell(Tab tab, String address, Object initial, boolean shallow) {
     super(tab, address);
     this.shape = tab.host.stores();
+    this.shallow = shallow;
     this.view = onLane(() -> shape.create(initial, shallow));
     tab.host.storeTabs.put(shape.targetOf(view), tab);
   }
@@ -73,13 +76,21 @@ class StoreCell extends Cell {
   }
 
   /** A copy of another graph's store (ADR 0037): derive answers what that graph last published. */
-  StoreCell(Tab tab, String address, j2act.internal.signals.Stores.Derive derive, Object seed, boolean optimistic) {
+  StoreCell(Tab tab, String address, j2act.internal.signals.Stores.Derive derive, Object seed, boolean optimistic,
+      boolean shallow) {
     super(tab, address);
     this.shape = tab.host.stores();
-    // As the store it copies: a stub's copy of an optimistic store takes an action's writes as guesses, as it does.
+    // As the store it copies: a stub's copy of an optimistic store takes an action's writes as guesses, as it does,
+    // and a shallow store's copy serves what it holds by reference, as it does.
     this.optimistic = optimistic;
-    this.view = onLane(() -> shape.createMirror(derive, seed, optimistic));
+    this.shallow = shallow;
+    this.view = onLane(() -> shape.createMirror(derive, seed, optimistic, shallow));
     tab.host.storeTabs.put(shape.targetOf(view), tab);
+  }
+
+  /** Whether it is a shallow store. */
+  boolean shallow() {
+    return shallow;
   }
 
   /** Whether an action's writes to it are guesses. */

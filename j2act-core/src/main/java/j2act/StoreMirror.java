@@ -24,7 +24,7 @@ final class StoreMirror extends StoreCell implements Mirrors.Mirror {
       return null;
     })));
     // A copy of the snapshot, as each reconcile takes (Copying.derive): a store's raw objects are its own.
-    Copying copying = new Copying(tab, source.address, feed);
+    Copying copying = new Copying(tab, source.address, feed, source.shallow());
     Object seed = first != null && first.value != null ? copying.copy(first.value)
       : tab.host.stores().emptyLike(source.view);
     if (first != null) {
@@ -36,7 +36,7 @@ final class StoreMirror extends StoreCell implements Mirrors.Mirror {
   }
 
   private StoreMirror(Tab tab, StoreCell source, Feed feed, Object seed, Runnable released, Copying copying) {
-    super(tab, "mirror:" + source.address, copying::derive, seed, source.optimistic());
+    super(tab, "mirror:" + source.address, copying::derive, seed, source.optimistic(), source.shallow());
     this.source = source;
     this.feed = feed;
     this.released = released;
@@ -71,10 +71,14 @@ final class StoreMirror extends StoreCell implements Mirrors.Mirror {
     int applied;
     int reconciled;
 
-    Copying(Tab tab, String address, Feed feed) {
+    /** Of a shallow store: what its slots hold goes as it is, by reference, as the store serves it. */
+    private final boolean shallow;
+
+    Copying(Tab tab, String address, Feed feed, boolean shallow) {
       this.tab = tab;
       this.address = address;
       this.feed = feed;
+      this.shallow = shallow;
     }
 
     Object derive(Object draft) throws Exception {
@@ -92,7 +96,7 @@ final class StoreMirror extends StoreCell implements Mirrors.Mirror {
       if (base != null) {
         java.util.List<j2act.internal.store.Changes> steps = feed.changesSince(base);
         if (steps != null) {
-          j2act.internal.store.Changes.Run run = new j2act.internal.store.Changes.Run(shape, copies());
+          j2act.internal.store.Changes.Run run = new j2act.internal.store.Changes.Run(shape, copies(), shallow);
           for (j2act.internal.store.Changes step : steps) {
             step.applyTo(shape, draft, run);
           }
@@ -129,7 +133,7 @@ final class StoreMirror extends StoreCell implements Mirrors.Mirror {
 
     /** The copy's own object for a snapshot's, the one it made before for that very object if it did. Lane-only. */
     Object copy(Object snapshot) {
-      return tab.host.stores().detach(snapshot, false, copies());
+      return tab.host.stores().detach(snapshot, shallow, copies());
     }
 
     private java.util.Map<Object, Object> copies() {

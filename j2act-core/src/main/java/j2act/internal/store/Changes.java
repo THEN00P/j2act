@@ -897,13 +897,21 @@ public final class Changes {
 
     /** With the copies a copy made of the snapshots before, kept from run to run: see applyTo. */
     public Run(JavaShape shape, Map<Object, Object> copies) {
+      this(shape, copies, false);
+    }
+
+    /** With shallow, for a shallow store's copy: what goes into a slot goes as it is, by reference, as the store has it. */
+    public Run(JavaShape shape, Map<Object, Object> copies, boolean shallow) {
       this.shape = shape;
       this.copies = copies;
+      this.shallow = shallow;
     }
+
+    private final boolean shallow;
 
     /** The copy's own object for a snapshot's: the one it made before for that very object, else a new copy. */
     Object copy(Object value) {
-      return shape.detach(value, false, copies);
+      return shallow ? value : shape.detach(value, false, copies);
     }
 
     /**

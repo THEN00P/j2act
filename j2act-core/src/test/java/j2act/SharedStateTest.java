@@ -194,6 +194,47 @@ class SharedStateTest {
     }
   }
 
+  @BrowserScoped
+  public static class Shelf extends Store {
+    final Stored<List<ArrayList<String>>> rows = Reactive.createShallowStore(
+      new ArrayList<>(List.of(new ArrayList<>(List.of("a")))));
+    final Stored<java.util.Map<String, ArrayList<String>>> byName = Reactive.createShallowStore(
+      new java.util.LinkedHashMap<>(java.util.Map.of("k", new ArrayList<>(List.of("x")))));
+  }
+
+  static final class ShelfPage extends LiveComponent {
+    @Override protected View setup() {
+      Shelf shelf = useBrowserStore(Shelf.class);
+      return () -> {
+        ArrayList<String> first = shelf.rows.get().get(0);
+        ArrayList<String> named = shelf.byName.get().get("k");
+        return T.page("s", T.div(T.span("first:" + first + ";size:" + shelf.rows.get().size() + ";k:" + named + ";"),
+          T.button("rename").onClick(e -> shelf.byName.update(d -> d.put("k", new ArrayList<>(List.of("y", "z"))))),
+          T.button("replace").onClick(e -> shelf.rows.update(d -> d.set(0, new ArrayList<>(List.of("b", "c"))))),
+          T.button("add").onClick(e -> shelf.rows.update(d -> d.add(new ArrayList<>(List.of("d")))))));
+      };
+    }
+  }
+
+  /**
+   * A shallow store serves what it holds as it is, and so does a page's copy of it: a row of a list of lists is the
+   * list itself, replaced whole by a write, on the page that wrote and on another.
+   */
+  @Test
+  void aPageReadsAShallowStoreAsTheStoreServesIt() {
+    try (Harness h = BrowserStoreTest.harness(ShelfPage::new)) {
+      BrowserStoreTest.Page[] tabs = twoTabs(h);
+      assertTrue(tabs[0].html.contains("first:[a];size:1;k:[x];"), tabs[0].html);
+      int fromSecond = tabs[1].conn.size();
+      tabs[0].click("replace");
+      tabs[1].awaitPatch(fromSecond, "first:[b, c];size:1;");
+      tabs[0].click("add");
+      tabs[1].awaitPatch(fromSecond, "first:[b, c];size:2;");
+      tabs[0].click("rename");
+      tabs[1].awaitPatch(fromSecond, "k:[y, z];");
+    }
+  }
+
   @Test
   void whatNothingReadsAnyMoreStopsComing() {
     try (Harness h = BrowserStoreTest.harness(LikePage::new)) {

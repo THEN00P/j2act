@@ -628,9 +628,15 @@ public final class JavaShape implements StoreShape {
    * its guess at once.
    */
   public Object createMirror(j2act.internal.signals.Stores.Derive derive, Object seed, boolean optimistic) {
+    return createMirror(derive, seed, optimistic, false);
+  }
+
+  /** With shallow, of a shallow store: what it holds is served by reference, as the store it copies serves it. */
+  public Object createMirror(j2act.internal.signals.Stores.Derive derive, Object seed, boolean optimistic,
+      boolean shallow) {
     rt.storeShape(this);
-    return optimistic ? rt.createOptimisticStore(derive, seed, JavaShape::mirrorKey, false, false)
-      : rt.createProjection(derive, seed, JavaShape::mirrorKey, false, false);
+    return optimistic ? rt.createOptimisticStore(derive, seed, JavaShape::mirrorKey, shallow, false)
+      : rt.createProjection(derive, seed, JavaShape::mirrorKey, shallow, false);
   }
 
   /**
