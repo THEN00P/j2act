@@ -635,6 +635,16 @@ public final class Runtime {
     return false;
   }
 
+  /** Whether a transaction that has not landed holds this node: its write, its pass or its effect's run. */
+  public boolean held(Node node) {
+    for (Scheduler.Transaction t : scheduler.transactions) {
+      if (holds(t, node)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private boolean holds(Scheduler.Transaction t, Node node) {
     if (node.x != null && node.x.transaction != null && Scheduler.resolveTx(node.x.transaction) == t) {
       return true;

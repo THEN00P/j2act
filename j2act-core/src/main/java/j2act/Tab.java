@@ -1012,7 +1012,9 @@ public final class Tab {
    * so only its own loads keep a navigation back, for no longer than pendingMs (ADR 0037).
    */
   private boolean awaitingData() {
-    return rt.holding();
+    // Only what the navigation's own write waits in: an action still running on the page being left, or a load of it,
+    // holds a transaction of its own, which the next page does not wait for unless it reads what that one holds.
+    return rt.holding() && rt.held(routeCell.node);
   }
 
   /** Renders the fallback (or a plain message) in place, keeping the URL. */

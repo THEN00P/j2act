@@ -108,6 +108,35 @@ class RetainedCheckpointTest {
     }
   }
 
+  /** A retained value whose initial value differs from run to run, and which nobody writes. */
+  static final class Rolled extends LiveComponent {
+    @Override protected View setup() {
+      var pick = createRetained("pick", "r" + java.util.UUID.randomUUID());
+      return () -> T.page("r", T.span("pick=" + pick.get() + ";"));
+    }
+  }
+
+  /**
+   * A checkpoint saves a value that started from its initial value, as a shutdown would: storage does not hold it, and
+   * an initial value that differs from run to run would otherwise come back as another after a crash.
+   */
+  @Test
+  void aCheckpointSavesAnInitialValueNobodyWrote() {
+    CountingStorage storage = new CountingStorage();
+    try (Harness h = harness(Rolled::new, storage, b -> b.withCheckpointInterval(Duration.ofMillis(100)));
+        Harness next = harness(Rolled::new, storage, b -> b.withCheckpointInterval(Duration.ofMillis(100)))) {
+      String first = h.load();
+      h.connect();
+      String pick = first.substring(first.indexOf("pick="), first.indexOf(';', first.indexOf("pick=")) + 1);
+      Harness.eventually(() -> storage.has(h.token), "a checkpoint with no write");
+      int saves = storage.saves.get();
+      sleep(400);
+      assertEquals(saves, storage.saves.get(), "and once only");
+      String html = next.load("/", remount(h.token));
+      assertTrue(html.contains(pick), pick + " after a crash: " + html);
+    }
+  }
+
   @Test
   void aRestoredTabIsCheckpointedAgainSinceItsSnapshotWasUsedUp() {
     CountingStorage storage = new CountingStorage();

@@ -360,6 +360,19 @@ class BrowserStoreTest {
     }
   }
 
+  @Test
+  void checkpointsSaveABrowsersRetainedValuesNobodyWrote() {
+    RetainedStateTest.CountingStorage storage = new RetainedStateTest.CountingStorage();
+    try (Harness h = new Harness(PlayerPage::new, b -> b
+        .withRetainedStateStorage(storage).withCheckpointInterval(Duration.ofMillis(100)))) {
+      Page page = new Page(h.engine, "/", Exchange.empty());
+      String cookie = cookieValue(page.result.setCookies());
+      page.connect();
+      Harness.eventually(() -> storage.inner.load(Retained.id("browser:" + cookie)).isPresent(),
+        "a checkpoint of the browser, whose values are all initial");
+    }
+  }
+
   static final AtomicInteger cleanups = new AtomicInteger();
   static final AtomicInteger cleanedStarts = new AtomicInteger();
 
