@@ -64,6 +64,11 @@ public final class JavaShape implements StoreShape {
   /** What a host knows a store must not look into, beyond what a class says of itself. */
   private java.util.function.Predicate<Object> opaque = value -> false;
 
+  /** Whether a store holds value as one value, as a test added here says. */
+  public boolean opaque(Object value) {
+    return value != null && opaque.test(value);
+  }
+
   /** Adds a test for objects a store treats as one value: never copied, never read into. */
   public void opaque(java.util.function.Predicate<Object> test) {
     java.util.function.Predicate<Object> before = opaque;
@@ -156,8 +161,12 @@ public final class JavaShape implements StoreShape {
     return detach(raw, shallow, new java.util.IdentityHashMap<>());
   }
 
+  /**
+   * With what done maps each object detached before to, which it reuses and adds to: an object met again, in this
+   * value or one detached earlier with the same map, is the one copy, so what is one object in raw stays one.
+   */
   @SuppressWarnings("unchecked")
-  private Object detach(Object raw, boolean shallow, Map<Object, Object> done) {
+  public Object detach(Object raw, boolean shallow, Map<Object, Object> done) {
     if (raw instanceof StoreView) {
       raw = rt.snapshot(raw);
     }
@@ -277,11 +286,21 @@ public final class JavaShape implements StoreShape {
   }
 
   /**
-   * A copy of a list, of its own class when that is a public one with a constructor taking nothing, such as a
-   * LinkedList, so a field declared as that class can take it back; an ArrayList otherwise.
+   * A copy of a list: of a Vec, or of an ArrayList of some length, a Vec, which the next copy shares until it writes
+   * (a field declared as a list class gets one of those back, Kinds.fit); otherwise of its own class when that is a
+   * public one with a constructor taking nothing, such as a LinkedList, so a field declared as that class can take it
+   * back; an ArrayList otherwise.
    */
   @SuppressWarnings("unchecked")
   private static List<Object> copyList(List<?> source) {
+    if (source instanceof Vec) {
+      // A copy of a store's own list: at once, sharing all until either writes.
+      return ((Vec<Object>) source).fork();
+    }
+    if (source.getClass() == ArrayList.class && source.size() >= 16) {
+      // A list of some length the store copies from now on at once, written where it changes (Vec).
+      return new Vec<>((List<Object>) source);
+    }
     if (!(source instanceof StoreView) && java.lang.reflect.Modifier.isPublic(source.getClass().getModifiers())) {
       try {
         List<Object> copy = (List<Object>) source.getClass().getConstructor().newInstance();
@@ -379,6 +398,17 @@ public final class JavaShape implements StoreShape {
         throw new IllegalArgumentException(copy.layout.type.getName() + " has no field " + key);
       }
       copy.values[i] = value;
+    }
+  }
+
+  /** A list's splice in one step: what the index writes and the length write would leave. */
+  @Override @SuppressWarnings("unchecked") public void splice(Object owned, int at, int count, Object[] items) {
+    List<Object> list = (List<Object>) owned;
+    if (count > 0) {
+      list.subList(at, at + count).clear();
+    }
+    if (items.length > 0) {
+      list.addAll(at, java.util.Arrays.asList(items));
     }
   }
 
@@ -496,7 +526,8 @@ public final class JavaShape implements StoreShape {
       return;
     }
     at(owner.target, () -> {
-      below(rt.storeGet(owner.target, name));
+      Object value = rt.storeGet(owner.target, name);
+      below(value);
       return null;
     });
   }
@@ -590,6 +621,89 @@ public final class JavaShape implements StoreShape {
   }
 
   /**
+   * A copy of another graph's store, as this graph reads it (ADR 0037): an optimistic store whose derive answers what
+   * the other graph last published, each answer merged into the last, so a reader here is told only of what changed.
+   * Rows pair by their id field when their class has one, as Solid's reconcile pairs by id, and by position
+   * otherwise, and what changed in a paired row is told property by property. Optimistic, so an action here can show
+   * its guess at once.
+   */
+  public Object createMirror(j2act.internal.signals.Stores.Derive derive, Object seed, boolean optimistic) {
+    return createMirror(derive, seed, optimistic, false);
+  }
+
+  /** With shallow, of a shallow store: what it holds is served by reference, as the store it copies serves it. */
+  public Object createMirror(j2act.internal.signals.Stores.Derive derive, Object seed, boolean optimistic,
+      boolean shallow) {
+    rt.storeShape(this);
+    return optimistic ? rt.createOptimisticStore(derive, seed, JavaShape::mirrorKey, shallow, false)
+      : rt.createProjection(derive, seed, JavaShape::mirrorKey, shallow, false);
+  }
+
+  /**
+   * An empty value of a record's type as the store holds it, a copy of its components with none set yet, for a store
+   * that has no value of it yet, as another server's copy before the holder's first answer (ADR 0037); null for any
+   * other type. A record exists only once built, so an instance of it cannot stand in.
+   */
+  public static Object emptyRecord(Class<?> type) {
+    if (Kinds.of(type) != Kinds.Kind.RECORD) {
+      return null;
+    }
+    Kinds.Layout l = Kinds.layout(type);
+    return l == null ? null : new Copy(l, new Object[l.fields.length]);
+  }
+
+  /**
+   * An empty value of the kind a store's view holds, for a copy of it whose first answer has not come: a list, a map
+   * or a set, or the store's own copy of an object of the bean's class with nothing in it.
+   */
+  public Object emptyLike(Object view) {
+    if (view instanceof ListView) {
+      return new ArrayList<>();
+    }
+    if (view instanceof MapView) {
+      return new LinkedHashMap<>();
+    }
+    if (view instanceof SetView) {
+      return new java.util.LinkedHashSet<>();
+    }
+    Kinds.Layout l = view instanceof BeanView ? Kinds.layout(((BeanView) view).type) : null;
+    return l == null ? new ArrayList<>() : new Copy(l, new Object[l.fields.length]);
+  }
+
+  /** What applied changes did to each list of a copy (ListLog), by its target; lane-only. */
+  private Map<Object, ListLog> listLogs;
+
+  public ListLog listLog(j2act.internal.signals.StoreTarget target) {
+    if (listLogs == null) {
+      listLogs = new WeakIdentityMap<>();
+    }
+    ListLog log = listLogs.get(target);
+    if (log == null) {
+      log = new ListLog();
+      listLogs.put(target, log);
+    }
+    return log;
+  }
+
+  /** The log of a list's applied changes, if it has one. */
+  public ListLog listLogIfAny(j2act.internal.signals.StoreTarget target) {
+    return listLogs == null ? null : listLogs.get(target);
+  }
+
+  /** What pairs a list's rows that are not the same object in a copy of a store: their id field. */
+  public static final java.util.function.Function<Object, Object> ROW_KEY = JavaShape::mirrorKey;
+
+  private static Object mirrorKey(Object row) {
+    if (row == null || row instanceof List || row instanceof Map || row instanceof Set || row instanceof StoreView
+        || row instanceof Copy || Kinds.of(row) == Kinds.Kind.VALUE) {
+      return null;
+    }
+    Kinds.Layout l = layout(row);
+    Integer id = l == null ? null : l.index.get("id");
+    return id == null ? null : Kinds.read(l.fields[id], row);
+  }
+
+  /**
    * A row's key. The engine asks it of every object it pairs, as Solid asks `row.id`, and an object below a row,
    * such as its address, is not a row: a key typed for the row's class has no key for it.
    */
@@ -603,6 +717,11 @@ public final class JavaShape implements StoreShape {
     } catch (ClassCastException e) {
       return null;
     }
+  }
+
+  /** Marks the store as about to change, so isPending is true for it until the action around this ends. */
+  public void affects(Object view) {
+    rt.storeAffects(view);
   }
 
   /** The node behind a derived store, for refresh. */
@@ -630,7 +749,11 @@ public final class JavaShape implements StoreShape {
 
   /** One property, by the fields that lead to it: tracked, and only that property. */
   public Object readPath(Object view, String[] path) {
-    return at(targetOf(view), () -> present(rt.storeGet(follow(view, path, path.length - 1), path[path.length - 1])));
+    return at(targetOf(view), () -> {
+      StoreTarget owner = follow(view, path, path.length - 1);
+      Object value = rt.storeGet(owner, path[path.length - 1]);
+      return present(value);
+    });
   }
 
   /** Writes one property, with no draft. */
@@ -643,7 +766,9 @@ public final class JavaShape implements StoreShape {
 
   /** The whole value as real objects, tracked: whoever reads it runs again on any change in it. */
   public Object deep(Object view) {
-    return at(targetOf(view), () -> rt.deep(view));
+    return at(targetOf(view), () -> {
+      return rt.deep(view);
+    });
   }
 
   /** Puts back a value a snapshot kept. */

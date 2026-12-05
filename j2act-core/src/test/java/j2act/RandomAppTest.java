@@ -110,10 +110,26 @@ class RandomAppTest {
 
     volatile int kept;
 
+    /**
+     * The browser's lane applies a tab's writes when the tab's job ends, and an action's when the action ends well
+     * (ADR 0037): what the pages end up showing is the write it applied last, so that is where this is noted.
+     */
     void write(Signal<Integer> n) {
       int value = written.incrementAndGet();
-      shown = value;
-      n.set(value);
+      n.update(old -> {
+        shown = value;
+        return value;
+      });
+    }
+
+    /** n's write, and the lines brought to what they are for n, in place: they come, go, move and change with it. */
+    void write(Shared shared) {
+      int value = written.incrementAndGet();
+      shared.n.update(old -> {
+        shown = value;
+        return value;
+      });
+      shared.lines.update(lines -> toward(lines, value));
     }
   }
 
@@ -232,9 +248,86 @@ class RandomAppTest {
     return n % 3 == 2;
   }
 
+  /** A line of the browser's lines: an id and a text, which n changes. */
+  public static class Line {
+    private long id;
+    private String text;
+
+    Line() {
+    }
+
+    Line(long id, String text) {
+      this.id = id;
+      this.text = text;
+    }
+
+    public long getId() {
+      return id;
+    }
+
+    public String getText() {
+      return text;
+    }
+
+    public void setText(String text) {
+      this.text = text;
+    }
+  }
+
+  /** The lines for n: the rows of n, each with a text that changes with n. */
+  static List<Line> linesFor(int n) {
+    List<Line> out = new ArrayList<>();
+    for (int k : rowsFor(n)) {
+      out.add(new Line(k, "t" + k + "." + Math.floorMod(n + k, 3)));
+    }
+    return out;
+  }
+
+  /**
+   * Brings lines to linesFor(n) in place, as an app's writes do: what is not there goes, what is there in another place
+   * moves, a text that changed is set on the line or the line is replaced by one with the same id, and what is new
+   * comes, each where it belongs.
+   */
+  static void toward(List<Line> lines, int n) {
+    List<Line> want = linesFor(n);
+    java.util.Set<Long> ids = new java.util.HashSet<>();
+    for (Line l : want) {
+      ids.add(l.getId());
+    }
+    lines.removeIf(l -> !ids.contains(l.getId()));
+    for (int i = 0; i < want.size(); i++) {
+      Line w = want.get(i);
+      int at = -1;
+      for (int j = i; j < lines.size(); j++) {
+        if (lines.get(j).getId() == w.getId()) {
+          at = j;
+          break;
+        }
+      }
+      if (at < 0) {
+        lines.add(i, new Line(w.getId(), w.getText()));
+        continue;
+      }
+      if (at != i) {
+        lines.add(i, lines.remove(at));
+      }
+      if (!lines.get(i).getText().equals(w.getText())) {
+        if (n % 2 == 0) {
+          lines.get(i).setText(w.getText());
+        } else {
+          lines.set(i, new Line(w.getId(), w.getText()));
+        }
+      }
+    }
+    while (lines.size() > want.size()) {
+      lines.remove(lines.size() - 1);
+    }
+  }
+
   @BrowserScoped
   public static class Shared extends Store {
     final Signal<Integer> n = createSignal(0);
+    final Stored<List<Line>> lines = j2act.Reactive.createStore(linesFor(0));
     final RetainedSignal<Integer> kept = createRetained("kept", 0);
     final Memo<Integer> doubled = createMemo(() -> n.get() * 2);
     final Memo<String> remote = createMemo((AsyncSupplier<String>) () -> world.landing("r" + n.get(), null));
@@ -404,7 +497,7 @@ class RandomAppTest {
 
       var save = action((Gate gate) -> {
         me.knowsTab("an action's body");
-        world.write(shared.n);
+        world.write(shared);
         me.drafted = world.drafts.incrementAndGet();
         draft.set(me.drafted);
         gate.started.countDown();
@@ -463,7 +556,7 @@ class RandomAppTest {
           }),
           T.button("store" + me.id).onClick(e -> {
             me.running("a handler");
-            world.write(shared.n);
+            world.write(shared);
           }),
           T.button("toggle" + me.id).onClick(e -> {
             me.running("a handler");
@@ -507,6 +600,12 @@ class RandomAppTest {
           loading(() -> r(() -> T.span("[remote=" + shared.remote.get() + "]"))).withFallback(T.span("[remote=loading]")),
           loading(() -> T.div().withId("inner" + me.id + "n" + shared.n.get()).withClient(inner)).withFallback(T.span("[inner=loading]"))));
         kids.add(r(() -> child.get() ? new Child(url) : null));
+        // Buttons that come and go while their component stays, by a value other tabs write too: a render drops their
+        // handlers, which a click the page sent before it had that render may still name (Handlers.eligible).
+        kids.add(r(() -> shared.n.get() % 2 == 0 ? T.button("even" + me.id).onClick(e -> me.running("a handler"))
+          : T.span("[odd" + me.id + "]")));
+        kids.add(shared.n.get() % 3 == 0 ? T.button("third" + me.id).onClick(e -> me.running("a handler"))
+          : T.span("[notthird" + me.id + "]"));
         kids.add(T.tag("table", r(() -> T.each(rowsFor(shared.n.get()), k -> rr(new Object[] {me, shared, k},
           () -> T.tag("tr", T.tag("td", "[bare" + me.id + "." + k + "=" + (shared.n.get() + k) + "]")).withKey(k))))));
         // Unkeyed rows, kept for their item only where they stay, as the enhancer's rows are: these shift as n turns.
@@ -532,6 +631,10 @@ class RandomAppTest {
         })));
         kids.add(T.div(r(() -> kk(rowsFor(shared.n.get()), k -> k, kr(new Object[] {me, shared},
           k -> T.input().attr("value", "kf" + me.id + "." + k + "=" + (shared.n.get() + k)))))));
+        // A keyed list of a store's list, which the browser's writes change in place: the page's copy follows what
+        // changed (ADR 0037), and the list follows that (ADR 0036).
+        kids.add(T.div(r(() -> kk(shared.lines.get(), Line::getId, kr(new Object[] {me},
+          line -> T.span("[line" + me.id + "." + line.getId() + "=" + line.getText() + "]"))))));
         kids.add(T.tag("template", r(() -> T.span("[tpl" + me.id + "=" + shared.n.get() + "]"))));
         kids.add(T.tag("iframe", r(() -> new Text("[ifr" + me.id + "=" + shared.n.get() + "]"))));
         kids.add(T.tag("noscript", r(() -> new Text("[nos" + me.id + "=" + shared.n.get() + "]"))));
@@ -609,6 +712,8 @@ class RandomAppTest {
     final Map<String, String> callbacks = new HashMap<>();
     final List<String> problems = new ArrayList<>();
     final List<String> recent = new ArrayList<>();
+    /** Every handler id a page this tab showed had for a click. */
+    final java.util.Set<String> everClicks = new java.util.HashSet<>();
 
     BrowserTab(J2Act engine, ServeResult served, String url) {
       doc = served.html();
@@ -831,17 +936,31 @@ class RandomAppTest {
       return tab;
     }
 
-    /** Waits until every lane has done what it was given so far. */
+    /**
+     * Waits until every lane has done what it was given so far: the tabs' and their browsers' (ADR 0037), a few times
+     * over, since a write goes from a tab to its browser and the browser's revision back.
+     */
     void settleLanes() {
-      for (BrowserTab tab : tabs) {
-        CompletableFuture<Void> done = new CompletableFuture<>();
-        tab.tab.host.job(() -> done.complete(null));
-        try {
-          done.get(5, TimeUnit.SECONDS);
-        } catch (Exception e) {
-          fail("a lane is stuck\n" + log, e);
+      for (int round = 0; round < 3; round++) {
+        for (Browser browser : h.engine.browsers.values()) {
+          settle(browser.hub.host);
         }
+        for (BrowserTab tab : tabs) {
+          settle(tab.tab.host);
+        }
+      }
+      for (BrowserTab tab : tabs) {
         tab.apply();
+      }
+    }
+
+    private void settle(ReactiveHost host) {
+      CompletableFuture<Void> done = new CompletableFuture<>();
+      host.job(() -> done.complete(null));
+      try {
+        done.get(5, TimeUnit.SECONDS);
+      } catch (Exception e) {
+        fail("a lane is stuck\n" + log, e);
       }
     }
 
@@ -854,7 +973,7 @@ class RandomAppTest {
       String id = String.valueOf(++ack);
       log.append("  click ").append(label).append('\n');
       h.engine.onMessage(tab.conn, Json.object("type", "event", "id", id, "handler", m.group(1), "value", ""));
-      tab.conn.await(0, x -> "ack".equals(x.get("type")) && id.equals(x.get("id")));
+      awaitAck(tab, id);
       tab.apply();
       if (tab.conn.closed) {
         return false;
@@ -864,6 +983,44 @@ class RandomAppTest {
         return true;
       }
       return false;
+    }
+
+    /**
+     * A click whose element is in a render a shared revision's load holds waits for that render (ADR 0037), so the
+     * world goes on meanwhile as it does for a person: loads land, actions end and calls are answered, one at a time,
+     * until the click is acknowledged.
+     */
+    private void awaitAck(BrowserTab tab, String id) {
+      java.util.function.Predicate<Map<String, String>> acked = x -> "ack".equals(x.get("type")) && id.equals(x.get("id"));
+      int idle = 0;
+      while (tab.conn.since(0, acked).isEmpty() && !tab.conn.closed) {
+        settleLanes();
+        int[] waiting = new int[1];
+        tab.tab.host.hop(() -> waiting[0] = tab.tab.awaitingRender());
+        if (waiting[0] == 0) {
+          break;
+        }
+        if (!w.pending.isEmpty()) {
+          Landing landing = w.pending.remove(0);
+          log.append("a load lands while a click waits: ").append(landing.value).append('\n');
+          landing.land();
+        } else if (!gates.isEmpty()) {
+          log.append("an action goes on while a click waits\n");
+          gates.remove(0).open.complete(null);
+        } else if (!tab.calls.isEmpty()) {
+          answer(tab, tab.calls.remove(0));
+        } else if (idle++ < 100) {
+          // What landed can start more, as an action's write starts a load of what it changed, off the lane.
+          try {
+            Thread.sleep(10);
+          } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+          }
+        } else {
+          break;
+        }
+      }
+      tab.conn.await(0, acked);
     }
 
     /** Some component this tab shows, of a kind whose marker starts with prefix. */
@@ -903,9 +1060,17 @@ class RandomAppTest {
     }
 
     void step() throws Exception {
+      for (BrowserTab each : tabs) {
+        each.everClicks.addAll(clickIds(each.doc));
+      }
       BrowserTab tab = tabs.get(random.nextInt(tabs.size()));
       String page = someMarker(tab, "page");
       int op = random.nextInt(100);
+      if (!tab.conn.closed && !tab.conn.deaf && random.nextInt(100) < 6) {
+        otherMessage(tab);
+        settleLanes();
+        return;
+      }
       if (tab.conn.closed || tab.conn.deaf) {
         // The network is gone, or the server closed it: the page can do nothing with this socket.
         if (op < 50) {
@@ -1012,6 +1177,65 @@ class RandomAppTest {
       // Not only at rest: a page being left is still the page the user is looking at.
       if (random.nextBoolean()) {
         clickEverything(true);
+      }
+    }
+
+    private static java.util.Set<String> clickIds(String doc) {
+      java.util.Set<String> ids = new java.util.HashSet<>();
+      Matcher m = Pattern.compile("data-j2-click=\"([^\"]+)\"").matcher(doc);
+      while (m.find()) {
+        ids.add(m.group(1));
+      }
+      return ids;
+    }
+
+    /**
+     * A message other than a person's click (Inbound): a click on what the page no longer shows, a callback no one was
+     * given, or one that runs no app code. What runs app code goes through the tab's gate, which refuses the first two
+     * (Handlers.eligible): the page applied the patch that removed the one, so the server sent it, and the other was
+     * never registered.
+     */
+    void otherMessage(BrowserTab tab) {
+      tab.apply();
+      String who = "tab" + tabs.indexOf(tab);
+      int which = random.nextInt(7);
+      if (which == 0) {
+        List<String> gone = new ArrayList<>(tab.everClicks);
+        gone.removeAll(clickIds(tab.doc));
+        Collections.sort(gone);
+        String handler = gone.isEmpty() ? "never-rendered" : gone.get(random.nextInt(gone.size()));
+        String id = String.valueOf(++ack);
+        log.append("  ").append(who).append(" clicks what it no longer shows\n");
+        h.engine.onMessage(tab.conn, Json.object("type", "event", "id", id, "handler", handler, "value", ""));
+        awaitAck(tab, id);
+        tab.apply();
+        if ("true".equals(tab.ackResults.get(id))) {
+          w.violation("a click on a handler the page no longer shows ran: " + handler);
+        }
+      } else if (which == 1) {
+        long before = h.engine.stats().rejectedEvents.get();
+        log.append("  ").append(who).append(" calls back what it was never given\n");
+        h.engine.onMessage(tab.conn, Json.object("type", "callback", "handler", "never-given", "args", "[]"));
+        settleLanes();
+        if (h.engine.stats().rejectedEvents.get() <= before) {
+          w.violation("a callback no one was given was not refused");
+        }
+      } else if (which == 2) {
+        log.append(who).append(" resyncs\n");
+        h.engine.onMessage(tab.conn, Json.object("type", "resync"));
+      } else if (which == 3) {
+        log.append(who).append(" says live content it never had is gone\n");
+        h.engine.onMessage(tab.conn, Json.object("type", "liveGone", "anchor", "never-live"));
+      } else if (which == 4) {
+        log.append(who).append(" reports a client error\n");
+        h.engine.onMessage(tab.conn, Json.object("type", "clientError", "client", "never-made", "error", PLANNED));
+      } else if (which == 5) {
+        log.append(who).append(" asks for its browser cookie again\n");
+        h.engine.onMessage(tab.conn, Json.object("type", "browserCookieRetry"));
+      } else {
+        log.append(who).append(" sends what no server knows, and forgets a token it never had\n");
+        h.engine.onMessage(tab.conn, Json.object("type", "nonsense"));
+        h.engine.onMessage(tab.conn, Json.object("type", "forget", "token", "never-issued"));
       }
     }
 
@@ -1134,7 +1358,7 @@ class RandomAppTest {
 
     /** What must be true of every tab at rest. */
     void check() {
-      int n = w.written.get();
+      int n = w.shown;
       for (BrowserTab tab : tabs) {
         String at = "tab" + tabs.indexOf(tab) + " wanted " + tab.wanted;
         expect(tab, tab.problems.isEmpty(), at + ": " + tab.problems);
@@ -1193,6 +1417,17 @@ class RandomAppTest {
           expect(tab, Integer.parseInt(key.group(2)) == n + Integer.parseInt(key.group(1)), at + ": keyed " + key.group());
         }
         expect(tab, keyed.toString().equals(wantedRows.toString()), at + ": keyed rows " + keyed + " for n=" + n);
+        StringBuilder lines = new StringBuilder();
+        Matcher line = Pattern.compile("\\[line" + pageId + "\\.(\\d+)=([^\\]]*)\\]").matcher(tab.doc);
+        while (line.find()) {
+          lines.append(line.group(1)).append('=').append(line.group(2)).append(',');
+        }
+        StringBuilder wantedLines = new StringBuilder();
+        for (Line l : linesFor(n)) {
+          wantedLines.append(l.getId()).append('=').append(l.getText()).append(',');
+        }
+        expect(tab, lines.toString().equals(wantedLines.toString()), at + ": lines " + lines + " for n=" + n + ", wanted "
+          + wantedLines);
         StringBuilder captured = new StringBuilder();
         Matcher cap = Pattern.compile("\\[kcap" + pageId + "\\.(\\d+)=(\\d+)\\]").matcher(tab.doc);
         while (cap.find()) {

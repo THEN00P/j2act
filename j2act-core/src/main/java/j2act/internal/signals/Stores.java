@@ -8,10 +8,12 @@ import j2act.internal.signals.Scheduler.Transaction;
 import j2act.internal.signals.StoreTarget.StoreFamily;
 import j2act.internal.signals.StoreTarget.WrittenKeys;
 import java.lang.ref.WeakReference;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -228,7 +230,7 @@ public final class Stores {
 
   // ---- target.ts: lookup and ownership
 
-  private static StoreTarget deref(WeakReference<StoreTarget> ref) {
+  private static <T> T deref(WeakReference<T> ref) {
     return ref != null ? ref.get() : null;
   }
 
@@ -242,7 +244,255 @@ public final class Stores {
     return fam.mapRefs;
   }
 
+  /**
+   * What a target's backing is now, for the backings a write replaced. A store's object is one object wherever the
+   * store holds it, as Solid's, which writes into it in place: one list under two keys shows a write through either.
+   * Here a write gives the target a new backing instead (a copy, so what was published or held keeps the old one),
+   * which goes into the one place the target knows, its parent's slot; another place holding the old object still
+   * finds the target while it lives, through the lookup, and finds this once nothing kept the target: the old object
+   * points here, and this at the backing the target has now, whichever target it is then. A target has one holder,
+   * which a target made again for the holder's backing takes up (Moves.to), so every object it had points at its
+   * backing now in one step. Lane-only.
+   */
+  static final class Moved {
+    Object now;
+  }
+
+  /**
+   * One family's moved objects, or the plain stores'. An object a write replaced keeps its holder, and the holder its
+   * backing, as Solid's WeakMap keeps a target while its raw lives. Java has no such map: an entry whose backing
+   * reaches its own key, an object in a cycle, would keep itself, so the sweep (sweepMoves) lets go of those the
+   * store no longer reaches.
+   */
+  static final class Moves {
+    final StoreFamily fam;
+    final Map<Object, Moved> from;
+    /** A holder's backing to the holder, weakly: a target made for that backing takes the holder. */
+    final Map<Object, WeakReference<Moved>> to;
+
+    Moves(StoreFamily fam, StoreShape shape) {
+      this.fam = fam;
+      this.from = shape.identityMap();
+      this.to = shape.identityMap();
+    }
+  }
+
+  private Moves plainMoves;
+  /** Every Moves made, for the sweep; a family's goes with it. */
+  private final List<WeakReference<Moves>> allMoves = new ArrayList<>();
+  /** Objects recorded as moved since the last sweep, and how many entries the last sweep kept. */
+  private int movesAdded;
+  private int movesKept;
+  /** How many moved objects are recorded before the first sweep looks at them. */
+  static int sweepAfter = 4096;
+
+  private Moves moves(StoreFamily fam, boolean create) {
+    Moves m = fam == null ? plainMoves : fam.moves;
+    if (m == null && create) {
+      m = new Moves(fam, shape);
+      if (fam == null) {
+        plainMoves = m;
+      } else {
+        fam.moves = m;
+      }
+      allMoves.add(new WeakReference<>(m));
+    }
+    return m;
+  }
+
+  /**
+   * The committed backing of t went from old to now, which Solid would have written in place: old, wherever the
+   * store still holds it, stands for now.
+   */
+  private void moved(StoreTarget t, Object old, Object now) {
+    if (old == null || now == null || same(old, now) || isView(old) || isView(now) || !shape.isWrappable(old)) {
+      return;
+    }
+    Moves ms = moves(t.fam, true);
+    Moved m = t.moved;
+    if (m == null) {
+      m = t.moved = new Moved();
+    }
+    m.now = now;
+    if (ms.from.put(old, m) == null) {
+      movesAdded++;
+    }
+    ms.to.put(now, new WeakReference<>(m));
+  }
+
+  /** The holder a target made for value takes up: value is what an earlier target of its family became. */
+  private Moved movedTo(Object value, StoreFamily fam) {
+    Moves ms = moves(fam, false);
+    Moved m = ms != null && shape.isWrappable(value) ? deref(ms.to.get(value)) : null;
+    return m != null && same(m.now, value) ? m : null;
+  }
+
+  /** What raw stands for in fam when a write replaced it: its target's backing now; null if no write did. */
+  private Moved movedNow(Object raw, StoreFamily fam) {
+    Moves ms = moves(fam, false);
+    Moved m = ms != null ? ms.from.get(raw) : null;
+    return m == null || same(m.now, raw) ? null : m;
+  }
+
+  /** raw no longer stands for the target it stood for, as Solid deletes or rebinds its lookup: nor for what it became. */
+  private void forgetMoved(Object raw, StoreFamily fam) {
+    Moves ms = moves(fam, false);
+    if (ms != null && raw != null) {
+      ms.from.remove(raw);
+    }
+  }
+
+  /** Sweeps once enough was recorded since the last sweep: as many as it kept, and at least sweepAfter. */
+  private void sweepMovesIfDue() {
+    if (movesAdded >= Math.max(sweepAfter, movesKept)) {
+      sweepMoves();
+    }
+  }
+
+  /**
+   * Lets go of what only a cycle keeps. An entry for an object no live target's backing reaches, which its own
+   * holder's backing reaches, keeps itself: nothing else would ever let it go. What the store no longer reaches and
+   * only a reader still holds (a record get() handed out) keeps its entry while the reader holds it.
+   */
+  void sweepMoves() {
+    movesAdded = 0;
+    int kept = 0;
+    for (Iterator<WeakReference<Moves>> it = allMoves.iterator(); it.hasNext();) {
+      Moves ms = it.next().get();
+      if (ms == null) {
+        it.remove();
+        continue;
+      }
+      kept += sweep(ms);
+    }
+    movesKept = kept;
+  }
+
+  private int sweep(Moves ms) {
+    Map<Object, Boolean> reached = shape.identityMap();
+    ArrayDeque<Object> todo = new ArrayDeque<>();
+    for (StoreTarget t : liveTargets(ms.fam)) {
+      push(todo, t.v);
+      push(todo, t.pb);
+    }
+    reach(ms, todo, reached, null, null);
+    List<Object> dropped = new ArrayList<>();
+    for (Map.Entry<Object, Moved> e : new ArrayList<>(ms.from.entrySet())) {
+      Object old = e.getKey();
+      if (reached.containsKey(old)) {
+        continue;
+      }
+      // Does its own backing reach it, through what the store no longer reaches?
+      Map<Object, Boolean> seen = shape.identityMap();
+      push(todo, e.getValue().now);
+      if (reach(ms, todo, seen, reached, old)) {
+        dropped.add(old);
+      }
+    }
+    for (Object old : dropped) {
+      ms.from.remove(old);
+    }
+    return ms.from.size();
+  }
+
+  private void push(ArrayDeque<Object> todo, Object o) {
+    if (o != null && shape.isObject(o)) {
+      todo.push(o);
+    }
+  }
+
+  /**
+   * Marks into seen what todo's objects reach, as a read through them would, an object a write replaced reaching
+   * what it became, passing over what stop holds; stops at target when it is reached, and returns whether it was.
+   */
+  private boolean reach(Moves ms, ArrayDeque<Object> todo, Map<Object, Boolean> seen, Map<Object, Boolean> stop,
+      Object target) {
+    while (!todo.isEmpty()) {
+      Object o = todo.pop();
+      StoreTarget v = shape.targetOf(o);
+      if (v != null && same(v.px, o)) {
+        push(todo, v.v);
+        push(todo, v.pb);
+        continue;
+      }
+      if (!shape.isWrappable(o) || isRawValue(o) || (stop != null && stop.containsKey(o))
+          || seen.put(o, Boolean.TRUE) != null) {
+        continue;
+      }
+      if (target != null && same(o, target)) {
+        todo.clear();
+        return true;
+      }
+      Moved m = ms.from.get(o);
+      if (m != null) {
+        push(todo, m.now);
+      }
+      for (Object key : shape.keys(o)) {
+        push(todo, shape.get(o, key));
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The targets of fam (null: the plain stores') the store is reached through: its roots, and records something reads.
+   * A record nothing reads that GC has not cleared yet is no way in, or what it held would keep its cycle until then.
+   */
+  private List<StoreTarget> liveTargets(StoreFamily fam) {
+    List<StoreTarget> out = new ArrayList<>();
+    for (StoreTarget t : allTargets(fam)) {
+      if (t.u == null || read(t)) {
+        out.add(t);
+      }
+    }
+    return out;
+  }
+
+  private static boolean read(StoreTarget t) {
+    return subscribed(t.k) || subscribed(t.dk) || subscribed(t.n) || subscribed(t.h);
+  }
+
+  private static boolean subscribed(Node node) {
+    return node != null && node.subs != null;
+  }
+
+  private static boolean subscribed(Map<Object, Node> nodes) {
+    if (nodes != null) {
+      for (Node node : nodes.values()) {
+        if (subscribed(node)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private List<StoreTarget> allTargets(StoreFamily fam) {
+    List<StoreTarget> out = new ArrayList<>();
+    Map<Object, WeakReference<StoreTarget>> lookup = fam == null ? storeLookup : fam.mapRefs;
+    if (lookup != null) {
+      for (WeakReference<StoreTarget> ref : new ArrayList<>(lookup.values())) {
+        StoreTarget t = deref(ref);
+        if (t != null && t.fam == fam) {
+          out.add(t);
+        }
+      }
+    }
+    for (WeakReference<StoreTarget> ref : new ArrayList<>(owned.values())) {
+      StoreTarget t = deref(ref);
+      if (t != null && t.fam == fam) {
+        out.add(t);
+      }
+    }
+    return out;
+  }
+
   void setLookup(Object raw, StoreTarget t) {
+    Moves ms = moves(t.fam, false);
+    Moved was = ms != null ? ms.from.get(raw) : null;
+    if (was != null && was != t.moved) {
+      forgetMoved(raw, t.fam);
+    }
     lookupMap(t.fam).put(raw, new WeakReference<>(t));
   }
 
@@ -270,6 +520,7 @@ public final class Stores {
     // A guess never sits on the container: it is the target's carrier's (StoreOptimistic, S2).
     t.containerEquals = this::same;
     t.px = shape.view(t);
+    t.moved = movedTo(value, fam);
     setLookup(value, t);
     return t;
   }
@@ -366,6 +617,12 @@ public final class Stores {
       }
       // A view of another family wraps into this one, chained to it: writes stay apart.
       return createTarget(value, parent, parentKey, fam).px;
+    }
+    Moved m = shape.isWrappable(value) ? movedNow(value, fam) : null;
+    if (m != null) {
+      // An object a write replaced, at a place the write did not reach, and its target gone: it is what it became.
+      existing = lookupTarget(m.now, fam);
+      return existing != null ? existing.px : createTarget(m.now, parent, parentKey, fam).px;
     }
     return createTarget(value, parent, parentKey, fam).px;
   }
@@ -636,6 +893,7 @@ public final class Stores {
     Object before = target.v;
     target.v = cloneRaw(before, target);
     target.ch = false;
+    moved(target, before, target.v);
     if (target.u != null) {
       privatizeCommitted(target.u);
       Object pv = target.u.v;
@@ -687,6 +945,11 @@ public final class Stores {
     } else {
       target.pb = incoming;
       stageOn(target, incoming);
+    }
+    // The outgoing object still stands for the target where Solid's lookup still finds it (an ordinary adoption), and
+    // not where it was disowned (another entity at a keyed root), as Solid deletes its lookup there.
+    if (lookupTarget(target.v, target.fam) == target) {
+      moved(target, target.v, incoming);
     }
     target.v = incoming;
     target.ch = isView(incoming);
@@ -761,6 +1024,9 @@ public final class Stores {
         }
       }
     }
+    if (foldList.isEmpty()) {
+      sweepMovesIfDue();
+    }
   }
 
   /** Runs fn with commits made at once: a projection's creation run. */
@@ -814,6 +1080,7 @@ public final class Stores {
           }
         }
       } else {
+        moved(t, t.v, pb);
         t.v = pb;
         t.ch = isView(pb);
       }
@@ -833,7 +1100,33 @@ public final class Stores {
         privatizeCommitted(t.u);
         rawSet(t.u.v, slot, t.v);
       }
+      // The parent's writes of this batch, staged on a copy made before this fold, fold after it and become its
+      // backing when nothing moved its committed one, which a backing the store owns already does not (privatize
+      // writes into it in place): that copy holds the child too, or the parent's fold drops what the child wrote, and
+      // only the child's target, which nothing need keep, still has it.
+      Object upb = t.u.pb;
+      if (upb != null && !same(upb, t.u.v) && isOwned(upb)) {
+        Object at = slotHolding(upb, slot, old);
+        if (at != null) {
+          rawSet(upb, at, t.v);
+        }
+      }
     }
+  }
+
+  /** Where container holds expected: at key, or, in a list whose rows moved, wherever it is now; null if nowhere. */
+  private Object slotHolding(Object container, Object key, Object expected) {
+    if (shape.has(container, key) && same(shape.get(container, key), expected)) {
+      return key;
+    }
+    if (shape.isArray(container)) {
+      for (int i = 0, n = shape.length(container); i < n; i++) {
+        if (same(shape.get(container, i), expected)) {
+          return i;
+        }
+      }
+    }
+    return null;
   }
 
   // ---- write notification
@@ -1698,6 +1991,69 @@ public final class Stores {
     }
   }
 
+  /**
+   * A list's count elements at at replaced by items, in a draft (ADR 0037): what writing each index from at on and the
+   * length would do, Solid's way of moving a list's elements, done in one copy of the backing array. The same keys are
+   * written, so what it notifies is what those writes would; with no node on an index, as when nothing reads the list
+   * by index, it notifies only the length and the list's membership. Not Solid's: a graph's copy of a store applies a
+   * list's changes with it, and a test holds it equal to the index writes.
+   */
+  void splice(StoreTarget target, int at, int count, Object[] items) {
+    boolean draft = inDraft(target);
+    if (!draft && !writeOverride) {
+      return;
+    }
+    Object pb = ensurePB(target);
+    if (pb == DROPPED) {
+      return;
+    }
+    if (!shape.isArray(pb)) {
+      throw new IllegalStateException("a splice of something that is not a list");
+    }
+    int n = shape.length(pb);
+    if (at < 0 || count < 0 || at + count > n) {
+      throw new IndexOutOfBoundsException("splice of " + count + " at " + at + " in " + n);
+    }
+    Object[] uvs = new Object[items.length];
+    for (int i = 0; i < items.length; i++) {
+      Object value = items[i];
+      StoreTarget vt = value != null && shape.isObject(value) ? shape.targetOf(value) : null;
+      uvs[i] = target.s || (target.fam != null && (vt == null || vt.fam != target.fam)) ? value : unwrapValue(value);
+    }
+    int newN = n - count + items.length;
+    // The keys the index writes would write: every index from at to the longer of the two lengths, and the length.
+    int last = count == items.length ? at + count : Math.max(n, newN);
+    if (userWrite && target.k != null && (target.k.config & CONFIG_HELD) != 0) {
+      for (int i = at; i < last; i++) {
+        deferredReleases.add(getNode(target, i));
+      }
+      deferredReleases.add(getNode(target, StoreShape.LENGTH));
+    }
+    if (newN != n) {
+      touch(target, StoreShape.LENGTH);
+      target.wk = WK_ALL;
+    } else {
+      for (int i = at; i < last; i++) {
+        touch(target, i);
+      }
+      touch(target, StoreShape.LENGTH);
+    }
+    if (snapshots != null) {
+      snapshots.remove(pb);
+    }
+    shape.splice(pb, at, count, uvs);
+    if (target.s) {
+      for (int i = 0; i < uvs.length; i++) {
+        if (uvs[i] != null && shape.isObject(uvs[i])) {
+          markRawOne(uvs[i], at + i);
+        }
+      }
+    }
+    if (!draft) {
+      notifyWrites(target);
+    }
+  }
+
   /** The deleteProperty trap. */
   void delete(StoreTarget target, Object key) {
     boolean draft = inDraft(target);
@@ -1868,6 +2224,7 @@ public final class Stores {
         } else {
           lookupMap(t.fam).remove(prev);
         }
+        forgetMoved(prev, t.fam);
         adoptPB(t, incoming, true);
         return;
       }
@@ -2075,6 +2432,7 @@ public final class Stores {
         return;
       }
       lookupMap(fam).remove(nv);
+      forgetMoved(nv, fam);
     }
     if (ct == null || !shape.isWrappable(nv) || isRawValue(nv) || shape.isArray(pv) != shape.isArray(nv)) {
       return;
@@ -2464,10 +2822,11 @@ public final class Stores {
         if (!shape.isWrappable(child)) {
           continue;
         }
-        wrap(child, t, key);
-        ct = lookupTarget(child, t.fam);
-        if (ct == null) {
-          ct = shape.targetOf(child);
+        // What it wraps to: an object a write replaced wraps to what it became, which its own lookup does not find.
+        Object w = wrap(child, t, key);
+        ct = shape.isObject(w) ? shape.targetOf(w) : null;
+        if (ct == null || !same(ct.px, w)) {
+          ct = lookupTarget(child, t.fam);
         }
       }
       if (ct != null) {
@@ -2571,18 +2930,30 @@ public final class Stores {
     }
     Object src = value;
     StoreTarget found = null;
+    int hops = 0;
     for (boolean entry = true;; entry = false) {
       StoreTarget viaView = shape.targetOf(src);
       boolean viaProxy = viaView != null && viaView.v != null;
       StoreTarget t = viaProxy ? viaView : null;
+      // In fam, then in the plain stores; in each, an object a write replaced, held where the write did not reach,
+      // its target gone, stands for what it became (moved). An adoption can give a target back an object another
+      // replaced, so what moved is followed a bounded number of times.
+      Moved m = null;
       if (t == null && fam != null) {
         t = lookupTarget(src, fam);
+        m = t == null && hops < 64 && shape.isWrappable(src) ? movedNow(src, fam) : null;
       }
-      if (t == null) {
+      if (t == null && m == null) {
         t = lookupTarget(src, null);
+        m = t == null && hops < 64 && shape.isWrappable(src) ? movedNow(src, null) : null;
       }
       if (t == null) {
-        break;
+        if (m == null) {
+          break;
+        }
+        hops++;
+        src = m.now;
+        continue;
       }
       if (entry && !viaProxy && fam != null && t.fam != fam) {
         StoreTarget outer = deref(lookupMap(fam).get(t.px));

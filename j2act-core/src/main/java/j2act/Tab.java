@@ -31,7 +31,7 @@ public final class Tab {
   final J2Act engine;
   final String id;
   final String token;
-  /** What this tab shares with the rest of its browser (ADR 0033). */
+  /** This tab's own graph (ADR 0037). */
   final ReactiveHost host;
   final Lane lane;
   final Runtime rt;
@@ -150,6 +150,8 @@ public final class Tab {
 
   /** Set when this tab is a browser's hub: no page, no socket, only its stores. */
   volatile Browser hubFor;
+  /** Set when this tab is a @SharedScoped store's hub (ADR 0037): no page, no socket, no user. */
+  volatile SharedHub sharedFor;
   /** Counts patches sent, so a walk after one knows what that one did not carry (Scope.notCarriedIn). */
   long patchStamp;
   /** Counts list passes and list operations, which mark the rows they looked at (Scope.rowMark, Scope.opsNow). */
@@ -158,6 +160,52 @@ public final class Tab {
   long stamps;
   /** Slots of region scopes made as if a node of a region were running, by that node (Scope's region constructor). */
   final Map<Object, java.util.Set<Scope>> slotsRunning = new java.util.IdentityHashMap<>();
+  /**
+   * The shared stores this tab uses, which remount it should one end here while it lives on elsewhere (ADR 0037). One
+   * callback on ended takes this tab off all of them, and a store that ends takes itself off this, so nothing here
+   * keeps a store that ended.
+   */
+  final java.util.Set<SharedHub> sharedUsed = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  /** Whether usesShared registered the callback that takes this tab off the stores it used. */
+  private final java.util.concurrent.atomic.AtomicBoolean sharedCallback = new java.util.concurrent.atomic.AtomicBoolean();
+
+  /** This tab uses entry: listed on both sides until the tab or the store ends. */
+  void usesShared(SharedHub entry) {
+    if (!entry.tabs.add(this)) {
+      return;
+    }
+    sharedUsed.add(entry);
+    if (sharedCallback.compareAndSet(false, true)) {
+      ended.whenComplete((v, e) -> {
+        for (SharedHub used : sharedUsed) {
+          used.tabs.remove(this);
+        }
+        sharedUsed.clear();
+      });
+    }
+    if (ended.isDone()) {
+      // It ended meanwhile, so the callback may have run before this was listed.
+      entry.tabs.remove(this);
+      sharedUsed.remove(entry);
+    }
+  }
+
+  /** What this tab's code outside a component holds until the tab ends, each once (ADR 0037). */
+  private final java.util.Set<Object> holding = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  /** Holds key until this tab ends, unless it already does; true if it took the hold. */
+  boolean holdOnce(Object key, Runnable release) {
+    if (!holding.add(key)) {
+      return false;
+    }
+    ended.whenComplete((v, e) -> release.run());
+    return true;
+  }
+
+  /** A hub: a tab with no page that holds stores for other tabs. */
+  boolean isHub() {
+    return hubFor != null || sharedFor != null;
+  }
   /** The j2-browser cookie this page load sent, or the one minted for it on first use. */
   volatile String browserCookie;
   /** The browser this tab joined on first use of browser state, or null. */
@@ -187,6 +235,20 @@ public final class Tab {
     browserGeneration.update(n -> (Long) n + 1);
   }
 
+  /**
+   * Lane-only. This tab's browser ended here while the tab goes on, as when another server took its stores over (ADR
+   * 0037): what read its state re-renders, and joins it again, with the same cookie, wherever it is now.
+   */
+  void leaveEndedBrowser() {
+    synchronized (this) {
+      if (browser == null || !browser.ended) {
+        return;
+      }
+      browser = null;
+    }
+    browserGeneration.update(n -> (Long) n + 1);
+  }
+
   /** Read with browser state, so whoever read it re-renders when this tab leaves its browser. */
   void readBrowserGeneration() {
     browserGeneration.read();
@@ -200,6 +262,9 @@ public final class Tab {
     this.lane = host.lane;
     this.rt = host.rt;
     host.tabs.add(this);
+    if (host.tab == null) {
+      host.tab = this;
+    }
     this.unacknowledged = new Unacknowledged(engine.maxUnacknowledged);
     this.exchange = exchange;
     this.nonce = engine.cspNonce == null ? null : engine.cspNonce.apply(exchange);
@@ -265,6 +330,7 @@ public final class Tab {
             onRouteException(e);
           }
           host.endJob();
+          sendPendingAcks();
         } catch (Throwable t) {
           engine.stats.failedTasks.incrementAndGet();
           engine.log(System.Logger.Level.ERROR, "tab task failed", t);
@@ -364,6 +430,18 @@ public final class Tab {
     lane.execute(task(body));
   }
 
+  /** Lane-only. Acknowledges the events this job ran, after its patches went. */
+  private void sendPendingAcks() {
+    if (pendingAcks.isEmpty()) {
+      return;
+    }
+    List<String> acks = new ArrayList<>(pendingAcks);
+    pendingAcks.clear();
+    for (String ack : acks) {
+      send(ack);
+    }
+  }
+
   <T> CompletableFuture<T> call(Callable<T> body) {
     CompletableFuture<T> result = new CompletableFuture<>();
     lane.execute(() -> {
@@ -457,6 +535,21 @@ public final class Tab {
     storeDestructions.remove(key);
     StoreEntry entry = stores.remove(key);
     return entry == null ? null : entry.instance;
+  }
+
+  /** The store of this class this hub made, whatever key a container gave it; null if none. */
+  Store storeOfClass(String className) {
+    for (StoreEntry entry : stores.values()) {
+      if (entry.instance instanceof Store && Scope.storeClass(entry.instance.getClass()).getName().equals(className)) {
+        return (Store) entry.instance;
+      }
+    }
+    return null;
+  }
+
+  /** The identity a hub's code reads, as its holder heard it from the server that opened it (ADR 0037). */
+  void presetAuth(AuthCtx auth) {
+    resolvedAuth = auth;
   }
 
   Object existingStore(Object key) {
@@ -915,11 +1008,13 @@ public final class Tab {
   }
 
   /**
-   * A read outside any loading(...) the page waits for, or a change it would tear. Asked of the whole browser's
-   * runtime, so another tab's load can keep a navigation back too, for no longer than pendingMs.
+   * A read outside any loading(...) the page waits for, or a change it would tear. Asked of this tab's own graph,
+   * so only its own loads keep a navigation back, for no longer than pendingMs (ADR 0037).
    */
   private boolean awaitingData() {
-    return rt.holding();
+    // Only what the navigation's own write waits in: an action still running on the page being left, or a load of it,
+    // holds a transaction of its own, which the next page does not wait for unless it reads what that one holds.
+    return rt.holding() && rt.held(routeCell.node);
   }
 
   /** Renders the fallback (or a plain message) in place, keeping the URL. */
@@ -1179,7 +1274,7 @@ public final class Tab {
         scope.pageHas(scope.html);
         continue;
       }
-      if (scope.isList() && scope.rowsOnPage()) {
+      if (scope.isList() && !(scope.rowsBase != null && scope.pageRows == scope.rowsBase) && scope.rowsOnPage()) {
         // What is around it carried its rows as they are: nothing is left for its own patch to say.
         scope.pageHas(scope.html);
         continue;
@@ -1480,6 +1575,9 @@ public final class Tab {
     if (!list.placed || had == null) {
       return null;
     }
+    if (list.rowsBase != null && had == list.rowsBase) {
+      return movedOps(list);
+    }
     for (Scope row : had) {
       if (row.onPage() == null) {
         return null;
@@ -1537,6 +1635,48 @@ public final class Tab {
       }
       previous = row;
     }
+    return ops.append(']').toString();
+  }
+
+  /**
+   * A list's operations when its last pass moved its rows by its log, from the very rows the page has (Scope.rowsBase):
+   * the rows that went, then each placed row inserted, or moved and patched if it changed, after the row before it,
+   * which is a row that stayed or one placed already. Rows that stayed are not looked at.
+   */
+  /** Patches of lists built from their moves alone: for tests. */
+  static final java.util.concurrent.atomic.AtomicLong movedPatches = new java.util.concurrent.atomic.AtomicLong();
+
+  private static String movedOps(Scope list) {
+    movedPatches.incrementAndGet();
+    List<Scope> rows = list.rowScopes;
+    StringBuilder ops = new StringBuilder("[");
+    for (Scope gone : list.rowsGone) {
+      op(ops, "r", gone.anchor, null, null);
+    }
+    List<Scope> carried = new ArrayList<>(list.rowsPlaced.length);
+    for (int p : list.rowsPlaced) {
+      Scope row = rows.get(p);
+      String text = row.rowText();
+      if (text == null || row.disposed || row.detached) {
+        return null;
+      }
+      String after = p == 0 ? null : rows.get(p - 1).anchor;
+      boolean moved = row.rowWasMark == list.rowsPlacedMark;
+      if (moved || row.rowStayMark == list.rowsPlacedMark) {
+        if (moved) {
+          op(ops, "m", row.anchor, after, null);
+        }
+        if (!text.equals(row.onPage()) || row.holdsControlled()) {
+          op(ops, "p", row.anchor, null, row.html != null ? withStubs(row) : whole(row, text, false));
+        }
+      } else {
+        op(ops, "i", row.anchor, after, whole(row, text, false));
+      }
+      carried.add(row);
+    }
+    list.rowsBase = null;
+    list.rowsCarried = carried;
+    list.rowsCarriedStamp = list.tab.patchStamp;
     return ops.append(']').toString();
   }
 
@@ -1657,8 +1797,31 @@ public final class Tab {
     scope.onPageStamp = scope.stamp;
     long patch = scope.tab.patchStamp;
     if (scope.isList()) {
-      // Its patch, or what was around it, brought all of its rows: as they are, or left as the page had them.
-      scope.pageRows = new ArrayList<>(scope.rowScopes);
+      // Its patch, or what was around it, brought all of its rows: as they are, or left as the page had them. A list's
+      // rows are a list no pass changes, so the page's are those very rows.
+      List<Scope> had = scope.pageRows;
+      scope.pageRows = scope.rowScopes;
+      if (had != null && had != scope.rowScopes) {
+        // A row the page had and this patch left out is gone from the page, though its scope can stay a while, as a
+        // pass that has not shown can take it back: should it come back, the page has to get it whole.
+        java.util.Set<Scope> now = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        now.addAll(scope.rowScopes);
+        for (Scope row : had) {
+          if (!now.contains(row)) {
+            forgetOnPage(row);
+          }
+        }
+      }
+      if (scope.rowsCarriedStamp == patch) {
+        // Its own operations went: only the rows they carried are told.
+        for (Scope row : scope.rowsCarried) {
+          String text = row.rowText();
+          if (text != null && !row.detached) {
+            onPage(row, text);
+          }
+        }
+        return;
+      }
       for (Scope row : scope.rowScopes) {
         if (row.detached || row.notCarriedIn == patch) {
           continue;
@@ -1698,6 +1861,10 @@ public final class Tab {
     for (Scope child : scope.children.values()) {
       forgetOnPage(child);
     }
+    // And what a pass that has not shown took out, which a later pass can take back (Renderer.placeRow, place).
+    for (Scope child : scope.removing) {
+      forgetOnPage(child);
+    }
   }
 
   /**
@@ -1706,8 +1873,8 @@ public final class Tab {
    */
   private void behindThisPatch(Scope scope, String sent, List<Scope> scopes, int next) {
     if (scope.isList()) {
-      // Its rows went with it, each whole or as a stub.
-      for (Scope row : scope.rowScopes) {
+      // Its rows went with it, each whole or as a stub; with its own operations, only those they carried.
+      for (Scope row : scope.rowsCarriedStamp == patchStamp ? scope.rowsCarried : scope.rowScopes) {
         if (row.notCarriedIn != patchStamp && !row.disposed && row.rowText() != null && !row.detached) {
           behindThisPatch(row, row.rowText(), scopes, next);
         }
@@ -1761,7 +1928,7 @@ public final class Tab {
     return depth;
   }
 
-  /** Lane-only. Re-renders what changed and sends it. Runs the whole browser's reactivity. */
+  /** Lane-only. Re-renders what changed and sends it. */
   void flush() {
     host.endJob();
   }
@@ -1770,6 +1937,12 @@ public final class Tab {
   void afterFlush() {
     if (disposed) {
       return;
+    }
+    host.mirrors.rendered();
+    if (!awaitingRender.isEmpty() && anyRenderShown()) {
+      // The render an event waited for showed: it goes on, in a job of its own. Checked here, not by posting a job
+      // that checks, since that job's own flush would post it again for as long as the load takes.
+      post(this::resumeAwaitingRender);
     }
     RouteException route = deferredRoute;
     deferredRoute = null;
@@ -1824,7 +1997,17 @@ public final class Tab {
     fireSettled();
   }
 
+  /** What the head was last made of: the frames' merged heads, and whether the tab was restored. */
+  private String headMerged;
+  private boolean headRestored;
+
   private void sendHead() {
+    String merged = heads.merged(frames);
+    if (merged == headMerged && snapshot.restored == headRestored && lastHead != null) {
+      return; // Nothing it is made of changed.
+    }
+    headMerged = merged;
+    headRestored = snapshot.restored;
     String head = mergedHead();
     if (!head.equals(lastHead)) {
       lastHead = head;
@@ -1926,6 +2109,8 @@ public final class Tab {
       // With no socket, and no response still streaming, nobody is looking at what this tab shows.
       boolean hidden = pageHidden || (connection == null && stream == null && shellSent);
       rt.setTabHidden(rootOwner, hidden);
+      // Nor at what other graphs change: they skip it until someone does (ADR 0037).
+      host.mirrors.hidden(hidden);
       // A change could go through without this tab while it was out of sight: it reads what that left behind again.
       if (live && outOfSight && !hidden && root != null && rt.clock() != outOfSightAt) {
         markDirty(root);
@@ -2048,18 +2233,187 @@ public final class Tab {
 
   // ---- events
 
-  /** Runs a handler from the latest render. Unknown or stale ids are rejected (ADR 0013). */
-  boolean dispatch(Map<String, String> message) {
+  /** An event waiting for this page to catch up with another graph, and how often it waited. */
+  private static final class HeldEvent {
+    final Map<String, String> message;
+    final String ack;
+    int waits;
+    /** It has what the stores it reads had when it came. */
+    boolean caughtUp;
+
+    HeldEvent(Map<String, String> message, String ack) {
+      this.message = message;
+      this.ack = ack;
+    }
+  }
+
+  /** How often an event waits for this page to catch up before it runs on what the page shows then. */
+  private static final int CATCH_UPS = 4;
+  /**
+   * Events whose element is in a render held back with a shared revision (renderHeld), in the order they came, each
+   * waiting for that render to show. Events after them do not wait for them. Lane-only.
+   */
+  private final List<HeldEvent> awaitingRender = new ArrayList<>();
+  /** Events in the order they came, the first one waiting. Lane-only. */
+  private final java.util.ArrayDeque<HeldEvent> heldEvents = new java.util.ArrayDeque<>();
+  /**
+   * Events in heldEvents and awaitingRender, read off the lane where a message is admitted: they left the lane's queue,
+   * and a render a load holds can keep them as long as it takes, so they count toward the bound the lane's queue has.
+   * The one running is not waiting, as the lane's running task is not in its queue.
+   */
+  private final java.util.concurrent.atomic.AtomicInteger waitingEvents = new java.util.concurrent.atomic.AtomicInteger();
+  /** Acknowledgements of events run in this job, sent after its patches. Lane-only. */
+  private final List<String> pendingAcks = new ArrayList<>();
+
+  /**
+   * Lane-only. The gate for a message that runs app code the page was given (Inbound.Kind.INTENT): a click, or a
+   * callback the page's client module holds (ADR 0013, 0022, 0037). In this order:
+   * <ol>
+   * <li>It was admitted: counted against the rate limit and the events the tab may have waiting (J2Act.admit).</li>
+   * <li>It catches up. When another graph changed a shared value the page reads since the page's copy, it waits until
+   * the page has the revisions there were when it came, and has rendered them, at most CATCH_UPS times; a render a load
+   * holds counts as not rendered. It is decided on those revisions: a write can still land between this and its
+   * handler, so what needs more checks again where it writes (ADR 0037).</li>
+   * <li>The page's user is checked again (recheckIdentity).</li>
+   * <li>Its handler may run (Handlers.eligible).</li>
+   * </ol>
+   * Intents run in the order they came, but not strictly: one waiting for a held render lets those after it pass, as
+   * a load may wait on one of them. Each ends in finish, which answers an event with its ack and goes on.
+   */
+  void intent(Map<String, String> message) {
+    String ack = "event".equals(message.get("type")) ? message.get("id") : null;
+    waitingEvents.incrementAndGet();
+    heldEvents.add(new HeldEvent(message, ack));
+    if (heldEvents.size() == 1) {
+      runEvents();
+    }
+  }
+
+  /** Lane-only. The intent is done, run or refused: an event gets its ack. */
+  private void finish(HeldEvent event, boolean ok) {
+    if (event.ack != null) {
+      pendingAcks.add(Json.object("type", "ack", "id", event.ack, "ok", ok));
+    }
+  }
+
+  /**
+   * Lane-only. Whether a render of the handler's scope, or of one around it, is held back with a shared revision's
+   * writes, as when the revision started a load: the element the event came from may be gone once it shows.
+   */
+  private boolean renderHeld(Handlers.Entry entry) {
+    for (Scope s = entry == null ? null : entry.scope; s != null; s = s.parent) {
+      if (s.effect != null && host.mirrors.heldBack(s.effect)
+        || s.instance instanceof CutTag && ((CutTag) s.instance).node != null
+          && host.mirrors.heldBack(((CutTag) s.instance).node)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Any thread. Events this page took and has not run yet: waiting to catch up, or for a held render. */
+  int waitingEvents() {
+    return waitingEvents.get();
+  }
+
+  /** Lane-only. How many events wait for a held render: for tests. */
+  int awaitingRender() {
+    return awaitingRender.size();
+  }
+
+  /** Lane-only. Whether the render some waiting event waits for showed. */
+  private boolean anyRenderShown() {
+    for (HeldEvent event : awaitingRender) {
+      if (!renderHeld(handlers.get(event.message.get("handler")))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Lane-only. The events whose held render showed go on, in the order they came, after any event still waiting. */
+  private void resumeAwaitingRender() {
+    if (disposed) {
+      return;
+    }
+    List<HeldEvent> ready = new ArrayList<>();
+    for (java.util.Iterator<HeldEvent> it = awaitingRender.iterator(); it.hasNext();) {
+      HeldEvent event = it.next();
+      if (!renderHeld(handlers.get(event.message.get("handler")))) {
+        it.remove();
+        ready.add(event);
+      }
+    }
+    if (ready.isEmpty()) {
+      return;
+    }
+    boolean idle = heldEvents.isEmpty();
+    heldEvents.addAll(ready);
+    if (idle) {
+      runEvents();
+    }
+  }
+
+  private void runEvents() {
+    while (!heldEvents.isEmpty() && !disposed) {
+      HeldEvent event = heldEvents.peek();
+      // Behind on any shared value this page reads: it waits until it has what was there when it came, and has
+      // rendered it, so a check in the view decides on what is true now, and so does one in the handler itself.
+      if (renderHeld(handlers.get(event.message.get("handler")))) {
+        // The page has a shared revision a held render does not show yet, as one that started a load, and that render
+        // takes in the event's element, so the element may be gone once it shows. The event is decided on that render
+        // when it shows, whatever the load takes, and the events after it go on meanwhile: a load can wait on one of
+        // them. A hold elsewhere on the page keeps no event waiting.
+        heldEvents.poll();
+        awaitingRender.add(event);
+        continue;
+      }
+      Map<Cell, Long> changed = event.caughtUp ? null : host.mirrors.behind();
+      if (changed != null && event.waits++ < CATCH_UPS) {
+        engine.stats.heldEvents.incrementAndGet();
+        host.mirrors.whenCaughtUp(changed, () -> post(() -> {
+          // What came meanwhile is newer than the click: it waits for no more of it.
+          event.caughtUp = true;
+          runEvents();
+        }));
+        return;
+      }
+      heldEvents.poll();
+      // Running now, so no longer waiting: the bound is on what waits (J2Act.admit), and a click while a handler runs
+      // is the one that waits.
+      waitingEvents.decrementAndGet();
+      boolean ok;
+      try {
+        ok = dispatch(event.message);
+      } catch (RuntimeException e) {
+        // Failing outside the handler, as the identity provider can: this event is refused, the ones after it go on.
+        engine.log(System.Logger.Level.WARNING, "event failed before its handler ran", e);
+        ok = false;
+      }
+      finish(event, ok);
+      if (!heldEvents.isEmpty()) {
+        // The next one in a job of its own, after this one's renders: a handler this one removed is gone for it.
+        post(this::runEvents);
+        return;
+      }
+    }
+  }
+
+
+
+  /** Lane-only. The last steps of the gate (intent): the user again, then whether the handler may run, then it runs. */
+  private boolean dispatch(Map<String, String> message) {
     noteEvent(message.get("id"));
     recheckIdentity();
-    String handlerId = message.get("handler");
-    Handlers.Entry entry = handlerId == null ? null : handlers.get(handlerId);
-    if (entry == null || entry.scope.disposed) {
+    Handlers.Entry entry = handlers.eligible(message.get("handler"));
+    if (entry == null) {
       engine.stats.rejectedEvents.incrementAndGet();
       return false;
     }
+
     lastActivity = engine.clock.millis();
     dispatching = entry.scope;
+    int sends = host.outgoingMark();
     try {
       Handlers.invoke(entry, message);
       if ("true".equals(message.get("echo")) && entry.scope.html != null) {
@@ -2072,6 +2426,8 @@ public final class Tab {
       onRouteException(e);
       return true;
     } catch (Throwable t) {
+      // What it wrote to other graphs goes nowhere: a handler that throws changes nothing they show (ADR 0037).
+      host.dropOutgoingSince(sends);
       engine.log(System.Logger.Level.WARNING, "event handler failed in "
         + entry.scope.instance.getClass().getName(), t);
       return false;

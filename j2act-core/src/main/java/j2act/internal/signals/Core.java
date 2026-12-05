@@ -1093,6 +1093,9 @@ final class Core {
   }
 
   /** Solid's setSignal(el, v). */
+  /** While set, where each write that changes a value puts its node (Runtime.recordingWrites). */
+  java.util.Set<Node> recording;
+
   Object setSignal(Node el, Object v) {
     return write(el, v, null);
   }
@@ -1124,6 +1127,9 @@ final class Core {
       || (hasCustom && !custom ? !ValueEquality.same(currentValue, v) : !isSame(el, currentValue, v));
     if (!valueChanged) {
       return v;
+    }
+    if (recording != null) {
+      recording.add(el);
     }
     boolean wasStaged = el.pendingValue != NOT_PENDING;
     if (!wasStaged) {
@@ -1157,6 +1163,19 @@ final class Core {
     } finally {
       context = previous;
     }
+  }
+
+  /** Not Solid's: what an update's fn gets now, as updateSignal and setMemo would give it. */
+  Object updateInput(Node el) {
+    if (el.fn != null) {
+      Scheduler q = s();
+      boolean held = (el.config & CONFIG_HELD) != 0 && (el.flags & REACTIVE_MANUAL_WRITE) == 0
+        && q.txOf(el) != q.flushTransaction;
+      if (held) {
+        return el.value;
+      }
+    }
+    return el.pendingValue == NOT_PENDING ? el.value : el.pendingValue;
   }
 
   /** Solid's setMemo: a write to a writable derived signal. */

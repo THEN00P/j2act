@@ -428,6 +428,41 @@ public final class Runtime {
     stores.delete(target, key);
   }
 
+  /** A list's count elements at at replaced by items, in a draft, as the index writes doing it would (Stores.splice). */
+  public void storeSplice(StoreTarget target, int at, int count, Object[] items) {
+    stores.splice(target, at, count, items);
+  }
+
+  /**
+   * The committed backing of a store's view, when nothing is staged over it: what a projection's derive starts from
+   * then. Null while a write is staged, as in a hold.
+   */
+  public Object storeCommittedBacking(Object view) {
+    StoreTarget t = stores.shape().targetOf(view);
+    return t == null || t.pb != null ? null : t.v;
+  }
+
+  /** A target's committed backing when nothing is staged over it; null while a write is staged. */
+  public Object storeTargetCommitted(StoreTarget t) {
+    return t.pb != null ? null : t.v;
+  }
+
+  /** A target's backing as a pass reads it: what is staged over it, or what is committed. */
+  public Object storeTargetBacking(StoreTarget t) {
+    return t.pb != null ? t.pb : t.v;
+  }
+
+  /** What this setter's writes staged on a target: its backing for after them, or null. */
+  public Object storeTargetStaged(StoreTarget t) {
+    return t.pb;
+  }
+
+  /** What a store's view's writes in this setter staged: its backing for after them, or null if nothing was written. */
+  public Object storeStagedBacking(Object view) {
+    StoreTarget t = stores.shape().targetOf(view);
+    return t == null ? null : t.pb;
+  }
+
   /** Solid's store[$TRACK]: subscribes to a container's membership and order. */
   public void storeTrack(StoreTarget target) {
     stores.track(target);
@@ -460,6 +495,14 @@ public final class Runtime {
   public Node signalNode(Object value, boolean ownedWrite) {
     Core.NodeOptions options = new Core.NodeOptions();
     options.ownedWrite = ownedWrite;
+    return core.signal(value, options);
+  }
+
+  /** The same, running unobserved when the last thing reading it stops. */
+  public Node signalNode(Object value, boolean ownedWrite, Runnable unobserved) {
+    Core.NodeOptions options = new Core.NodeOptions();
+    options.ownedWrite = ownedWrite;
+    options.unobserved = unobserved;
     return core.signal(value, options);
   }
 
@@ -503,6 +546,11 @@ public final class Runtime {
     return node.fn != null ? core.setMemo(node, null, fn) : core.updateSignal(node, fn);
   }
 
+  /** What update(node, fn) gives fn now: the staged value if there is one, as Solid's setter gives it. */
+  public Object updateInput(Node node) {
+    return core.updateInput(node);
+  }
+
   public Object guess(Node node, UnaryOperator<Object> fn) {
     return lanes.optimisticWrite(node, null, fn);
   }
@@ -532,6 +580,11 @@ public final class Runtime {
     return count;
   }
 
+  /** Whether anything reads it now. */
+  public boolean observed(Node node) {
+    return node.subs != null;
+  }
+
   /** Whether its last run read anything that could run it again. */
   public boolean hasSources(Node node) {
     return node.deps != null;
@@ -550,14 +603,54 @@ public final class Runtime {
     return owner;
   }
 
-  /** Whether nothing it read changed since it last ran: it is not waiting to run again. */
-  public boolean upToDate(Node node) {
-    return (node.flags & (Constants.REACTIVE_CHECK | Constants.REACTIVE_DIRTY | Constants.REACTIVE_IN_HEAP)) == 0
-      && (node.statusFlags & (Constants.STATUS_PENDING | Constants.STATUS_ERROR)) == 0;
-  }
-
   public boolean pending(Node node) {
     return (node.statusFlags & Constants.STATUS_PENDING) != 0;
+  }
+
+  /** Runs fn, putting each node it writes a new value to into written. */
+  public void recordingWrites(java.util.Set<Node> written, Runnable fn) {
+    java.util.Set<Node> was = core.recording;
+    core.recording = written;
+    try {
+      fn.run();
+    } finally {
+      core.recording = was;
+    }
+  }
+
+  /**
+   * Whether what this node shows next waits in a transaction that has not landed and that one of written is in: its
+   * pass is staged there or, an effect, its run is queued there, held back with those writes.
+   */
+  public boolean heldWith(Node node, java.util.Set<Node> written) {
+    for (Scheduler.Transaction t : scheduler.transactions) {
+      if (holds(t, node)) {
+        for (Node w : written) {
+          if (holds(t, w)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Whether a transaction that has not landed holds this node: its write, its pass or its effect's run. */
+  public boolean held(Node node) {
+    for (Scheduler.Transaction t : scheduler.transactions) {
+      if (holds(t, node)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private boolean holds(Scheduler.Transaction t, Node node) {
+    if (node.x != null && node.x.transaction != null && Scheduler.resolveTx(node.x.transaction) == t) {
+      return true;
+    }
+    return t.nodes.contains(node) || node.boundRunEffect != null
+      && (t.queues[0].contains(node.boundRunEffect) || t.queues[1].contains(node.boundRunEffect));
   }
 
   public boolean failed(Node node) {

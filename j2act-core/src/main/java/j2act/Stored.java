@@ -69,6 +69,11 @@ public class Stored<T> extends Primitive implements Supplier<T> {
     this.derive = null;
   }
 
+  /** Whether an action's writes to it are guesses. */
+  boolean isOptimistic() {
+    return optimistic;
+  }
+
   /** The current value. Tracked. Changing what this returns changes nothing on the page: use update. */
   @Override
   @SuppressWarnings("unchecked")

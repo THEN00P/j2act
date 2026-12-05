@@ -43,6 +43,11 @@ final class Checks {
 
   private static final Set<String> ROUTE_READS = new HashSet<>(Arrays.asList("pathParam", "queryParam", "auth"));
 
+  /** What differs between the readers of a shared store, which its code cannot use (ADR 0037). */
+  private static final Set<String> READER_READS = new HashSet<>(Arrays.asList("auth", "pathParam", "queryParam",
+    "useTab", "useTabStore", "useBrowser", "useBrowserStore", "navigate", "liveWhileHidden"));
+  private static final String SHARED_SCOPED = "j2act.SharedScoped";
+
   /** Setters of URL-valued attributes in the generated tags. */
   private static final Set<String> URL_SETTERS = new HashSet<>(Arrays.asList(
     "withHref", "withSrc", "withAction", "withFormaction", "withPoster", "withCite", "withData",
@@ -101,8 +106,12 @@ final class Checks {
   void check(TypeElement type) {
     Scope scope = new Scope(type, source.imports(type));
     boolean typeAllowsUnsafe = allowsUnsafe(type);
+    boolean shared = isSharedStore(type);
     for (Element member : type.getEnclosedElements()) {
       if (member.getKind() == ElementKind.FIELD) {
+        if (shared) {
+          sharedValueType((VariableElement) member, scope);
+        }
         Node node = source.member(member);
         if (node != null && callsRetainedState(node, scope)) {
           scope.retainedFields.add(member.getSimpleName().toString());
@@ -145,6 +154,7 @@ final class Checks {
       readsInAsync(node, scope);
       transactionalSelfCall(node, scope);
       partGetters(node, scope);
+      readerReadInShared(node, scope);
     } else if (node.kind == Node.Kind.REF) {
       transactionalSelfCall(node, scope);
     } else if (node.kind == Node.Kind.NEW && !allowsUnsafe && scope.isType(scope.typeNamed(node.type), UNSAFE_HTML)) {
@@ -519,6 +529,40 @@ final class Checks {
     return node;
   }
 
+  // ---- what a shared store's code cannot read (ADR 0037)
+
+  /**
+   * A @SharedScoped store's code runs once for every reader of the store, so a call that answers for one reader,
+   * such as auth() or pathParam(), has no single answer there. The runtime refuses it too; this says so at compile time.
+   */
+  private void readerReadInShared(Node call, Scope scope) {
+    if (!READER_READS.contains(call.name) || !isSharedStore(scope.type)) {
+      return;
+    }
+    boolean reactive = call.receiver == null || call.receiver.is(Node.Kind.IDENT, "Reactive")
+      || call.receiver.is(Node.Kind.IDENT, REACTIVE);
+    if (!reactive || !scope.isOwnedBy(scope.candidates(call), REACTIVE)) {
+      return;
+    }
+    source.report(Diagnostic.Kind.ERROR, "j2act: " + call.name + "() differs between the readers of a @SharedScoped"
+      + " store, whose code runs once for all of them, so " + scope.type.getSimpleName() + " cannot use it (ADR 0037)",
+      call, scope.type);
+  }
+
+  /** The type or a superclass is @SharedScoped, which is inherited. */
+  private boolean isSharedStore(TypeElement type) {
+    for (TypeElement t = type; t != null; ) {
+      for (AnnotationMirror annotation : t.getAnnotationMirrors()) {
+        if (((TypeElement) annotation.getAnnotationType().asElement()).getQualifiedName().contentEquals(SHARED_SCOPED)) {
+          return true;
+        }
+      }
+      TypeMirror parent = t.getSuperclass();
+      t = parent instanceof DeclaredType ? (TypeElement) ((DeclaredType) parent).asElement() : null;
+    }
+    return false;
+  }
+
   // ---- transactions skipped by self-calls (ADR 0030)
 
   /** Annotations a container applies through its proxy, which a call from inside the class bypasses. */
@@ -823,6 +867,110 @@ final class Checks {
       source.report(Diagnostic.Kind.WARNING, "j2act: retained " + field.getSimpleName() + " holds " + reason
         + ", which a snapshot cannot store as JSON (ADR 0026)", field);
     }
+  }
+
+  /**
+   * A value of a @SharedScoped store must be able to cross between servers as JSON one day (ADR 0037): a function, an
+   * Object, an interface JSON cannot read back, or a class it cannot make, here or in what it holds, cannot. Development
+   * checks it at runtime too; this says so where the store is written.
+   */
+  private void sharedValueType(VariableElement field, Scope scope) {
+    TypeMirror declared = field.asType();
+    if (!(declared instanceof DeclaredType) || field.getModifiers().contains(javax.lang.model.element.Modifier.STATIC)) {
+      return;
+    }
+    TypeElement holder = scope.element(declared);
+    List<? extends TypeMirror> args = ((DeclaredType) declared).getTypeArguments();
+    if (holder == null || !scope.isType(holder, PRIMITIVE) || args.size() != 1) {
+      return;
+    }
+    String reason = notJson(args.get(0), scope, new HashSet<>(), "");
+    if (reason != null) {
+      source.report(Diagnostic.Kind.WARNING, "j2act: " + field.getSimpleName() + " of a @SharedScoped store holds "
+        + reason + ", which cannot cross between servers as JSON (ADR 0037)", field);
+    }
+  }
+
+  private static final Set<String> COLLECTIONS = new HashSet<>(Arrays.asList("java.util.List", "java.util.Set",
+    "java.util.Map", "java.util.Collection", "java.util.SortedMap", "java.util.SortedSet", "java.util.Optional"));
+
+  /** Why a value of this type cannot cross as JSON, or null when it can or that cannot be told. */
+  private String notJson(TypeMirror type, Scope scope, Set<String> seen, String path) {
+    if (type.getKind().isPrimitive()) {
+      return null;
+    }
+    if (type.getKind() == TypeKind.ARRAY) {
+      return notJson(((javax.lang.model.type.ArrayType) type).getComponentType(), scope, seen, path);
+    }
+    if (!(type instanceof DeclaredType)) {
+      // A type variable or a wildcard: what it stands for is not known here.
+      return null;
+    }
+    TypeElement e = (TypeElement) ((DeclaredType) type).asElement();
+    String name = e.getQualifiedName().toString();
+    String at = path.isEmpty() ? "" : " in " + path;
+    if (name.equals("java.lang.Object")) {
+      return "an Object" + at + ", which JSON reads back as no type in particular";
+    }
+    if (e.getKind() == ElementKind.INTERFACE && isFunctional(e)) {
+      return "a function" + at;
+    }
+    for (String not : NOT_RETAINABLE) {
+      if (scope.isType(e, not)) {
+        return "a " + e.getSimpleName() + at;
+      }
+    }
+    if (COLLECTIONS.contains(name) || name.startsWith("java.util.") && scope.isType(e, "java.util.Collection")
+        || name.startsWith("java.util.") && scope.isType(e, "java.util.Map")) {
+      for (TypeMirror arg : ((DeclaredType) type).getTypeArguments()) {
+        String reason = notJson(arg, scope, seen, path);
+        if (reason != null) {
+          return reason;
+        }
+      }
+      return null;
+    }
+    if (name.startsWith("java.") || name.startsWith("javax.")) {
+      // The JDK's values, as String, a number or a date, which JSON bindings carry.
+      return null;
+    }
+    if (e.getKind() == ElementKind.ENUM) {
+      return null;
+    }
+    if (e.getKind() == ElementKind.INTERFACE) {
+      return "the interface " + e.getSimpleName() + at + ", which JSON cannot read back";
+    }
+    boolean record = e.getKind().name().equals("RECORD");
+    if (!record && e.getModifiers().contains(javax.lang.model.element.Modifier.ABSTRACT)) {
+      return "the abstract class " + e.getSimpleName() + at + ", which JSON cannot read back";
+    }
+    if (!record && !hasNoArgConstructor(e)) {
+      return e.getSimpleName() + at + ", which has no constructor without arguments to read it back with";
+    }
+    if (!seen.add(name)) {
+      return null;
+    }
+    for (Element member : e.getEnclosedElements()) {
+      if (member.getKind() != ElementKind.FIELD
+          || member.getModifiers().contains(javax.lang.model.element.Modifier.STATIC)
+          || member.getModifiers().contains(javax.lang.model.element.Modifier.TRANSIENT)) {
+        continue;
+      }
+      String reason = notJson(member.asType(), scope, seen, e.getSimpleName() + "." + member.getSimpleName());
+      if (reason != null) {
+        return reason;
+      }
+    }
+    return null;
+  }
+
+  private static boolean hasNoArgConstructor(TypeElement type) {
+    for (Element member : type.getEnclosedElements()) {
+      if (member.getKind() == ElementKind.CONSTRUCTOR && ((ExecutableElement) member).getParameters().isEmpty()) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static boolean isFunctional(TypeElement type) {

@@ -13,10 +13,17 @@ import java.util.Set;
 final class Heads {
 
   private final Map<Scope, Map<String, String>> byScope = new IdentityHashMap<>();
+  /** Counts changes of what the frames rendered, so a merge that changes nothing is not made again. */
+  private long version;
+  private long mergedAt = -1;
+  private Scope[] mergedFrames;
+  private String mergedHtml;
 
   void record(Scope scope, ContainerTag<?> head) {
     if (head == null) {
-      byScope.remove(scope);
+      if (byScope.remove(scope) != null) {
+        version++;
+      }
       return;
     }
     Map<String, String> items = new LinkedHashMap<>();
@@ -37,19 +44,44 @@ final class Heads {
       }
       items.put(key(child, scope.anchor + "#" + seq++), html.toString());
     }
-    byScope.put(scope, items);
+    if (!sameInOrder(items, byScope.put(scope, items))) {
+      version++;
+    }
+  }
+
+  /** The same children in the same order: the order is the head's, as CSS precedence is, so it counts. */
+  private static boolean sameInOrder(Map<String, String> now, Map<String, String> was) {
+    return was != null && new java.util.ArrayList<>(now.entrySet()).equals(new java.util.ArrayList<>(was.entrySet()));
   }
 
   void forget(Scope scope) {
-    byScope.remove(scope);
+    if (byScope.remove(scope) != null) {
+      version++;
+    }
   }
 
   void clear() {
     byScope.clear();
+    version++;
   }
 
   /** The merged children: the route's frames from the outer layout in, then any other scope's. */
   String merged(List<ComponentTag> frames) {
+    // The same heads in the same frames: the same merge, which every flush asks for.
+    Scope[] now = new Scope[frames.size()];
+    for (int i = 0; i < now.length; i++) {
+      now[i] = frames.get(i).scope;
+    }
+    if (mergedAt == version && java.util.Arrays.equals(now, mergedFrames)) {
+      return mergedHtml;
+    }
+    mergedHtml = merge(frames);
+    mergedAt = version;
+    mergedFrames = now;
+    return mergedHtml;
+  }
+
+  private String merge(List<ComponentTag> frames) {
     Map<String, String> merged = new LinkedHashMap<>();
     Set<Scope> seen = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
     for (ComponentTag frame : frames) {

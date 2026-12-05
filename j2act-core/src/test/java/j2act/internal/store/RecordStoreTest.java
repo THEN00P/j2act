@@ -197,4 +197,20 @@ class RecordStoreTest {
     assertEquals(1, adaCity.runs, "a row that came back the same is not read again");
     assertTrue(graceName.runs == 1, "nor is a component that came back the same: " + graceName.runs);
   }
+  /**
+   * ADR 0037: a copy of a store whose root is a record, with no value yet, as another server's before the holder's
+   * first answer, is a record's copy: the record it takes then reads as that record, not as a list.
+   */
+  @Test
+  void aCopyOfARecordStoreBeforeItsFirstValueIsARecordsCopy() throws Exception {
+    assertEquals(null, JavaShape.emptyRecord(ArrayList.class), "only a record has one");
+    Object seed = JavaShape.emptyRecord(person);
+    assertTrue(seed instanceof Copy, String.valueOf(seed));
+    Object ada = person(1, "Ada", address("Paris", "75001"), List.of("x"));
+    Object mirror = shape.createMirror(draft -> ada, seed, false);
+    Object[] read = new Object[1];
+    new Reader<Object>(() -> read[0] = shape.value(mirror));
+    assertEquals(person, read[0].getClass(), "the holder's record reads as that record: " + read[0]);
+    assertEquals("Ada", call(read[0], "name"));
+  }
 }
