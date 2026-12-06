@@ -48,6 +48,24 @@ public final class StoreReads {
       || value instanceof Character || value instanceof Enum;
   }
 
+  /**
+   * Whether object, one a store handed out, is an older version than the store hands out for its record now: a row
+   * given it would only find so as it reads it (ADR 0036). False for anything no store built.
+   */
+  public static boolean outdated(Object object) {
+    Object record = object instanceof Tracked ? ((Tracked) object).j2act$record() : null;
+    if (!(record instanceof BeanView)) {
+      return false;
+    }
+    BeanView view = (BeanView) record;
+    if (!JavaShape.tracks(view.type)) {
+      return false;
+    }
+    Object now = view.shape.rt.untrack(() -> view.shape.rt.handOut(view));
+    // A record handOut cannot give whole, as one that holds itself, is read deep: nothing to tell from it.
+    return now != j2act.internal.signals.Stores.NOT_FINE && now != object;
+  }
+
   public static void field(Object owner, String name) {
     Object record = owner instanceof Tracked ? ((Tracked) owner).j2act$record() : null;
     if (record instanceof BeanView) {

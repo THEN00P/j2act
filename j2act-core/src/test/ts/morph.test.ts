@@ -300,6 +300,15 @@ describe("keyed list operations (ADR 0036)", () => {
     expect(document.activeElement).toBe(input);
   });
 
+  it("leaves a row moved to where it stands as it is, at the start or after another", () => {
+    list(row("s3", "a"), row("s4", "b"));
+    expect(morpher().list("s2", [{ m: "s3", a: null }, { m: "s4", a: "s3" }, { i: "s5", a: "s4", h: row("s5", "c") }]))
+      .toBe(true);
+    expect(texts()).toEqual(["a", "b", "c"]);
+    expect(document.body.innerHTML).toBe('<ul data-j2-scope="s1"><!--j2:s2-->' + row("s3", "a") + row("s4", "b")
+      + row("s5", "c") + "<!--/j2:s2--></ul><p>after</p>");
+  });
+
   it("reports a row it names that is not on the page", () => {
     list(row("s3", "a"));
     expect(morpher().list("s2", [{ m: "s9", a: null }])).toBe(false);

@@ -68,9 +68,66 @@ public class StoresPage extends LiveComponent {
         section(h2("5 · An optimistic store"), new Comments()),
         section(h2("6 · A shallow store of records"), new Ticker()),
         section(h2("7 · Loading values"), new Forecast()),
-        section(h2("8 · A retained store"), new Profile())
+        section(h2("8 · A retained store"), new Profile()),
+        section(h2("9 · A list kept by key"), new Queue())
       )
     );
+  }
+
+  // ---- 9: a list kept by key
+
+  /**
+   * each(items, key, row) (ADR 0036): a row follows its entry's id, so reversing, rotating, adding or dropping moves
+   * the rows the page has, and runs none of them; editing one entry runs that row alone. Each row counts its runs, and
+   * carries a plain field whose text stays with the row wherever it moves.
+   */
+  static final class Queue extends ComponentTag {
+    @Override protected View setup() {
+      var entries = createStore(new ArrayList<>(List.of(new Entry(1, "Alpha"), new Entry(2, "Bravo"),
+        new Entry(3, "Charlie"), new Entry(4, "Delta"))));
+      Map<Long, Integer> runs = new java.util.concurrent.ConcurrentHashMap<>();
+      return () -> div(
+        div(each(entries.get(), Entry::getId, entry -> div(
+          span(entry.getText()).withClass("keyed-text"),
+          input().withClass("keyed-note").withAutocomplete("off"),
+          span(" (ran " + runs.merge(entry.getId(), 1, Integer::sum) + "×)").withClass("keyed-runs")
+        ).withClass("keyed-row"))).withId("keyed-rows"),
+        button("Add at the top").withId("keyed-add").onClick(e -> entries.update(d -> {
+          long id = d.stream().mapToLong(Entry::getId).max().orElse(0) + 1;
+          d.add(0, new Entry(id, "New " + id));
+        })),
+        button("Drop the first").withId("keyed-drop").onClick(e -> entries.update(d -> d.remove(0))),
+        button("Reverse").withId("keyed-reverse").onClick(e -> entries.update(java.util.Collections::reverse)),
+        button("Last to the top").withId("keyed-rotate").onClick(e -> entries.update(d -> d.add(0, d.remove(d.size() - 1)))),
+        button("Edit the second").withId("keyed-edit")
+          .onClick(e -> entries.update(d -> d.get(1).setText(d.get(1).getText() + "!")))
+      );
+    }
+  }
+
+  public static final class Entry {
+    private long id;
+    private String text;
+
+    Entry() {
+    }
+
+    Entry(long id, String text) {
+      this.id = id;
+      this.text = text;
+    }
+
+    public long getId() {
+      return id;
+    }
+
+    public String getText() {
+      return text;
+    }
+
+    public void setText(String text) {
+      this.text = text;
+    }
   }
 
   // ---- 1: beans
