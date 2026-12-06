@@ -56,6 +56,26 @@ public interface StoreShape {
   void delete(Object owned, Object key);
 
   /**
+   * An array's count elements at at replaced by items, as the index writes and the length write that move them would
+   * leave it (Stores.splice). A shape may do it in one step.
+   */
+  default void splice(Object owned, int at, int count, Object[] items) {
+    int n = length(owned);
+    int tail = n - at - count;
+    Object[] rest = new Object[tail];
+    for (int i = 0; i < tail; i++) {
+      rest[i] = get(owned, at + count + i);
+    }
+    for (int i = 0; i < items.length; i++) {
+      set(owned, at + i, items[i]);
+    }
+    for (int i = 0; i < tail; i++) {
+      set(owned, at + items.length + i, rest[i]);
+    }
+    set(owned, LENGTH, n - count + items.length);
+  }
+
+  /**
    * What stands for a copy while it is filled, so an object below it that points back at it points at what the
    * reader gets: the copy itself, unless the kind of object cannot be written in place.
    */

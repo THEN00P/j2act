@@ -207,7 +207,7 @@ final class Renderer {
     }
     // No effect of its own shows this, so what it no longer places goes now.
     own.removing.forEach(Scope::dispose);
-    own.removing.clear();
+    own.removed();
     // What is in the fallback patches itself, so it needs to find itself in what is around it.
     own.html = inner.out.toString();
     return own.html;
@@ -283,7 +283,7 @@ final class Renderer {
     scope.rendering = true;
     // What the last run made goes only once this run placed what it keeps of it: a list made anew where the last one
     // was takes over that one's rows, which would go with it if it went first, as it would when nothing placed it
-    // because the view stopped for a value that had not come yet (ADR 0036).
+    // because the view stopped for a value that had not come yet (ADR 0036, 0037).
     List<CutTag> was = new ArrayList<>(scope.regionsMade);
     scope.regionsMade.clear();
     try {
@@ -405,9 +405,13 @@ final class Renderer {
       Tracking.swapScope(previousScope);
     }
     RegionTag region = (RegionTag) scope.instance;
+    Object renderedBefore = scope.renderedContent;
     scope.renderedContent = null;
-    if (region.rows != null && content instanceof Fragment && rowsFit((Fragment) content)) {
-      renderRows(scope, (Fragment) content);
+    if (region.rows != null && content instanceof Fragment
+        && (renderRowsByDiff(scope, (Fragment) content, renderedBefore) || rowsFit((Fragment) content))) {
+      if (scope.renderedContent != content) {
+        renderRows(scope, (Fragment) content);
+      }
       return;
     }
     if (scope.rowScopes != null) {
@@ -464,9 +468,10 @@ final class Renderer {
     }
     // Nothing swaps them: a pass that stops partway leaves the children as they are (unwind).
     scope.previousChildren = Scope.NO_CHILDREN;
+    scope.rowsBase = null;
     long mark = ++tab.rowMarks;
-    List<Scope> now = new ArrayList<>(content.children.size());
-    List<Scope> added = null;
+    List<Scope> now = new j2act.internal.store.Vec<>();
+    List<Scope> added = new ArrayList<>(0);
     try {
       for (DomContent child : content.children) {
         RegionTag row = (RegionTag) child;
@@ -476,85 +481,216 @@ final class Renderer {
         if (s != null && !s.disposed && s.parent == scope && s.rowMark != mark && s.instance instanceof CutTag
             && ((CutTag) s.instance).node == row.node && s.rowIn == scope) {
           // Its own scope, where it was: kept as it is, or rendered again if what its node holds changed.
-          s.rowMark = mark;
-          s.placedOpen = open;
-          s.placedInert = inert;
-          if (!kept(s, row)) {
-            s.renderInParent();
-          }
+          keepRow(s, row, mark);
           now.add(s);
           continue;
         }
         // Made anew only when another scope shows it: a row never shown, as one a run that stopped made, is placed.
-        if (again != null && row.shownIn != null) {
-          row = again.get();
-        }
-        String local = "/k" + row.listKey + "@" + RegionTag.class.getName();
-        String address = scope.address + local;
-        Scope at = scope.children.get(address);
-        if (at != null && at.rowMark == mark) {
-          // A key the list has twice: the second is a slot of its own.
-          tab.engine.log(System.Logger.Level.WARNING, "duplicate key " + row.listKey + " in each(items, key, row) at "
-            + scope.address + "; each item needs a key of its own (ADR 0036)", null);
-          local = local + "#dup" + now.size();
-          address = scope.address + local;
-          at = scope.children.get(address);
-        }
-        if (at == null) {
-          for (java.util.Iterator<Scope> it = scope.removing.iterator(); it.hasNext(); ) {
-            Scope going = it.next();
-            if (going.address.equals(address)) {
-              // Not placed by the last pass, but that pass has not shown yet, so it is still there.
-              at = going;
-              it.remove();
-              break;
-            }
-          }
-        }
-        if (at == null || at.disposed) {
-          at = new Scope(tab, scope, address, row);
-          if (added == null) {
-            added = new ArrayList<>();
-          }
-          added.add(at);
-        }
-        at.localPath = local;
-        at.bind(row);
-        scope.placeChild(address, at);
-        at.rowIn = scope;
-        at.rowMark = mark;
-        at.placedOpen = open;
-        at.placedInert = inert;
-        if (!kept(at, row)) {
-          at.renderInParent();
-        }
-        now.add(at);
+        now.add(placeRow(scope, again != null && row.shownIn != null ? again.get() : row, mark, now.size(), added));
       }
     } catch (RuntimeException | Error e) {
-      // A row stopped this pass: the list stays as it was, and the scopes made for it go as unplaced children do.
-      if (added != null) {
-        for (Scope s : added) {
-          if (scope.children.get(s.address) == s) {
-            scope.children.remove(s.address);
-            scope.removing.add(s);
-          }
-          s.rowIn = null;
-        }
-      }
+      unplace(scope, added);
       throw e;
     }
     for (Scope old : was) {
       if (old.rowMark != mark && old.rowIn == scope) {
         scope.children.remove(old.address);
-        scope.removing.add(old);
+        scope.removingToWrite().add(old);
         old.rowIn = null;
       } else if (old.rowMark != mark && scope.children.get(old.address) == old) {
         // A child it had before it was a list.
         scope.children.remove(old.address);
-        scope.removing.add(old);
+        scope.removingToWrite().add(old);
       }
     }
+    endRows(scope, content, now);
+  }
+
+  /**
+   * A list's pass that moves its rows by what its list's log said since the content it rendered last (KeyedRows.diff):
+   * only the places that came or changed are looked at and placed, every other row is the scope it was, untouched.
+   * False when that does not hold: the pass then looks at every row.
+   */
+  private boolean renderRowsByDiff(Scope scope, Fragment content, Object renderedBefore) {
+    List<Scope> was = scope.rowScopes;
+    RegionTag region = (RegionTag) scope.instance;
+    List<int[]> diff = was == null || region.rows == null ? null : region.rows.diff(content, renderedBefore);
+    if (diff == null || scope.rowsOpen != open || scope.rowsInert != inert) {
+      return false;
+    }
+    // A fork of the rows it had, at once: what follows writes only where the log says.
+    @SuppressWarnings("unchecked")
+    List<Scope> now = was instanceof j2act.internal.store.Vec ? ((j2act.internal.store.Vec<Scope>) was).fork()
+      : new j2act.internal.store.Vec<>(was);
+    java.util.Set<Scope> going = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    // The rows whose place only changed in place, by where that place stands as later splices move it: such a row, if
+    // it comes back to its own place, never left it on the page.
+    java.util.Map<Scope, Integer> inPlace = null;
+    for (int[] op : diff) {
+      int at = op[0];
+      if (op[1] < 0) {
+        Scope there = now.get(at);
+        if (there != null) {
+          going.add(there);
+          if (inPlace == null) {
+            inPlace = new java.util.IdentityHashMap<>();
+          }
+          inPlace.put(there, at);
+        }
+        now.set(at, null);
+      } else {
+        List<Scope> gone = now.subList(at, at + op[1]);
+        going.addAll(gone);
+        gone.clear();
+        if (op[2] > 0) {
+          now.addAll(at, java.util.Collections.nCopies(op[2], (Scope) null));
+        }
+        if (inPlace != null) {
+          for (java.util.Iterator<Map.Entry<Scope, Integer>> it = inPlace.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<Scope, Integer> e = it.next();
+            int place = e.getValue();
+            if (place >= at + op[1]) {
+              e.setValue(place + op[2] - op[1]);
+            } else if (place >= at) {
+              // Its place was spliced out: wherever it comes, it moved.
+              it.remove();
+            }
+          }
+        }
+      }
+    }
+    going.remove(null);
+    if (now.size() != content.children.size()) {
+      return false;
+    }
+    // What comes must stay between the markers, as every row did: only the rows placed are looked at.
+    int[] holes = j2act.internal.store.ListLog.placed(diff);
+    for (int p : holes) {
+      RegionTag row = (RegionTag) content.children.get(p);
+      if (!fitsHere(row, (DomContent) row.current())) {
+        return false;
+      }
+    }
+    scope.previousChildren = Scope.NO_CHILDREN;
+    long mark = ++tab.rowMarks;
+    List<Scope> added = new ArrayList<>(0);
+    int[] placed = new int[holes.length];
+    int count = 0;
+    try {
+      for (int p : holes) {
+        RegionTag row = (RegionTag) content.children.get(p);
+        java.util.function.Supplier<RegionTag> again = row.again;
+        row.again = null;
+        Scope s = row.shownIn;
+        Scope at;
+        if (s != null && going.contains(s) && !s.disposed && s.parent == scope && s.instance instanceof CutTag
+            && ((CutTag) s.instance).node == row.node && s.rowIn == scope) {
+          // A row that moved: its own scope.
+          keepRow(s, row, mark);
+          at = s;
+        } else {
+          at = placeRow(scope, again != null && row.shownIn != null ? again.get() : row, mark, p, added);
+        }
+        if (going.remove(at)) {
+          Integer stood = inPlace == null ? null : inPlace.get(at);
+          if (stood != null && stood == p) {
+            // On the page already, where it stood: patched if it changed, not moved.
+            at.rowStayMark = mark;
+          } else {
+            // On the page already, in another place or with other content: moved, and patched if it changed.
+            at.rowWasMark = mark;
+          }
+        }
+        now.set(p, at);
+        placed[count++] = p;
+      }
+    } catch (RuntimeException | Error e) {
+      unplace(scope, added);
+      throw e;
+    }
+    List<Scope> gone = new ArrayList<>(going.size());
+    for (Scope old : going) {
+      if (old.rowIn == scope) {
+        scope.children.remove(old.address);
+        scope.removingToWrite().add(old);
+        old.rowIn = null;
+        gone.add(old);
+      }
+    }
+    scope.rowsBase = was;
+    scope.rowsGone = gone;
+    scope.rowsPlaced = java.util.Arrays.copyOf(placed, count);
+    scope.rowsPlacedMark = mark;
+    endRows(scope, content, now);
+    return true;
+  }
+
+  /** A row kept in its own scope: rendered again only if what its node holds changed. */
+  private void keepRow(Scope s, RegionTag row, long mark) {
+    s.rowMark = mark;
+    s.placedOpen = open;
+    s.placedInert = inert;
+    if (!kept(s, row)) {
+      s.renderInParent();
+    }
+  }
+
+  /** A row placed at its key's slot: the scope there, or one coming back from removing, or a new one. */
+  private Scope placeRow(Scope scope, RegionTag row, long mark, int position, List<Scope> added) {
+    String local = "/k" + row.listKey + "@" + RegionTag.class.getName();
+    String address = scope.address + local;
+    Scope at = scope.children.get(address);
+    if (at != null && at.rowMark == mark) {
+      // A key the list has twice: the second is a slot of its own.
+      tab.engine.log(System.Logger.Level.WARNING, "duplicate key " + row.listKey + " in each(items, key, row) at "
+        + scope.address + "; each item needs a key of its own (ADR 0036)", null);
+      local = local + "#dup" + position;
+      address = scope.address + local;
+      at = scope.children.get(address);
+    }
+    if (at == null) {
+      for (java.util.Iterator<Scope> it = scope.removing.iterator(); it.hasNext(); ) {
+        Scope going = it.next();
+        if (going.address.equals(address)) {
+          // Not placed by the last pass, but that pass has not shown yet, so it is still there.
+          at = going;
+          it.remove();
+          break;
+        }
+      }
+    }
+    if (at == null || at.disposed) {
+      at = new Scope(tab, scope, address, row);
+      added.add(at);
+    }
+    at.localPath = local;
+    at.bind(row);
+    scope.placeChild(address, at);
+    at.rowIn = scope;
+    at.rowMark = mark;
+    at.placedOpen = open;
+    at.placedInert = inert;
+    if (!kept(at, row)) {
+      at.renderInParent();
+    }
+    return at;
+  }
+
+  /** A row stopped this pass: the list stays as it was, and the scopes made for it go as unplaced children do. */
+  private static void unplace(Scope scope, List<Scope> added) {
+    for (Scope s : added) {
+      if (scope.children.get(s.address) == s) {
+        scope.children.remove(s.address);
+        scope.removingToWrite().add(s);
+      }
+      s.rowIn = null;
+    }
+  }
+
+  private void endRows(Scope scope, Fragment content, List<Scope> now) {
     scope.listFrom(now);
+    scope.rowsOpen = open;
+    scope.rowsInert = inert;
     out.append("<!--j2:").append(scope.anchor).append("--><!--/j2:").append(scope.anchor).append("-->");
     tab.handlers.end(scope);
     scope.codeEpoch = tab.engine.codeEpoch;
@@ -587,7 +723,7 @@ final class Renderer {
     }
     for (Scope old : scope.previousChildren.values()) {
       if (!kept.containsKey(old)) {
-        scope.removing.add(old);
+        scope.removingToWrite().add(old);
       }
     }
     scope.previousChildren = Scope.NO_CHILDREN;

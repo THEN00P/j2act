@@ -242,6 +242,15 @@ class EnhancedAppTest {
     keepsSize(new EclipseCompiler(), "fixtures.KeyedRoomPage");
   }
 
+  /** ADR 0036: an edit of one line where it stands runs that line's row once, enhanced, not once more for its old item. */
+  @Test void javacAnEditRunsItsRowOnce() throws Exception {
+    editRunsOnce(ToolProvider.getSystemJavaCompiler());
+  }
+
+  @Test void ecjAnEditRunsItsRowOnce() throws Exception {
+    editRunsOnce(new EclipseCompiler());
+  }
+
   /**
    * ADR 0036: an edit of one line where it stands, by a click on a page whose list is kept by id over a store of its
    * own, runs that line's row once: the row given the old version of the line does not run with it first.
@@ -279,11 +288,45 @@ class EnhancedAppTest {
       }
     }
   }
+  private void editRunsOnce(JavaCompiler compiler) throws Exception {
+    Path enhanced = Files.createTempDirectory("j2act-enhanced");
+    compile(compiler, enhanced);
+    new Enhancer(classpath()).enhance(enhanced);
+    try (URLClassLoader loader = new URLClassLoader(new URL[] {enhanced.toUri().toURL()},
+      EnhancedAppTest.class.getClassLoader())) {
+      Class<?> page = loader.loadClass("fixtures.KeyedRoomPage");
+      @SuppressWarnings("unchecked")
+      Class<? extends Store> roomType = (Class<? extends Store>) loader.loadClass("fixtures.Room");
+      try (Harness h = new Harness(() -> {
+        try {
+          return (LiveComponent) page.getConstructor().newInstance();
+        } catch (ReflectiveOperationException e) {
+          throw new IllegalStateException(e);
+        }
+      })) {
+        h.load();
+        h.connect();
+        Object room = h.engine.sharedStore(roomType, "room");
+        java.lang.reflect.Method post = roomType.getMethod("post", String.class, String.class);
+        for (int i = 1; i <= 3; i++) {
+          post.invoke(room, "ada", "m" + i);
+          String shown = ": m" + i + "<";
+          Harness.eventually(() -> h.page().contains(shown), "m" + shown);
+        }
+        page.getField("rows").setInt(null, 0);
+        roomType.getMethod("editAt", int.class, String.class).invoke(room, 1, "edited");
+        Harness.eventually(() -> h.page().contains(": edited<"), "the edit shows");
+        Thread.sleep(200);
+        assertEquals(1, page.getField("rows").getInt(null), "row runs for one edit");
+      }
+    }
+  }
 
   /**
-   * ADR 0036: a page of a room whose lines come and go stays the size of what it shows, enhanced. Found by a load
-   * test of a chat: each line that ever was kept its rows' nodes (a slot made as if the list's first node ran) and its
-   * records (a hand-out's walk left a witness on each).
+   * ADR 0036, 0037: a page of a shared room whose lines come and go stays the size of what it shows, enhanced. Found
+   * by tools/chat-load.mjs: each line that ever was kept its rows' nodes (a slot made as if the list's first node ran),
+   * its records (a hand-out's walk left a witness on each) and what the rows read (a region's reads went to its
+   * creator, which never ran again).
    */
   private void keepsSize(JavaCompiler compiler, String pageClass) throws Exception {
     Path enhanced = Files.createTempDirectory("j2act-enhanced");
@@ -304,7 +347,7 @@ class EnhancedAppTest {
       })) {
         h.load();
         h.connect();
-        Object room = page.getField("room").get(null);
+        Object room = h.engine.sharedStore(roomType, "room");
         java.lang.reflect.Method post = roomType.getMethod("post", String.class, String.class);
         java.lang.reflect.Method drop = roomType.getMethod("dropOldestUnpinned");
         int[][] sizes = new int[2][];
@@ -332,10 +375,10 @@ class EnhancedAppTest {
           int[] now = null;
           for (int settle = 0; settle < 40; settle++) {
             int[] reading = new int[2];
-            onLane(tab, () -> {
+            tab.host.hop(() -> {
               try {
                 reading[0] = owned(tab.rootOwner);
-                reading[1] = liveRecords(tab);
+                reading[1] = liveRecords(tab.host.mirrors);
               } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException(e);
               }
@@ -351,7 +394,7 @@ class EnhancedAppTest {
             // Each row runs as if under the list's node now, never one that went: that would keep it, and with it
             // every node that went after it, as JFR found on the chat demo.
             int[] stale = new int[1];
-            onLane(tab, () -> {
+            tab.host.hop(() -> {
               try {
                 for (Scope row : listScope(tab.root).children.values()) {
                   Object under = field(row.slot, "parentComputed");
@@ -367,7 +410,7 @@ class EnhancedAppTest {
             assertEquals(0, stale[0], "rows running under a node that went");
           }
           if (round == 0) {
-            onLane(tab, () -> {
+            tab.host.hop(() -> {
               Scope list = listScope(tab.root);
               for (Scope row : list.children.values()) {
                 if (!(row.html != null && row.html.contains(": m1<"))) {
@@ -459,38 +502,12 @@ class EnhancedAppTest {
     return n;
   }
 
-  /** Runs body on the tab's lane and waits for it. */
-  private static void onLane(Tab tab, Runnable body) throws InterruptedException {
-    java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
-    RuntimeException[] failed = new RuntimeException[1];
-    tab.lane.execute(() -> {
-      try {
-        body.run();
-      } catch (RuntimeException e) {
-        failed[0] = e;
-      } finally {
-        done.countDown();
-      }
-    });
-    assertTrue(done.await(10, java.util.concurrent.TimeUnit.SECONDS), "the tab's lane ran it");
-    if (failed[0] != null) {
-      throw failed[0];
-    }
-  }
-
-  /** The records still live of the stores the tab and its browser hold. */
-  private static int liveRecords(Tab tab) throws ReflectiveOperationException {
+  /** The records of the page's copies of other graphs' stores that are still live. */
+  private static int liveRecords(Mirrors mirrors) throws ReflectiveOperationException {
     int n = 0;
-    java.util.List<Cell> cells = new ArrayList<>(tab.cells.values());
-    if (tab.browser != null) {
-      cells.addAll(tab.browser.hub.cells.values());
-    }
-    for (Cell cell : cells) {
-      if (cell instanceof StoreCell && ((StoreCell) cell).view instanceof j2act.internal.store.StoreView) {
-        Object root = ((j2act.internal.store.StoreView) ((StoreCell) cell).view).target().root();
-        Object family = field(root, "fam");
-        n += family == null ? 0 : ((java.util.Set<?>) field(family, "live")).size();
-      }
+    for (Object root : ((java.util.Map<?, ?>) field(mirrors, "byRoot")).keySet()) {
+      Object family = field(root, "fam");
+      n += ((java.util.Set<?>) field(family, "live")).size();
     }
     return n;
   }

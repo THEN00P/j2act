@@ -28,8 +28,10 @@ final class TabSnapshot {
   final Map<String, String> restoringStores = new ConcurrentHashMap<>();
   /** This page load came with a snapshot that was restored; the page hears it in a meta tag. */
   boolean restored;
-  /** Lane-only. A retained value changed since the last snapshot; checkpoints save only such tabs. */
+  /** Lane-only. A retained value changed since the last snapshot, or started from its initial value; checkpoints save only such tabs. */
   boolean dirty;
+  /** Lane-only. A save went while a write was held, and the snapshot is dirty once it lands (Snapshots.taken). */
+  boolean dirtyWhenSettled;
   /** Lane-only. Storage holds a checkpoint of this live tab, which bye deletes. */
   boolean stored;
   /** This tab's storage writes, in the order the lane took their snapshots, so an older one never lands last. */
@@ -151,11 +153,15 @@ final class TabSnapshot {
     if (json != null) {
       try {
         cell.restoreValue(tab.engine.snapshots.readValue(json, type));
+        return;
       } catch (RuntimeException e) {
         tab.engine.log(System.Logger.Level.WARNING, "retained " + scope.ownerClass().getName() + "#" + name
           + " no longer reads as " + type.getTypeName() + "; it starts from its initial value (ADR 0026)", e);
       }
     }
+    // It starts from its initial value, which storage does not hold: the next checkpoint saves it, as a shutdown
+    // would, so an initial value that differs from run to run (a random name, the time) survives a crash.
+    dirty = true;
   }
 
   private void warnIfKeyless(Scope scope, String component) {

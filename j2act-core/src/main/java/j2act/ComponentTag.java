@@ -26,7 +26,15 @@ import java.util.List;
 public abstract class ComponentTag implements DomContent {
 
   /** The Props its field initializers created. */
-  final List<Primitive> primitives = new ArrayList<>();
+  /** Shared empty until a primitive is made, as a region's are never. */
+  List<Primitive> primitives = java.util.Collections.emptyList();
+
+  List<Primitive> primitivesToWrite() {
+    if (!(primitives instanceof ArrayList)) {
+      primitives = new ArrayList<>(4);
+    }
+    return primitives;
+  }
   Scope scope;
   Object key;
   /** Mounted by the router as one level of a route, so it has a route of its own (see FrameRouteCell). */
@@ -58,7 +66,7 @@ public abstract class ComponentTag implements DomContent {
   }
 
   private <T> Prop<T> addProp(Prop<T> prop) {
-    primitives.add(prop);
+    primitivesToWrite().add(prop);
     return prop;
   }
 }

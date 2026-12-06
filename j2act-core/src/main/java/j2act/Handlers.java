@@ -61,7 +61,9 @@ final class Handlers {
 
   /** Called at the end of a scope's render: ids of elements that did not render again are dropped. */
   void end(Scope scope) {
-    scope.droppedHandlers.addAll(scope.previousHandlerIds.values());
+    if (!scope.previousHandlerIds.isEmpty()) {
+      scope.droppedHandlersToWrite().addAll(scope.previousHandlerIds.values());
+    }
     scope.previousHandlerIds = Scope.NO_IDS;
   }
 
@@ -70,7 +72,7 @@ final class Handlers {
     for (String handlerId : scope.droppedHandlers) {
       byId.remove(handlerId);
     }
-    scope.droppedHandlers.clear();
+    scope.droppedHandlers = java.util.Collections.emptyList();
   }
 
   /** A render stopped partway, and its output is dropped: what was on screen keeps its handlers. */
@@ -110,6 +112,32 @@ final class Handlers {
 
   Entry get(String handlerId) {
     return byId.get(handlerId);
+  }
+
+  /**
+   * Lane-only. The handler an intent names (Tab.intent) if it may run, else null; the only place that decides it
+   * (ADR 0013, 0022, 0032, 0037):
+   * <ul>
+   * <li>Unknown, or its scope is gone: refused.</li>
+   * <li>A callback a client action was given outside render (registerAction): runs while its component is
+   * mounted.</li>
+   * <li>Rendered by the latest render of its scope: runs.</li>
+   * <li>One the latest render stopped using, while the patch saying so has not gone, as when the socket is full: it
+   * runs if no other graph's revision was applied here since the page had that scope, as the page's own changes keep a
+   * button working until its patch goes (ADR 0032). It is refused if one was: that revision may be what removed it, as
+   * a revocation. Nothing here knows which write removed it, so any revision since counts.</li>
+   * </ul>
+   */
+  Entry eligible(String handlerId) {
+    Entry entry = handlerId == null ? null : byId.get(handlerId);
+    if (entry == null || entry.scope.disposed) {
+      return null;
+    }
+    Scope scope = entry.scope;
+    if (tab.host.mirrors.othersApplied != scope.pageHasOthers && scope.droppedHandlers.contains(handlerId)) {
+      return null;
+    }
+    return entry;
   }
 
   /** Test and diagnostics hook: number of handlers currently invokable. */

@@ -83,6 +83,23 @@ class LeavingPageTest {
     }
   }
 
+  static volatile CompletableFuture<Void> busyGate = CompletableFuture.completedFuture(null);
+  static volatile String busyWrote;
+
+  /** A page with an action that runs until the test lets it end, writing a value of the page as it goes. */
+  static final class Busy extends LiveComponent {
+    @Override protected View setup() {
+      var count = createSignal(0);
+      var work = action(() -> {
+        count.update(n -> n + 1);
+        busyGate.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        busyWrote = "done";
+        return null;
+      });
+      return () -> T.page("t", T.span("busy " + count.get() + ";"), T.button("work").onClick(e -> work.run()));
+    }
+  }
+
   private static PageMatch.Frame frame(String id, java.util.function.Supplier<? extends ComponentTag> factory) {
     return new PageMatch.Frame(id, factory);
   }
@@ -99,6 +116,8 @@ class LeavingPageTest {
         return PageMatch.of(Arrays.asList(shell, frame("slow", Slow::new)), none, Collections.emptyList());
       case "shell/quick":
         return PageMatch.of(Arrays.asList(shell, frame("quick", Quick::new)), none, Collections.emptyList());
+      case "shell/busy":
+        return PageMatch.of(Arrays.asList(shell, frame("busy", Busy::new)), none, Collections.emptyList());
       case "deep/item":
         return PageMatch.of(Arrays.asList(shell, frame("middle", Middle::new), frame("item", Item::new)),
           Collections.singletonMap("id", parts[3]), Collections.emptyList());
@@ -411,6 +430,33 @@ class LeavingPageTest {
       assertFalse(slow.isDone());
       h.click(add);
       assertEquals(1, h.engine.stats().rejectedEvents.get(), "once replaced, it is gone");
+    }
+  }
+
+  /**
+   * What the next page waits for is its own: an action of the page being left, still running, holds a transaction the
+   * navigation is not in, so the next page shows at once rather than when the hold runs out.
+   */
+  @Test
+  void anActionStillRunningOnThePageBeingLeftDoesNotHoldTheNextOne() {
+    busyGate = new CompletableFuture<>();
+    busyWrote = null;
+    try (Harness h = new Harness(ROUTES, LONG_HOLD)) {
+      h.load("/shell/busy/x", Exchange.empty());
+      h.connect();
+      h.click(Harness.clickOn(h.html, "work"));
+      settle(h);
+      assertTrue(h.engine.liveTab(h.token).rt.holding(), "the action holds a transaction");
+      int start = h.conn.size();
+      go(h, "/shell/quick/x");
+      h.awaitPatch(start, p -> p.contains("quick;"));
+      h.conn.await(start, m -> "url".equals(m.get("type")) && "/shell/quick/x".equals(m.get("url")));
+      assertNull(busyWrote, "the action is still running");
+      busyGate.complete(null);
+      Harness.eventually(() -> "done".equals(busyWrote), "the action ended");
+      Harness.eventually(() -> !h.engine.liveTab(h.token).rt.holding(), "and holds nothing");
+    } finally {
+      busyGate.complete(null);
     }
   }
 

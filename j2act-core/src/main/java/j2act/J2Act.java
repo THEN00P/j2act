@@ -64,6 +64,8 @@ public final class J2Act implements AutoCloseable {
 
   final PageResolver resolver;
   final Executor executor;
+  /** Where blocking work runs: a share of executor, in turns per tab (ADR 0037). */
+  final Work work;
   final MembersInjector injector;
   /** The container's lookup by type, or null without one (ADR 0030). */
   private final Function<Class<?>, Object> storeLookup;
@@ -94,6 +96,46 @@ public final class J2Act implements AutoCloseable {
   final Preload defaultPreload;
   final long preloadHoldMillis;
   final JsonBinding json;
+  /**
+   * The checks that keep shared stores ready for several servers (ADR 0037): every state of a shared value a page gets
+   * crosses as JSON first (Wire), and update(fn) on a shared or browser store runs fn once more on a copy first, as a
+   * server retrying a write would. True or false when the builder or the system property j2act.sharedStoreChecks said
+   * so; otherwise decided by the first store class this engine makes (sharedStoreChecks).
+   */
+  private volatile Boolean storeChecks;
+
+  /** Whether the checks are on: until a store class decides it, as when none was made yet, they are off. */
+  boolean storeChecks() {
+    return Boolean.TRUE.equals(storeChecks);
+  }
+
+  /**
+   * The first browser or shared store class decides whether the checks are on, unless they were set: on when it loads
+   * from a class folder, as it does under a test runner and in an IDE or a build's run, off when it loads from a jar
+   * or a WAR, as a deployed app's does (ADR 0037).
+   */
+  private void noticeStoreClass(Class<?> type) {
+    if (storeChecks == null) {
+      storeChecks = fromClassFolder(type);
+    }
+  }
+
+  static boolean fromClassFolder(Class<?> type) {
+    java.security.CodeSource source = type.getProtectionDomain().getCodeSource();
+    java.net.URL at = source == null ? null : source.getLocation();
+    if (at == null) {
+      return false;
+    }
+    if ("file".equals(at.getProtocol())) {
+      try {
+        return java.nio.file.Files.isDirectory(java.nio.file.Paths.get(at.toURI()));
+      } catch (java.net.URISyntaxException | RuntimeException e) {
+        return false;
+      }
+    }
+    // An exploded deployment, as an IDE publishes to WildFly, which names its folders through vfs.
+    return "vfs".equals(at.getProtocol()) && !at.getPath().endsWith(".jar") && !at.getPath().endsWith(".jar/");
+  }
   /** Classes a store holds as one value (ADR 0035), asked once per class. */
   private final java.util.function.Predicate<Class<?>> storeOpaque;
   private final java.util.concurrent.ConcurrentHashMap<Class<?>, Boolean> storeOpaqueSeen =
@@ -212,7 +254,7 @@ public final class J2Act implements AutoCloseable {
     if (cookie == null) {
       return false;
     }
-    Browser browser = browsers.get(cookie);
+    Browser browser = browsers.get(Browser.idOf(cookie));
     Retained.Snapshot stored = browser == null ? snapshots.browserSnapshot(cookie) : null;
     if (browser == null && stored == null) {
       return false; // nothing of it is left to protect: its first use makes a fresh browser
@@ -224,7 +266,7 @@ public final class J2Act implements AutoCloseable {
         if (browser.ended) {
           // It retired since the lookup, with its snapshot saved, and its hub is gone: whoever logged
           // in has to go on that snapshot, or it stays anonymous for another account to restore.
-          browsers.remove(cookie, browser);
+          browsers.remove(browser.id, browser);
           return cookieBelongsElsewhere(tab, () -> principal);
         }
         bound = browser.principal;
@@ -302,9 +344,6 @@ public final class J2Act implements AutoCloseable {
       tab.browser = joined;
       tab.joinedBrowser();
       if (minted) {
-        synchronized (hosts) {
-          hosts.put(cookie, tab.host);
-        }
         tab.browserCookie = cookie;
         tab.mintedBrowserCookie = tab.pendingBrowserCookie = browserCookieHeader(cookie);
         if (tab.connection != null) {
@@ -317,18 +356,20 @@ public final class J2Act implements AutoCloseable {
 
   /** Joins the browser with this cookie, made or restored if need be; null when it belongs to someone else. */
   private Browser join(String cookie, Tab tab, String principal) {
+    String id = Browser.idOf(cookie);
     while (true) {
-      Browser browser = browsers.get(cookie);
+      Browser browser = browsers.get(id);
       if (browser == null) {
         // One maker per cookie, so the hub that consumes the snapshot is the one that stays.
-        synchronized (BROWSER_LOCKS[Math.floorMod(cookie.hashCode(), BROWSER_LOCKS.length)]) {
-          browser = browsers.get(cookie);
+        synchronized (BROWSER_LOCKS[Math.floorMod(id.hashCode(), BROWSER_LOCKS.length)]) {
+          browser = browsers.get(id);
           if (browser == null) {
             browser = newBrowser(cookie, tab, principal);
             if (browser == null) {
               return null;
             }
-            browsers.put(cookie, browser);
+            browsers.putIfAbsent(id, browser);
+            browser = browsers.get(id);
           }
         }
       }
@@ -344,8 +385,12 @@ public final class J2Act implements AutoCloseable {
           browser.retired = false;
           browser.joins++;
           browser.tabs.add(tab);
-          return browser;
+        } else {
+          browser = null;
         }
+      }
+      if (browser != null) {
+        return browser;
       }
       // It ended between the lookup and the lock, after its snapshot landed: the next one restores it.
     }
@@ -354,7 +399,7 @@ public final class J2Act implements AutoCloseable {
   /** A new hub, with its retained values back if it saved some for this identity; null when they belong to another user. */
   private Browser newBrowser(String cookie, Tab tab, String principal) {
     Map<String, String> entries = null;
-    String id = Retained.id("browser:" + cookie);
+    String id = Browser.storageIdOf(cookie);
     try {
       Optional<String> stored = snapshots.storage.load(id);
       if (stored.isPresent()) {
@@ -370,10 +415,8 @@ public final class J2Act implements AutoCloseable {
     } catch (RuntimeException e) {
       log(System.Logger.Level.WARNING, "a browser's retained state could not be restored", e);
     }
-    synchronized (hosts) {
-      hosts.putIfAbsent(cookie, tab.host);
-    }
-    Tab hub = new Tab(this, tab.host, "browser:" + newSecret(9), newSecret(18), tab.exchange, "/");
+    // A graph of its own (ADR 0037): its tabs read its values through their own.
+    Tab hub = new Tab(this, new ReactiveHost(this), "browser:" + newSecret(9), newSecret(18), tab.exchange, "/");
     Browser browser = new Browser(this, cookie, hub, principal);
     hub.hubFor = browser;
     hub.snapshot.restore(entries);
@@ -425,7 +468,7 @@ public final class J2Act implements AutoCloseable {
    * already in storage is saved again at once, so storage never holds this user's values as
    * anonymous ones another account could restore after a crash.
    */
-  private void recordPrincipal(Browser browser, String principal) {
+  void recordPrincipal(Browser browser, String principal) {
     browser.principal = principal;
     Tab hub = browser.hub;
     hub.post(() -> {
@@ -439,6 +482,22 @@ public final class J2Act implements AutoCloseable {
     });
   }
 
+  /**
+   * The server holding a browser's stores says whose it is (ADR 0037). A tab here of another identity leaves it, as
+   * when its own identity changed: what it shows of the browser goes, and its cookie with it.
+   */
+  void browserPrincipalHeard(Browser browser, String principal) {
+    synchronized (browser) {
+      if (principal == null || principal.equals(browser.principal)) {
+        return;
+      }
+      browser.principal = principal;
+    }
+    for (Tab tab : browser.tabs) {
+      tab.post(() -> identityChanged(tab, tab.currentAuth()));
+    }
+  }
+
   /** A tab of this browser ended or left it; the last one gives the browser the grace window a tab has. */
   void leaveBrowser(Tab tab, Browser browser) {
     boolean empty;
@@ -448,6 +507,11 @@ public final class J2Act implements AutoCloseable {
       empty = browser.tabs.isEmpty() && !browser.retired;
       joins = browser.joins;
     }
+    idleBrowser(browser, empty, joins);
+  }
+
+  /** With no tab here and no other server holding it, a browser retires after the grace window a tab has. */
+  private void idleBrowser(Browser browser, boolean empty, long joins) {
     if (empty) {
       // A full grace window after the latest tab left: a tab that came and went meanwhile restarts it.
       later(browser.hub, reconnectGraceMillis, () -> {
@@ -485,7 +549,7 @@ public final class J2Act implements AutoCloseable {
           end = closing || browser.retired && browser.saved == saved;
           if (end) {
             browser.ended = true;
-            browsers.remove(browser.cookie, browser);
+            browsers.remove(browser.id, browser);
           }
         }
         if (end) {
@@ -530,10 +594,341 @@ public final class J2Act implements AutoCloseable {
       throw new IllegalArgumentException(type.getName()
         + " is not a browser store: annotate it @BrowserScoped (ADR 0030)");
     }
+    noticeStoreClass(type);
     if (storeLookup != null) {
       return type.cast(storeLookup.apply(type));
     }
     return browserOf(tab).hub.store(type, () -> newStore(type), null);
+  }
+
+  // ---- shared stores (ADR 0037)
+
+  /** A @SharedScoped store's class and key. */
+  private static final class SharedId {
+    final Class<?> type;
+    final Object key;
+
+    SharedId(Class<?> type, Object key) {
+      this.type = type;
+      this.key = key;
+    }
+
+    @Override public boolean equals(Object other) {
+      return other instanceof SharedId && ((SharedId) other).type == type && ((SharedId) other).key.equals(key);
+    }
+
+    @Override public int hashCode() {
+      return type.hashCode() * 31 + key.hashCode();
+    }
+  }
+
+  /** The @SharedScoped stores live on this server, by class and key. */
+  final ConcurrentHashMap<SharedId, SharedHub> shared = new ConcurrentHashMap<>();
+
+  /**
+   * The instance of a @SharedScoped store for key, made on first use (ADR 0037). What looked it up holds it: a
+   * component until it leaves the page, other code of a tab until the tab ends, a store until its own end.
+   */
+  <S extends Store> S sharedStore(Tab tab, Class<S> type, Object key) {
+    requireShared(type);
+    SharedHub entry = joinShared(type, key == null ? Store.APPLICATION : key);
+    Scope scope = Tracking.scope() != null ? Tracking.scope() : Scope.settingUp();
+    Runnable release = () -> releaseShared(entry);
+    boolean[] held = new boolean[1];
+    // On the tab's lane, where a scope is disposed: from async code on another thread, a scope that left meanwhile
+    // runs its releases before this could add one, so the tab holds it instead.
+    tab.host.hop(() -> {
+      if (scope != null && !scope.disposed && scope.tab == tab) {
+        held[0] = scope.holdOnce(entry, release);
+      } else {
+        held[0] = tab.holdOnce(entry, release);
+      }
+    });
+    if (!held[0]) {
+      // It holds the store already: the lookup's count goes again.
+      releaseShared(entry);
+    }
+    tab.usesShared(entry);
+    return type.cast(entry.store);
+  }
+
+  /**
+   * A store this server held ended here while it lives on elsewhere, as when its lease went (ADR 0037): the pages here
+   * that use it hold this object, from their components' setup(), and it no longer changes. Each mounts again, its
+   * Retained State saved first as on a shutdown (ADR 0026), so its components look the store up where it lives now.
+   */
+  void remountUsers(SharedHub entry) {
+    for (Tab tab : new java.util.ArrayList<>(entry.tabs)) {
+      if (tabs.get(tab.id) == tab && !tab.disposed) {
+        retire(tab, "expired");
+      }
+    }
+    forgetUsers(entry);
+  }
+
+  /**
+   * The instance of a @SharedScoped store for key, from code outside any tab, such as a message listener (ADR 0037).
+   * Nothing holds it: it lives while pages read it or hold it, and a grace window after this call.
+   */
+  public <S extends Store> S sharedStore(Class<S> type, Object key) {
+    requireShared(type);
+    SharedHub entry = joinShared(type, key == null ? Store.APPLICATION : key);
+    releaseShared(entry);
+    return type.cast(entry.store);
+  }
+
+  private static void requireShared(Class<?> type) {
+    if (!Scope.storeClass(type).isAnnotationPresent(SharedScoped.class)) {
+      throw new IllegalArgumentException(type.getName() + " is not a shared store: annotate it @SharedScoped (ADR 0037)");
+    }
+  }
+
+  private static final Object[] SHARED_LOCKS = new Object[64];
+
+  static {
+    for (int i = 0; i < SHARED_LOCKS.length; i++) {
+      SHARED_LOCKS[i] = new Object();
+    }
+  }
+
+  /**
+   * The lock under which a store is made here, by its class and key: a page's first lookup, another server opening
+   * it, and a takeover all take the same one, so only one of them makes it.
+   */
+  private static Object sharedLock(SharedId id) {
+    return SHARED_LOCKS[Math.floorMod(id.hashCode(), SHARED_LOCKS.length)];
+  }
+
+  /** The live hub for the key, made or revived, with one more holder. */
+  private SharedHub joinShared(Class<? extends Store> type, Object key) {
+    SharedId id = new SharedId(type, key);
+    checkKey(type, key, shared.get(id));
+    while (true) {
+      SharedHub entry = shared.get(id);
+      if (entry == null) {
+        // One maker per key, so the hub that consumes the snapshot is the one that stays.
+        synchronized (sharedLock(id)) {
+          entry = shared.get(id);
+          if (entry == null) {
+            entry = newShared(type, key);
+            shared.put(id, entry);
+          }
+        }
+      }
+      synchronized (entry) {
+        if (!entry.ended) {
+          // One saving after its last holder comes back as it was: its values are all here.
+          entry.retired = false;
+          entry.holders++;
+          entry.changes++;
+          return entry;
+        }
+      }
+      // It ended between the lookup and the lock, after its snapshot landed: the next one restores it.
+    }
+  }
+
+  /**
+   * Under the shared store checks, the ids each key of a store class saved its Retained State under, by key: what a key
+   * equal to an earlier one would find. Kept for the engine's life, as the checks run in development and tests only.
+   */
+  private final Map<SharedId, String> keyIds = new ConcurrentHashMap<>();
+
+  /**
+   * A key equal to the one a store started with, by its equals, finds that store, while its Retained State is found by
+   * the key's fields (SharedHub.storageId), so equal keys must have equal fields: one whose equals leaves a field out
+   * would find other state, or none, once the store ended and started again. The checks fail on it, also across a
+   * store's end; without them a live store's lookup warns.
+   */
+  private void checkKey(Class<? extends Store> type, Object key, SharedHub live) {
+    if (key == Store.APPLICATION) {
+      return;
+    }
+    String had;
+    String id;
+    if (storeChecks()) {
+      id = SharedHub.storageId(this, type, key);
+      had = keyIds.putIfAbsent(new SharedId(type, key), id);
+    } else {
+      // A plain value's equals is what it is written as: only another key object of a class of the app's can differ.
+      if (live == null || key == live.key || j2act.internal.store.Kinds.of(key) == j2act.internal.store.Kinds.Kind.VALUE) {
+        return;
+      }
+      id = SharedHub.storageId(this, type, key);
+      had = live.storageId();
+    }
+    if (had != null && !had.equals(id)) {
+      String message = "j2act.sharedStore(" + type.getSimpleName() + ".class, key): the key " + key
+        + " is equal to one this store had" + (live != null ? " (" + live.key + " now)" : "") + ", but their fields"
+        + " differ. A shared store's Retained State is found by its key's fields (ADR 0037), so a key whose equals"
+        + " leaves a field out finds other state once the store ended and started again. Give the key's class an"
+        + " equals and hashCode over all its fields, or use what its equals compares, such as its id, as the key.";
+      if (storeChecks()) {
+        throw new IllegalArgumentException(message);
+      }
+      warnOnce("shared-key:" + type.getName(), message);
+    }
+  }
+
+
+  /** A hub for the key, with its Retained State back if it saved some, and its store made on its lane. */
+  private SharedHub newShared(Class<? extends Store> type, Object key) {
+    // No user's request: a shared store reads nobody's identity (ADR 0037).
+    Tab hub = new Tab(this, new ReactiveHost(this), "shared:" + newSecret(9), newSecret(18), Exchange.empty(), "/");
+    SharedHub entry = new SharedHub(this, type, key, newSecret(12), hub);
+    hub.sharedFor = entry;
+    hub.host.unread = () -> idleShared(entry);
+    String storageId = entry.storageId();
+    try {
+      Optional<String> stored = snapshots.storage.load(storageId);
+      if (stored.isPresent()) {
+        snapshots.storage.delete(storageId);
+        Retained.Snapshot snapshot = Retained.decode(stored.get());
+        if (snapshot.expiresAt > clock.millis()) {
+          hub.snapshot.restore(new ConcurrentHashMap<>(snapshot.entries));
+        }
+      }
+    } catch (RuntimeException e) {
+      log(System.Logger.Level.WARNING, "a shared store's retained state could not be restored", e);
+    }
+    // Its effects need no socket: they run for everyone.
+    hub.goLive();
+    makeStore(entry, type, key);
+    return entry;
+  }
+
+  /** Makes the store on its hub's lane, with its key there for its field initializers. */
+  private void makeStore(SharedHub entry, Class<? extends Store> type, Object key) {
+    noticeStoreClass(type);
+    Tab hub = entry.hub;
+    Object previous = Store.MAKING_KEY.get();
+    Store.MAKING_KEY.set(key);
+    try {
+      entry.store = hub.store(type, () -> {
+        Object outer = Store.MAKING_KEY.get();
+        Store.MAKING_KEY.set(key);
+        // No page's scope: the store is everyone's, whichever page looked it up first, so what its initializers or the
+        // helpers they call read of a user is refused, as in the store's own code (ADR 0037).
+        Scope caller = Tracking.swapScope(null);
+        try {
+          return newStore(type);
+        } finally {
+          Tracking.swapScope(caller);
+          Store.MAKING_KEY.set(outer);
+        }
+      }, null);
+    } finally {
+      if (previous == null) {
+        Store.MAKING_KEY.remove();
+      } else {
+        Store.MAKING_KEY.set(previous);
+      }
+    }
+  }
+
+  /** A store ended here: the tabs that used it no longer keep it. */
+  private static void forgetUsers(SharedHub entry) {
+    for (Tab tab : entry.tabs) {
+      tab.sharedUsed.remove(entry);
+    }
+    entry.tabs.clear();
+  }
+
+  /** One holder let go; the last one gives it a grace window. */
+  private void releaseShared(SharedHub entry) {
+    synchronized (entry) {
+      entry.holders--;
+      entry.changes++;
+    }
+    idleShared(entry);
+  }
+
+  /**
+   * Nothing may hold it any more: unless a holder or a reader comes within the grace window, it saves its Retained
+   * State and ends.
+   */
+  private void idleShared(SharedHub entry) {
+    long changes;
+    synchronized (entry) {
+      if (entry.holders > 0 || entry.ended || entry.retired) {
+        return;
+      }
+      changes = entry.changes;
+    }
+    later(entry.hub, reconnectGraceMillis, () -> {
+      synchronized (entry) {
+        if (entry.changes != changes || entry.holders > 0) {
+          return;
+        }
+      }
+      if (entry.hub.host.published().size() == 0) {
+        retireShared(entry, false);
+      }
+    });
+  }
+
+  /** Saves the Retained State of a shared store nothing holds or reads, on its hub's lane, and ends it. */
+  private CompletableFuture<Void> retireShared(SharedHub entry, boolean closing) {
+    CompletableFuture<Void> saved;
+    synchronized (entry) {
+      if (entry.ended || entry.retired || !closing && entry.holders > 0) {
+        return entry.saved;
+      }
+      entry.retired = true;
+      saved = entry.saved = new CompletableFuture<>();
+    }
+    Tab hub = entry.hub;
+    hub.post(() -> {
+      hub.snapshot.persisting();
+      hub.snapshot.stored = true;
+      CompletableFuture<Void> saving = snapshots.persistHub(hub, entry.storageId(), null, "a shared store");
+      endAfter(entry, saved, saving, closing);
+    });
+    return saved;
+  }
+
+  /**
+   * Ends a retiring shared store once waited, its save, is done, decided on the hub's lane, where a page subscribes and
+   * a write lands. A save queued after it, as a checkpoint's of a write that came meanwhile, is waited for too: a new
+   * start of the key reads what was saved last. A page that read it, a lookup, or a retained value that changed since
+   * the last save keeps it, as does a write still held, which the save could not have: it ends after that lands.
+   */
+  private void endAfter(SharedHub entry, CompletableFuture<Void> saved, CompletableFuture<Void> waited, boolean closing) {
+    Tab hub = entry.hub;
+    waited.whenComplete((v, e) -> hub.post(() -> {
+      if (hub.snapshot.writes != waited && !hub.disposed) {
+        endAfter(entry, saved, hub.snapshot.writes, closing);
+        return;
+      }
+      boolean end;
+      boolean stays = false;
+      synchronized (entry) {
+        // Only the latest retirement ends it, as for a browser.
+        end = closing || entry.retired && entry.saved == saved;
+        if (end && !closing && (entry.holders > 0 || hub.host.published().size() > 0 || hub.snapshot.dirty
+          || hub.rt.holding())) {
+          // It lives on, and ends when nothing holds or reads it again, saving anew.
+          end = false;
+          stays = true;
+          entry.retired = false;
+          entry.changes++;
+        }
+        if (end) {
+          entry.ended = true;
+          shared.remove(new SharedId(entry.type, entry.key), entry);
+        }
+      }
+      if (end) {
+        forgetUsers(entry);
+        hub.dispose(null);
+      }
+      saved.complete(null);
+      if (stays) {
+        // A write held here, as by an action of the store's own that still runs, was not in the save and keeps it:
+        // it tries again once that write landed, not each time nothing read it for a while, saving the same again.
+        hub.host.whenSettled(() -> idleShared(entry));
+      }
+    }));
   }
 
   /** What components reach with application() (ADR 0027). */
@@ -609,6 +1004,8 @@ public final class J2Act implements AutoCloseable {
       this.ownedExecutor = Executors.newFixedThreadPool(32, daemon("j2act-worker"));
       this.executor = ownedExecutor;
     }
+    this.work = new Work(this, executor, b.blockingWork > 0 ? b.blockingWork : Work.share(executor),
+      b.blockingWorkPerTab);
     this.sweeper = Executors.newSingleThreadScheduledExecutor(daemon("j2act-sweeper"));
     long every = b.sweepInterval.toMillis();
     sweeper.scheduleWithFixedDelay(this::sweep, every, every, TimeUnit.MILLISECONDS);
@@ -616,6 +1013,9 @@ public final class J2Act implements AutoCloseable {
       sweeper.scheduleWithFixedDelay(this::checkpoint, checkpointMillis, checkpointMillis, TimeUnit.MILLISECONDS);
     }
     this.dev = DevMode.detect(resourceLoader);
+    // Development and tests: what a cluster could not carry fails now (ADR 0037).
+    String checks = System.getProperty("j2act.sharedStoreChecks");
+    this.storeChecks = b.storeChecks != null ? b.storeChecks : checks == null ? null : Boolean.valueOf(checks);
     if (dev != null) {
       modules.viteDisk = dev.viteDir();
       dev.start();
@@ -907,118 +1307,132 @@ public final class J2Act implements AutoCloseable {
       return;
     }
     String type = message.getOrDefault("type", "");
-    if ("hello".equals(type)) {
-      hello(connection, message.get("tab"), message.get("token"), number(message.get("seen")));
+    Inbound.Rule rule = inbound.get(type);
+    if (rule == null) {
+      // Not a message this server knows: nothing runs.
       return;
     }
-    Tab tab = byConnection.get(connection);
-    if (tab == null) {
-      connection.send(Json.object("type", "expired"));
-      connection.close();
-      return;
-    }
-    if ("seen".equals(type)) {
-      long upTo = number(message.get("n"));
-      if (upTo != Long.MAX_VALUE) {
-        tab.post(() -> tab.acknowledged(upTo));
+    Tab tab = null;
+    if (!"hello".equals(type)) {
+      tab = byConnection.get(connection);
+      if (tab == null) {
+        connection.send(Json.object("type", "expired"));
+        connection.close();
+        return;
       }
-      return;
     }
-    if ("resync".equals(type)) {
-      if (admit(tab, connection)) {
-        tab.post(tab::resync);
-      }
-      return;
-    }
-    boolean client = "callback".equals(type) || "callResult".equals(type) || "clientError".equals(type)
-      || "liveGone".equals(type);
-    if (("event".equals(type) || "navigate".equals(type) || client) && !admit(tab, connection)) {
+    if (rule.admitted && !admit(tab, connection)) {
       if ("event".equals(type)) {
         // The client's pending UI reverts; the event is gone (ADR 0013).
         connection.send(Json.object("type", "ack", "id", message.get("id"), "ok", false));
       }
       return;
     }
-    if ("event".equals(type)) {
-      String ack = message.get("id");
-      boolean[] ok = new boolean[1];
-      tab.lane.execute(tab.task(
-        () -> ok[0] = tab.dispatch(message),
-        () -> tab.send(Json.object("type", "ack", "id", ack, "ok", ok[0]))));
-    } else if ("callback".equals(type)) {
-      // A client callback into Java: same identity re-check and stale-id rejection as events.
-      tab.post(() -> tab.dispatch(message));
-    } else if ("callResult".equals(type)) {
-      tab.post(() -> tab.clients.onResult(message));
-    } else if ("clientError".equals(type)) {
-      tab.post(() -> tab.clients.onError(message));
-    } else if ("visibility".equals(type)) {
-      boolean hidden = "true".equals(message.get("hidden"));
+    rule.handle.handle(tab, connection, message);
+  }
+
+  /**
+   * What each message a page sends is, and how it is handled (Inbound). Only INTENT rows run app code the page was
+   * given, and each of them goes through the tab's gate; the other rows say why they are not intents.
+   */
+  final Map<String, Inbound.Rule> inbound = new Inbound.Table()
+    .row("hello", Inbound.Kind.CONNECTION, false, "binds the socket to its tab, by the tab's secret token",
+      (tab, connection, m) -> hello(connection, m.get("tab"), m.get("token"), number(m.get("seen"))))
+    .row("seen", Inbound.Kind.CONNECTION, false, "acknowledges messages the page has (ADR 0032)", (tab, connection, m) -> {
+      long upTo = number(m.get("n"));
+      if (upTo != Long.MAX_VALUE) {
+        tab.post(() -> tab.acknowledged(upTo));
+      }
+    })
+    .row("resync", Inbound.Kind.PAGE, true, "the page lost track of what it has and asks for it whole",
+      (tab, connection, m) -> tab.post(tab::resync))
+    .row("event", Inbound.Kind.INTENT, true, "runs a handler the page rendered",
+      (tab, connection, m) -> tab.post(() -> tab.intent(m)))
+    .row("callback", Inbound.Kind.INTENT, true, "runs a callback the page's client module holds (ADR 0022)",
+      (tab, connection, m) -> tab.post(() -> tab.intent(m)))
+    .row("callResult", Inbound.Kind.RESUME, true, "answers a client call a handler made, which its future resumes",
+      (tab, connection, m) -> tab.post(() -> tab.clients.onResult(m)))
+    .row("clientError", Inbound.Kind.RESUME, true, "a client module failed: its calls fail",
+      (tab, connection, m) -> tab.post(() -> tab.clients.onError(m)))
+    .row("liveGone", Inbound.Kind.PAGE, true, "live content a client module held left the page",
+      (tab, connection, m) -> tab.post(() -> tab.clients.onLiveGone(m.get("anchor"))))
+    .row("navigate", Inbound.Kind.NAVIGATION, true, "a link or back and forward: the route's guards decide",
+      (tab, connection, m) -> {
+        String target = appUrl(m.get("url"));
+        if (target != null) {
+          String mode = "pop".equals(m.get("mode")) ? "pop" : "push";
+          tab.post(() -> tab.onNavigate(target, mode));
+        }
+      })
+    .row("preload", Inbound.Kind.NAVIGATION, true, "renders a route ahead of a likely click, showing nothing",
+      (tab, connection, m) -> {
+        String target = appUrl(m.get("url"));
+        if (target != null) {
+          tab.post(() -> tab.preload(target));
+        }
+      })
+    .row("pause", Inbound.Kind.CONNECTION, false, "j2act.pause() saves the tab and ends it (ADR 0026)",
+      (tab, connection, m) -> pause(tab, "true".equals(m.get("automatic"))))
+    .row("bye", Inbound.Kind.CONNECTION, false, "the page is closing", (tab, connection, m) -> bye(tab, connection))
+    .row("visibility", Inbound.Kind.PAGE, false, "whether anyone looks at the page (ADR 0037)", (tab, connection, m) -> {
+      boolean hidden = "true".equals(m.get("hidden"));
       tab.post(() -> tab.setHidden(hidden));
-    } else if ("liveGone".equals(type)) {
-      tab.post(() -> tab.clients.onLiveGone(message.get("anchor")));
-    } else if ("preload".equals(type)) {
-      String target = appUrl(message.get("url"));
-      if (target != null && admit(tab, connection)) {
-        tab.post(() -> tab.preload(target));
-      }
-    } else if ("navigate".equals(type)) {
-      String target = appUrl(message.get("url"));
-      if (target != null) {
-        String mode = "pop".equals(message.get("mode")) ? "pop" : "push";
-        tab.post(() -> tab.onNavigate(target, mode));
-      }
-    } else if ("pause".equals(type)) {
-      // j2act.pause() (ADR 0026). An automatic pause gives way while something is in flight, and the client tries again later.
-      boolean automatic = "true".equals(message.get("automatic"));
-      tab.post(() -> {
-        if (tabs.get(tab.id) != tab) {
-          return; // already evicted or paused: its farewell is on the way
+    })
+    .row("browserCookieRetry", Inbound.Kind.PAGE, true, "the page's claim of its browser cookie failed (ADR 0030)",
+      (tab, connection, m) -> tab.post(() -> {
+        if (tab.mintedBrowserCookie != null) {
+          tab.pendingBrowserCookie = tab.mintedBrowserCookie;
+          offerBrowserCookie(tab);
         }
-        if (automatic && (tab.clients.busy() || transferring(tab))) {
-          tab.send(Json.object("type", "pauseRefused"));
-        } else {
-          retire(tab, "paused");
-        }
-      });
-    } else if ("bye".equals(type)) {
-      byConnection.remove(connection);
-      // Out of tabs before the last save or delete is queued, or a checkpoint could save it again after that.
-      closing(tab);
-      tabs.remove(tab.id);
-      tab.postBound(() -> {
-        if (closedTabRetentionMillis > 0) {
-          // A closed tab may be reopened, or its page come back with Back: keep its snapshot a while (ADR 0030).
-          tab.snapshot.persisting();
-          snapshots.persist(tab, closedTabRetentionMillis);
-        } else {
-          // The page is gone for good, so its checkpoint can never be restored (ADR 0026).
-          snapshots.forget(tab);
-        }
-      });
-      discard(tab, false);
-    } else if ("browserCookieRetry".equals(type)) {
-      // The page's claim of its new browser cookie failed: offer it again, with a fresh token (ADR 0030).
-      if (admit(tab, connection)) {
-        tab.post(() -> {
-          if (tab.mintedBrowserCookie != null) {
-            tab.pendingBrowserCookie = tab.mintedBrowserCookie;
-            offerBrowserCookie(tab);
-          }
-        });
-      }
-    } else if ("forget".equals(type)) {
-      // A reload of a page whose closed tab kept a snapshot: a reload starts empty (ADR 0030).
-      String old = message.get("token");
-      if (old != null && !old.isEmpty() && !old.equals(tab.token)) {
-        snapshots.forgetToken(old);
-      }
+      }))
+    .row("forget", Inbound.Kind.CONNECTION, false, "a reload starts empty: the closed tab's snapshot goes (ADR 0030)",
+      (tab, connection, m) -> forgetClosed(tab, m.get("token")))
+    .build();
+
+  private void forgetClosed(Tab tab, String old) {
+    if (old != null && !old.isEmpty() && !old.equals(tab.token)) {
+      snapshots.forgetToken(old);
     }
+  }
+
+  /** An automatic pause gives way while something is in flight, and the client tries again later. */
+  private void pause(Tab tab, boolean automatic) {
+    tab.post(() -> {
+      if (tabs.get(tab.id) != tab) {
+        return; // already evicted or paused: its farewell is on the way
+      }
+      if (automatic && (tab.clients.busy() || transferring(tab))) {
+        tab.send(Json.object("type", "pauseRefused"));
+      } else {
+        retire(tab, "paused");
+      }
+    });
+  }
+
+  private void bye(Tab tab, Connection connection) {
+    byConnection.remove(connection);
+    // Out of tabs before the last save or delete is queued, or a checkpoint could save it again after that.
+    closing(tab);
+    tabs.remove(tab.id);
+    tab.postBound(() -> {
+      if (closedTabRetentionMillis > 0) {
+        // A closed tab may be reopened, or its page come back with Back: keep its snapshot a while (ADR 0030).
+        tab.snapshot.persisting();
+        snapshots.persist(tab, closedTabRetentionMillis);
+      } else {
+        // The page is gone for good, so its checkpoint can never be restored (ADR 0026).
+        snapshots.forget(tab);
+      }
+    });
+    discard(tab, false);
   }
 
   /** Rate limit and queue bound for one socket message; sustained overflow closes the socket. */
   private boolean admit(Tab tab, Connection connection) {
-    if (tab.limits.admit(false) && tab.lane.backlog() < maxQueuedEvents) {
+    // What waits before this message, read first: the rate limit resolves the tab's user on its first use, which posts
+    // to the lane, and that is no event waiting.
+    int queued = tab.lane.backlog() + tab.waitingEvents();
+    if (tab.limits.admit(false) && queued < maxQueuedEvents) {
       return true;
     }
     stats.rateLimited.incrementAndGet();
@@ -1145,6 +1559,18 @@ public final class J2Act implements AutoCloseable {
    * (ADR 0026), so a crash loses at most one interval.
    */
   private void checkpoint() {
+    for (SharedHub entry : shared.values()) {
+      Tab hub = entry.hub;
+      hub.post(() -> {
+        if (hub.disposed) {
+          return;
+        }
+        hub.snapshot.persisting();
+        if (hub.snapshot.dirty) {
+          snapshots.persistHub(hub, entry.storageId(), null, "a shared store");
+        }
+      });
+    }
     for (Browser browser : browsers.values()) {
       Tab hub = browser.hub;
       hub.post(() -> {
@@ -1213,6 +1639,7 @@ public final class J2Act implements AutoCloseable {
    * to the next server, hear "expired" and remount with their snapshots (ADR 0026).
    */
   @Override public void close() {
+    java.util.Set<Browser> everyBrowser = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     sweeper.shutdownNow();
     if (dev != null) {
       dev.close();
@@ -1246,8 +1673,12 @@ public final class J2Act implements AutoCloseable {
       // Tabs end first, so their effects' cleanups and @PreDestroy can still use browser stores.
       awaitEnded(ended, deadline);
       java.util.List<CompletableFuture<Void>> browserSaves = new java.util.ArrayList<>();
-      for (Browser browser : browsers.values()) {
+      everyBrowser.addAll(browsers.values());
+      for (Browser browser : everyBrowser) {
         browserSaves.add(retireBrowser(browser, true));
+      }
+      for (SharedHub entry : shared.values()) {
+        browserSaves.add(retireShared(entry, true));
       }
       try {
         CompletableFuture.allOf(browserSaves.toArray(new CompletableFuture<?>[0]))
@@ -1265,13 +1696,21 @@ public final class J2Act implements AutoCloseable {
     // Tabs end first, so their effects' cleanups and @PreDestroy can still use browser stores.
     awaitEnded(ended, deadline);
     // Saved above if asked; either way their effects' cleanups and @PreDestroy run now.
-    for (Browser browser : browsers.values()) {
+    everyBrowser.addAll(browsers.values());
+    for (Browser browser : everyBrowser) {
       synchronized (browser) {
         browser.ended = true;
       }
       browser.hub.post(() -> browser.hub.dispose(null));
     }
     browsers.clear();
+    for (SharedHub entry : shared.values()) {
+      synchronized (entry) {
+        entry.ended = true;
+      }
+      entry.hub.post(() -> entry.hub.dispose(null));
+    }
+    shared.clear();
     if (ownedExecutor != null) {
       ownedExecutor.shutdown();
     }
@@ -1326,6 +1765,15 @@ public final class J2Act implements AutoCloseable {
     }
   }
 
+  /** Runs task on the sweeper thread after a delay. */
+  void afterMillis(long millis, Runnable task) {
+    try {
+      sweeper.schedule(task, millis, TimeUnit.MILLISECONDS);
+    } catch (java.util.concurrent.RejectedExecutionException e) {
+      // closing: nothing runs later any more
+    }
+  }
+
   void later(ReactiveHost host, long millis, Runnable task) {
     try {
       sweeper.schedule(() -> host.job(task), millis, TimeUnit.MILLISECONDS);
@@ -1334,27 +1782,16 @@ public final class J2Act implements AutoCloseable {
     }
   }
 
-  /** One runtime per browser (ADR 0033): by cookie while any tab uses it. A runtime never merges with another. */
-  private final Map<String, ReactiveHost> hosts = new java.util.concurrent.ConcurrentHashMap<>();
-
-  /** A tab on its cookie's runtime. It joins under the lock, so a last tab leaving cannot forget the runtime first. */
+  /** A tab with a graph of its own (ADR 0037): what it shares with other tabs, it reads from their graphs. */
   private Tab newTab(String cookie, Exchange exchange, String url) {
-    synchronized (hosts) {
-      ReactiveHost host = cookie == null ? new ReactiveHost(this) : hosts.computeIfAbsent(cookie, c -> new ReactiveHost(this));
-      return new Tab(this, host, newSecret(18), newSecret(18), exchange, url);
-    }
+    return new Tab(this, new ReactiveHost(this), newSecret(18), newSecret(18), exchange, url);
   }
 
-  /** Lane-only. A tab ended: a runtime no tab uses is forgotten, and its cookie's next tab makes another. */
+  /** Lane-only. A tab ended: the values of other graphs it read stop coming. */
   void leaveHost(Tab tab) {
     ReactiveHost host = tab.host;
-    synchronized (hosts) {
-      host.tabs.remove(tab);
-      if (host.tabs.isEmpty()) {
-        // Under every cookie it had: a tab that left a browser registers its runtime under its next one.
-        hosts.values().removeIf(h -> h == host);
-      }
-    }
+    host.tabs.remove(tab);
+    host.mirrors.releaseAll();
   }
 
   String newSecret(int bytes) {
@@ -1419,6 +1856,8 @@ public final class J2Act implements AutoCloseable {
     public final AtomicLong supersededRuns = new AtomicLong();
     public final AtomicLong patches = new AtomicLong();
     public final AtomicLong rejectedEvents = new AtomicLong();
+    /** Events that waited for their page to catch up with another graph first (ADR 0037). */
+    public final AtomicLong heldEvents = new AtomicLong();
     public final AtomicLong failedTasks = new AtomicLong();
     public final AtomicLong rateLimited = new AtomicLong();
   }
@@ -1468,6 +1907,26 @@ public final class J2Act implements AutoCloseable {
     /** Pool for lanes and query runs; defaults to an owned pool of 32 daemon threads (ADR 0017). */
     public Builder withExecutor(Executor executor) {
       this.executor = executor;
+      return this;
+    }
+
+    private int blockingWork;
+    private int blockingWorkPerTab = 4;
+
+    /**
+     * How much of the executor blocking work may use at once: async(...) bodies, action bodies and transfers, so that
+     * the rest is always there for rendering (ADR 0037). By default three quarters of a pool j2act can see the size
+     * of, and 8 threads otherwise; j2act-spring sets it from Spring's task executor, and on Jakarta EE the context
+     * parameter j2act.blockingWork does. Integer.MAX_VALUE for an executor of virtual threads.
+     */
+    public Builder withBlockingWork(int maxAtOnce) {
+      this.blockingWork = maxAtOnce;
+      return this;
+    }
+
+    /** How much blocking work of one tab or store runs at once, its turn among the others (ADR 0037); 4 by default. */
+    public Builder withBlockingWorkPerTab(int maxAtOnce) {
+      this.blockingWorkPerTab = maxAtOnce;
       return this;
     }
 
@@ -1522,6 +1981,20 @@ public final class J2Act implements AutoCloseable {
 
     public Builder withClock(Clock clock) {
       this.clock = clock;
+      return this;
+    }
+
+    private Boolean storeChecks;
+
+    /**
+     * Turns the checks that keep shared and browser stores ready for several servers on or off (ADR 0037): every state
+     * of such a store's value a page gets crosses as JSON and back first, and update(fn) runs fn once more on a copy
+     * first, so a value JSON cannot carry, or an fn that does more than compute the value, shows. Unset, they are on
+     * when the app's store classes load from a class folder, as under a test runner and in development, and off from
+     * a jar or a WAR. The system property j2act.sharedStoreChecks sets them too; this wins over it.
+     */
+    public Builder withSharedStoreChecks(boolean on) {
+      this.storeChecks = on;
       return this;
     }
 
@@ -1603,7 +2076,10 @@ public final class J2Act implements AutoCloseable {
       return this;
     }
 
-    /** Events a tab may have waiting on its lane before new ones are dropped. Default 100. */
+    /**
+     * Events a tab may have waiting before new ones are dropped: on its lane, and taken but not run yet, as events
+     * waiting for a shared value or a held render. Default 100.
+     */
     public Builder withMaxQueuedEvents(int events) {
       this.maxQueuedEvents = events;
       return this;

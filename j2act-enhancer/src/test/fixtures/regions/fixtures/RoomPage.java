@@ -7,16 +7,13 @@ import static j2act.html.TagHelpers.each;
 import j2act.LiveComponent;
 import j2act.View;
 
-/** A chat's page: a row per line, with a delete button on the reader's own lines. */
+/** The chat demo's page: a row per line, with a delete button on the reader's own lines. */
 public final class RoomPage extends LiveComponent {
   public static int views;
-  /** The room the page last showed, for a test to post to from outside the tab. */
-  public static volatile Room room;
   public static int rows;
 
   @Override protected View setup() {
-    Room room = useBrowserStore(Room.class);
-    RoomPage.room = room;
+    Room room = useSharedStore(Room.class, "room");
     String name = "ada";
     return () -> {
       views++;

@@ -8,6 +8,7 @@ import static j2act.Reactive.loading;
 import static j2act.Reactive.refresh;
 import static j2act.Reactive.resolve;
 import static j2act.Reactive.until;
+import static j2act.Reactive.useSharedStore;
 import static j2act.Reactive.useBrowserStore;
 import static j2act.Reactive.useTab;
 import static j2act.Reactive.useTabStore;
@@ -27,8 +28,8 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 /**
- * What the layer above the engine owes it: code the engine runs again later knows whose it is, what goes away lets go
- * of the graph a browser's tabs share, and an answer nobody waits for any more changes nothing.
+ * What the layer above the engine owes it: code the engine runs again later knows whose it is, what goes away stops
+ * following the browser's graph, and an answer nobody waits for any more changes nothing.
  */
 class SharedRuntimeTest {
 
@@ -408,6 +409,81 @@ class SharedRuntimeTest {
     }
   }
 
+  @SharedScoped
+  public static class Health extends Store {
+    final Memo<String> status = createMemo((AsyncSupplier<String>) () -> CompletableFuture.completedFuture("ok"))
+      .withStaleOnError();
+  }
+
+  /** Shows only whether the status failed to load, as a warning badge would. */
+  static final class FailedBadge extends ComponentTag {
+    @Override protected View setup() {
+      Health health = useSharedStore(Health.class, "h");
+      return () -> T.span("failed:" + failed(health.status) + ";");
+    }
+  }
+
+  static final class TogglesBadge extends LiveComponent {
+    @Override protected View setup() {
+      var shown = createSignal(true);
+      return () -> T.page("t", T.div(shown.get() ? new FailedBadge() : T.span("hidden;"),
+        T.button("hide").onClick(e -> shown.set(false))));
+    }
+  }
+
+  /** A page that read only whether a shared memo failed lets go of it once that part leaves: the store ends. */
+  @Test
+  void readingOnlyWhetherASharedMemoFailedLetsGoWithTheReader() {
+    try (Harness h = new Harness(TogglesBadge::new, b -> b.withReconnectGrace(Duration.ofMillis(150)))) {
+      h.load();
+      h.connect();
+      assertTrue(h.html.contains("failed:false;"), h.html);
+      Harness.eventually(() -> h.engine.shared.size() == 1, "the store lives");
+      int from = h.conn.size();
+      h.click(Harness.clickOn(h.html, "hide"));
+      h.awaitPatch(from, p -> p.contains("hidden;"));
+      Harness.eventually(() -> h.engine.shared.isEmpty(), "nothing reads or holds it: it ends");
+    }
+  }
+
+  /** Reads whether the status failed in a click only, outside anything reactive, as a handler deciding what to do. */
+  static final class ChecksHealth extends ComponentTag {
+    static volatile String checked;
+
+    @Override protected View setup() {
+      Health health = useSharedStore(Health.class, "h");
+      return () -> T.button("check").onClick(e -> checked = failed(health.status) ? "failed" : "fine");
+    }
+  }
+
+  static final class TogglesCheck extends LiveComponent {
+    @Override protected View setup() {
+      var shown = createSignal(true);
+      return () -> T.page("t", T.div(shown.get() ? new ChecksHealth() : T.span("hidden;"),
+        T.button("hide").onClick(e -> shown.set(false))));
+    }
+  }
+
+  /**
+   * A handler that read a shared value, with nothing reactive around it, holds it no longer than its job: once the
+   * component holding the store leaves, the store ends.
+   */
+  @Test
+  void aSharedValueReadInAHandlerIsLetGoAfterIt() {
+    ChecksHealth.checked = null;
+    try (Harness h = new Harness(TogglesCheck::new, b -> b.withReconnectGrace(Duration.ofMillis(150)))) {
+      h.load();
+      h.connect();
+      Harness.eventually(() -> h.engine.shared.size() == 1, "the store lives");
+      h.click(Harness.clickOn(h.html, "check"));
+      assertEquals("fine", ChecksHealth.checked);
+      int from = h.conn.size();
+      h.click(Harness.clickOn(h.html, "hide"));
+      h.awaitPatch(from, p -> p.contains("hidden;"));
+      Harness.eventually(() -> h.engine.shared.isEmpty(), "nothing reads or holds it: it ends");
+    }
+  }
+
   // ---- until(...) takes any value but null and false
 
   static final class WaitsForZero extends LiveComponent {
@@ -680,7 +756,7 @@ class SharedRuntimeTest {
     }
   }
 
-  // ---- a hidden tab holds nothing, whenever it went out of sight
+  // ---- a tab's loads hold only that tab (ADR 0037)
 
   @BrowserScoped
   public static class Selection extends Store {
@@ -706,7 +782,7 @@ class SharedRuntimeTest {
   }
 
   @Test
-  void aTabGoingOutOfSightFreesTheOthersFromAHoldItIsTheLastOf() {
+  void aTabShowsAWriteWhenItsOwnLoadLandsWhateverTheOtherTabsLoad() {
     HoldsTogether.LOADS.clear();
     HoldsTogether.tabs.set(0);
     try (Harness h = new Harness(HoldsTogether::new, b -> b.withReconnectGrace(Duration.ofSeconds(30)))) {
@@ -721,21 +797,19 @@ class SharedRuntimeTest {
       int fromOne = one.size();
       click(h, one, first.html());
       Harness.eventually(() -> HoldsTogether.LOADS.size() == 2, "both tabs load");
-      HoldsTogether.LOADS.get("b0").complete("B");
-      assertTrue(one.since(fromOne, m -> "patch".equals(m.get("type"))).isEmpty(), "held for the other tab's load");
-
-      h.engine.onMessage(two, Json.object("type", "visibility", "hidden", true));
-      Harness.eventually(() -> !one.since(fromOne, m -> "patch".equals(m.get("type"))
-        && m.get("html").contains("id:b;loaded:B;")).isEmpty(), "the visible tab shows it");
-
       int fromTwo = two.size();
+      HoldsTogether.LOADS.get("b0").complete("B");
+      Harness.eventually(() -> !one.since(fromOne, m -> "patch".equals(m.get("type"))
+        && m.get("html").contains("id:b;loaded:B;")).isEmpty(), "the tab whose load landed shows it");
+      assertTrue(two.since(fromTwo, m -> "patch".equals(m.get("type"))).isEmpty(), "the other still waits for its own");
+
       HoldsTogether.LOADS.get("b1").complete("B2");
       Harness.eventually(() -> !two.since(fromTwo, m -> "patch".equals(m.get("type"))
-        && m.get("html").contains("id:b;loaded:B2;")).isEmpty(), "the hidden tab catches up");
+        && m.get("html").contains("id:b;loaded:B2;")).isEmpty(), "and shows it once its load lands");
     }
   }
 
-  // ---- what outlives a tab still ends: its transaction holds what the other tabs share
+  // ---- an action whose tab ended still sends its writes to the browser (ADR 0037)
 
   static final class WritesAfterItsTabEnds extends LiveComponent {
     static volatile CompletableFuture<Void> gate;

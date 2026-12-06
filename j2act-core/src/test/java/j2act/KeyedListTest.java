@@ -215,6 +215,20 @@ class KeyedListTest {
     return h.conn.since(from, m -> "patch".equals(m.get("type")) || "list".equals(m.get("type")));
   }
 
+  /** An edit of one entry where it stands runs that row once: not once for the old item and again for the new. */
+  @Test
+  void anEditRunsItsRowOnce() {
+    try (Harness h = new Harness(Chat::new)) {
+      h.load();
+      h.connect();
+      h.page();
+      rowRuns.set(0);
+      h.click(Harness.clickOn(h.page(), "edit"));
+      Harness.eventually(() -> rows(h.page()).get(0).equals("edited"), "the edit shows");
+      assertEquals(1, rowRuns.get(), "row runs for one edit");
+    }
+  }
+
   @Test
   void theServedPageHasTheRows() {
     try (Harness h = new Harness(Chat::new)) {
