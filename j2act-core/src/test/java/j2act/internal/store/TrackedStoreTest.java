@@ -311,6 +311,30 @@ class TrackedStoreTest {
     assertEquals(1, rb.runs);
   }
 
+  @Test
+  @SuppressWarnings("unchecked")
+  void anObjectSnapshottedBeforeAnyReadStillSaysWhichStoreItCameFrom() {
+    TItem shared = new TItem("one", 1, new Tag("red"));
+    Object a = shape.create(new ArrayList<>(List.of(shared)));
+    // Kept with no record: nothing read the store yet.
+    shape.snapshot(a);
+    List<TItem>[] b = new List[1];
+    rt.createRoot(owner -> {
+      b[0] = (List<TItem>) shape.createProjection(draft -> List.of(shared), null);
+      return null;
+    });
+    rt.flush();
+    List<TItem> la = (List<TItem>) a;
+    Reader<String> rb = new Reader<>(() -> b[0].get(0).getLabel());
+    Reader<String> ra = new Reader<>(() -> la.get(0).getLabel());
+    assertNotSame(la.get(0), b[0].get(0), "each store's object says which record it came from");
+    shape.<List<TItem>>update(a, d -> d.get(0).setLabel("a"));
+    rt.flush();
+    assertEquals("a", ra.last);
+    assertEquals("one", rb.last, "the projection's record is its own");
+    assertEquals(1, rb.runs);
+  }
+
   // ---- the same app twice: plain classes (dev) and tracked ones (built)
 
   /** One app: a list of items, its readers, and writes, over one kind of item. */
