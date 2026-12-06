@@ -115,6 +115,57 @@ class LoadIsolationTest {
     }
   }
 
+  /**
+   * An executor may block the caller until it has room, as Spring's concurrency-limited SimpleAsyncTaskExecutor does,
+   * and gives that room back only when a task has returned. Work hands tasks over holding no lock, so a task finishing
+   * never waits for a caller that waits for it.
+   */
+  @Test
+  void anExecutorThatBlocksTheCallerUntilItHasRoomNeverDeadlocks() throws Exception {
+    java.util.concurrent.Semaphore permits = new java.util.concurrent.Semaphore(2);
+    java.util.concurrent.Executor limited = task -> {
+      permits.acquireUninterruptibly();
+      Thread t = new Thread(() -> {
+        try {
+          task.run();
+        } finally {
+          permits.release();
+        }
+      });
+      t.setDaemon(true);
+      t.start();
+    };
+    try (Harness h = new Harness(() -> new SlowPage())) {
+      Work work = new Work(h.engine, limited, 8, 8);
+      CountDownLatch go = new CountDownLatch(1);
+      CountDownLatch ran = new CountDownLatch(3);
+      Runnable body = () -> {
+        try {
+          go.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+        ran.countDown();
+      };
+      work.execute("a", body, () -> { });
+      work.execute("b", body, () -> { });
+      Thread third = new Thread(() -> work.execute("c", body, () -> { }));
+      third.setDaemon(true);
+      third.start();
+      Harness.eventually(() -> third.getState() == Thread.State.WAITING || third.getState() == Thread.State.TIMED_WAITING,
+        "the third waits for the executor's room");
+      go.countDown();
+      assertTrue(ran.await(5, TimeUnit.SECONDS), "all three ran: " + ran.getCount() + " left");
+    }
+  }
+
+  @Test
+  void threeQuartersOfAHugePoolDoNotOverflow() {
+    assertEquals(750_000_000, Work.threeQuarters(1_000_000_000));
+    assertEquals(1_610_612_735, Work.threeQuarters(Integer.MAX_VALUE));
+    assertEquals(1, Work.threeQuarters(1));
+  }
+
   @Test
   void waitingWorkSchedulesOneOverdueCheckAtATime() throws Exception {
     ExecutorService pool = Executors.newFixedThreadPool(4);

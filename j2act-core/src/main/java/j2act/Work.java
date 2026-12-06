@@ -70,16 +70,39 @@ final class Work {
       submit(null, new Task(body, rejected));
       return;
     }
+    java.util.List<Started> start = new java.util.ArrayList<>();
     synchronized (this) {
       Owner o = owners.computeIfAbsent(owner, Owner::new);
       o.queue.add(new Task(body, rejected));
       if (o.queue.size() == 1 && !turns.contains(o)) {
         turns.add(o);
       }
-      startWhatFits();
+      startWhatFits(start);
       if (!o.queue.isEmpty()) {
         checkOverdueLater();
       }
+    }
+    submitAll(start);
+  }
+
+  /** A task counted as running, to hand to the executor once this is no longer held. */
+  private static final class Started {
+    final Owner owner;
+    final Task task;
+
+    Started(Owner owner, Task task) {
+      this.owner = owner;
+      this.task = task;
+    }
+  }
+
+  /**
+   * Not holding this: hands what was counted as running to the executor. An executor may block the caller until it has
+   * room (a concurrency-limited one does), and what runs needs this to finish, so no lock is held across execute.
+   */
+  private void submitAll(java.util.List<Started> start) {
+    for (Started s : start) {
+      submit(s.owner, s.task);
     }
   }
 
@@ -99,7 +122,16 @@ final class Work {
   }
 
   /** Starts what waited too long for its turn, over the limits if it has to. */
-  private synchronized void startOverdue() {
+  private void startOverdue() {
+    java.util.List<Started> start = new java.util.ArrayList<>();
+    synchronized (this) {
+      takeOverdue(start);
+    }
+    submitAll(start);
+  }
+
+  /** Holding this: counts what waited too long as running, into start. */
+  private void takeOverdue(java.util.List<Started> start) {
     overdueCheck = false;
     long now = System.nanoTime();
     for (Owner o : new java.util.ArrayList<>(owners.values())) {
@@ -110,7 +142,7 @@ final class Work {
         }
         o.running++;
         running++;
-        submit(o, task);
+        start.add(new Started(o, task));
       }
     }
     boolean waiting = false;
@@ -122,8 +154,8 @@ final class Work {
     }
   }
 
-  /** Holding this: starts queued tasks while there is room, one owner's at a time, in turn. */
-  private void startWhatFits() {
+  /** Holding this: counts queued tasks as running while there is room, one owner's at a time, in turn, into start. */
+  private void startWhatFits(java.util.List<Started> start) {
     int skipped = 0;
     while (running < max && !turns.isEmpty() && skipped < turns.size()) {
       Owner o = turns.poll();
@@ -139,7 +171,7 @@ final class Work {
       }
       o.running++;
       running++;
-      submit(o, task);
+      start.add(new Started(o, task));
     }
   }
 
@@ -172,16 +204,21 @@ final class Work {
     }
   }
 
-  private synchronized void done(Owner owner) {
-    owner.running--;
-    running--;
-    if (owner.running == 0 && owner.queue.isEmpty()) {
-      owners.remove(owner.key);
-      turns.remove(owner);
-    } else if (!owner.queue.isEmpty() && !turns.contains(owner)) {
-      turns.add(owner);
+  /** Not holding this: one of owner's tasks ended, or never started; what waited for its room starts. */
+  private void done(Owner owner) {
+    java.util.List<Started> start = new java.util.ArrayList<>();
+    synchronized (this) {
+      owner.running--;
+      running--;
+      if (owner.running == 0 && owner.queue.isEmpty()) {
+        owners.remove(owner.key);
+        turns.remove(owner);
+      } else if (!owner.queue.isEmpty() && !turns.contains(owner)) {
+        turns.add(owner);
+      }
+      startWhatFits(start);
     }
-    startWhatFits();
+    submitAll(start);
   }
 
   /** How many tasks may run at once, for tests. */
@@ -207,11 +244,16 @@ final class Work {
       // are sure to run. A SynchronousQueue holds nothing, so the pool grows to its maximum at once.
       int threads = pool.getQueue() instanceof java.util.concurrent.SynchronousQueue ? pool.getMaximumPoolSize()
         : pool.getCorePoolSize();
-      return Math.max(1, threads * 3 / 4);
+      return threeQuarters(threads);
     }
     if (executor instanceof java.util.concurrent.ForkJoinPool) {
-      return Math.max(1, ((java.util.concurrent.ForkJoinPool) executor).getParallelism() * 3 / 4);
+      return threeQuarters(((java.util.concurrent.ForkJoinPool) executor).getParallelism());
     }
     return 8;
+  }
+
+  /** Three quarters of threads, at least 1, without overflowing for a pool of a billion threads. */
+  static int threeQuarters(int threads) {
+    return (int) Math.max(1, threads * 3L / 4);
   }
 }

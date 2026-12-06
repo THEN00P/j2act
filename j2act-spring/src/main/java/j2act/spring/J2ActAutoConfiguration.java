@@ -89,25 +89,36 @@ public class J2ActAutoConfiguration {
   }
 
   /**
-   * How much of Spring's task executor blocking work may use (ADR 0037): three quarters of a thread pool, which grows
-   * past its core only once its queue is full, and no limit for one that starts a thread per task, such as Boot's with
-   * virtual threads; 0 when j2act cannot tell.
+   * How much of Spring's task executor blocking work may use (ADR 0037): three quarters of the threads it is sure to
+   * run, so a quarter is always there for rendering, and no limit for one that starts a thread per task with no limit,
+   * such as Boot's with virtual threads; 0 when j2act cannot tell.
    */
   static int blockingShare(Executor executor) {
     if (executor instanceof org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor) {
       org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor pool =
         (org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor) executor;
-      // Threads past the core start only when the queue is full: with any room in it, a render waits behind blocking
-      // work holding every core thread. A capacity of 0 hands tasks over, growing the pool to its maximum.
-      int threads = pool.getQueueCapacity() > 0 ? pool.getCorePoolSize() : pool.getMaxPoolSize();
-      return Math.max(1, threads * 3 / 4);
+      // Threads past the core start only when the queue refuses a task: with any room in it, a render waits behind
+      // blocking work holding every core thread. A queue that hands tasks over grows the pool to its maximum. The
+      // queue itself says which, as a subclass may make its own (createQueue); before the pool starts, its capacity.
+      boolean handsOver;
+      try {
+        handsOver = pool.getThreadPoolExecutor().getQueue() instanceof java.util.concurrent.SynchronousQueue;
+      } catch (IllegalStateException notStarted) {
+        handsOver = pool.getQueueCapacity() <= 0;
+      }
+      return threeQuarters(handsOver ? pool.getMaxPoolSize() : pool.getCorePoolSize());
     }
-    if (executor instanceof org.springframework.core.task.SimpleAsyncTaskExecutor
-        && ((org.springframework.core.task.SimpleAsyncTaskExecutor) executor).getConcurrencyLimit()
-          == org.springframework.core.task.SimpleAsyncTaskExecutor.UNBOUNDED_CONCURRENCY) {
-      return Integer.MAX_VALUE;
+    if (executor instanceof org.springframework.core.task.SimpleAsyncTaskExecutor) {
+      int limit = ((org.springframework.core.task.SimpleAsyncTaskExecutor) executor).getConcurrencyLimit();
+      // A thread per task; with a limit, the caller waits for room, which lanes need too.
+      return limit < 0 ? Integer.MAX_VALUE : limit > 0 ? threeQuarters(limit) : 0;
     }
     return 0;
+  }
+
+  /** Three quarters of threads, at least 1, without overflowing for a pool of a billion threads. */
+  static int threeQuarters(int threads) {
+    return (int) Math.max(1, threads * 3L / 4);
   }
 
   /** The scopes @TabScoped and @BrowserScoped name: one store bean per tab, or per browser (ADR 0030). */
