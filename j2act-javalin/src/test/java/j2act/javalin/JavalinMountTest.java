@@ -531,9 +531,14 @@ class JavalinMountTest {
     }
     client.socket = builder.buildAsync(URI.create(socketUrl), client)
       .get(5, TimeUnit.SECONDS);
-    client.send("{\"type\":\"hello\",\"tab\":\"" + find(html, "name=\"j2-tab\" content=\"([^\"]+)\"")
-      + "\",\"token\":\"" + find(html, "name=\"j2-token\" content=\"([^\"]+)\"") + "\"}");
-    client.await(m -> m.contains("\"type\":\"ready\""));
+    try {
+      client.send("{\"type\":\"hello\",\"tab\":\"" + find(html, "name=\"j2-tab\" content=\"([^\"]+)\"")
+        + "\",\"token\":\"" + find(html, "name=\"j2-token\" content=\"([^\"]+)\"") + "\"}");
+      client.await(m -> m.contains("\"type\":\"ready\""));
+    } catch (Exception | AssertionError e) {
+      client.socket.abort(); // opened, but j2act never said ready: nothing else would close it
+      throw e;
+    }
     return client;
   }
 

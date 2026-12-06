@@ -80,6 +80,35 @@ class LoadIsolationTest {
     }
   }
 
+  /** A pool with an unbounded queue runs its core threads only, whether or not something waits in the queue. */
+  @Test
+  void aBusyUnboundedQueueStillMeansTheCoreThreads() throws Exception {
+    java.util.concurrent.ThreadPoolExecutor pool = new java.util.concurrent.ThreadPoolExecutor(4, 64, 1,
+      TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>());
+    CountDownLatch hold = new CountDownLatch(1);
+    try {
+      assertEquals(3, Work.share(pool), "an idle pool");
+      for (int i = 0; i < 5; i++) {
+        pool.execute(() -> {
+          try {
+            hold.await(5, TimeUnit.SECONDS);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        });
+      }
+      assertEquals(1, pool.getQueue().size(), "one task waits");
+      assertEquals(3, Work.share(pool), "a busy pool");
+      java.util.concurrent.ThreadPoolExecutor bounded = new java.util.concurrent.ThreadPoolExecutor(4, 64, 1,
+        TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(10));
+      assertEquals(48, Work.share(bounded), "a bounded queue lets the pool grow to its maximum");
+      bounded.shutdown();
+    } finally {
+      hold.countDown();
+      pool.shutdown();
+    }
+  }
+
   @Test
   void waitingWorkSchedulesOneOverdueCheckAtATime() throws Exception {
     ExecutorService pool = Executors.newFixedThreadPool(4);

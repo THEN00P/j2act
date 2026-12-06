@@ -201,9 +201,11 @@ final class Work {
   static int share(Executor executor) {
     if (executor instanceof java.util.concurrent.ThreadPoolExecutor) {
       java.util.concurrent.ThreadPoolExecutor pool = (java.util.concurrent.ThreadPoolExecutor) executor;
-      // With a queue that never fills, a pool never grows past its core.
-      int threads = pool.getQueue().remainingCapacity() == Integer.MAX_VALUE ? pool.getCorePoolSize()
-        : pool.getMaximumPoolSize();
+      // With a queue that never fills, a pool never grows past its core. What it can hold is what is left of it plus
+      // what waits in it, so a busy unbounded queue is still unbounded.
+      java.util.concurrent.BlockingQueue<Runnable> queue = pool.getQueue();
+      boolean unbounded = (long) queue.remainingCapacity() + queue.size() >= Integer.MAX_VALUE;
+      int threads = unbounded ? pool.getCorePoolSize() : pool.getMaximumPoolSize();
       return Math.max(1, threads * 3 / 4);
     }
     if (executor instanceof java.util.concurrent.ForkJoinPool) {
