@@ -69,7 +69,12 @@ public class J2ActAutoConfiguration {
       .withStoreLookup(beanFactory::getBean)
       .withContextPath(context == null ? "" : context.getContextPath());
     Executor executor = taskExecutor.getIfAvailable();
-    if (executor != null) {
+    if (executor != null && makesCallerWait(executor)) {
+      // j2act hands the executor tasks from its own threads: one that makes them wait for room could wait for itself.
+      LOG.log(System.Logger.Level.INFO, "j2act runs on its own pool: Spring's task executor makes its caller wait"
+        + " when busy (a concurrency limit, or a pool that runs a task on its caller), and j2act cannot use one that"
+        + " does (ADR 0037)");
+    } else if (executor != null) {
       // The share belongs to Spring's executor: a customizer handing over another one gets that one's (ADR 0037).
       builder.withExecutor(executor, blockingShare(executor));
     }
@@ -86,6 +91,28 @@ public class J2ActAutoConfiguration {
     }
     customizers.orderedStream().forEach(c -> c.customize(builder));
     return builder.build();
+  }
+
+  private static final System.Logger LOG = System.getLogger("j2act.spring");
+
+  /**
+   * Whether executor makes its caller wait when busy, which j2act cannot use (ADR 0037): a SimpleAsyncTaskExecutor
+   * with a concurrency limit blocks the caller until a task ends, and a pool whose rejection policy runs the task on
+   * its caller makes the caller do the task.
+   */
+  static boolean makesCallerWait(Executor executor) {
+    if (executor instanceof org.springframework.core.task.SimpleAsyncTaskExecutor) {
+      return ((org.springframework.core.task.SimpleAsyncTaskExecutor) executor).isThrottleActive();
+    }
+    if (executor instanceof org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor) {
+      try {
+        return ((org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor) executor).getThreadPoolExecutor()
+          .getRejectedExecutionHandler() instanceof java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy;
+      } catch (IllegalStateException notStarted) {
+        return false;
+      }
+    }
+    return false;
   }
 
   /**
@@ -109,9 +136,9 @@ public class J2ActAutoConfiguration {
       return threeQuarters(handsOver ? pool.getMaxPoolSize() : pool.getCorePoolSize());
     }
     if (executor instanceof org.springframework.core.task.SimpleAsyncTaskExecutor) {
-      int limit = ((org.springframework.core.task.SimpleAsyncTaskExecutor) executor).getConcurrencyLimit();
-      // A thread per task; with a limit, the caller waits for room, which lanes need too.
-      return limit < 0 ? Integer.MAX_VALUE : limit > 0 ? threeQuarters(limit) : 0;
+      // A thread per task. One with a limit makes its caller wait, which j2act cannot use (makesCallerWait).
+      return ((org.springframework.core.task.SimpleAsyncTaskExecutor) executor).isThrottleActive() ? 0
+        : Integer.MAX_VALUE;
     }
     return 0;
   }

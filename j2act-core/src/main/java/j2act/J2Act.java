@@ -1905,7 +1905,9 @@ public final class J2Act implements AutoCloseable {
     }
 
     /**
-     * Pool for lanes and blocking work; defaults to an owned pool of 32 daemon threads (ADR 0017). Blocking work takes
+     * Pool for lanes and blocking work; defaults to an owned pool of 32 daemon threads (ADR 0017). It must never make its
+     * caller wait for room: j2act hands it tasks from its own threads, which a limit on concurrent tasks would count, so
+     * a caller waiting for room could wait for itself. It may refuse a task instead. Blocking work takes
      * the share of it {@link #withBlockingWork} sets, or else what j2act can tell from the executor: a share given with
      * another executor does not carry over to this one, and one given with this very executor stays.
      */

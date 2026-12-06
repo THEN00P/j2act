@@ -67,7 +67,9 @@ final class Work {
    */
   void execute(Object owner, Runnable body, Runnable rejected) {
     if (Boolean.TRUE.equals(IN_WORK.get())) {
-      submit(null, new Task(body, rejected));
+      java.util.List<Started> now = new java.util.ArrayList<>();
+      now.add(new Started(null, new Task(body, rejected)));
+      submitAll(now);
       return;
     }
     java.util.List<Started> start = new java.util.ArrayList<>();
@@ -97,12 +99,33 @@ final class Work {
   }
 
   /**
-   * Not holding this: hands what was counted as running to the executor. An executor may block the caller until it has
-   * room (a concurrency-limited one does), and what runs needs this to finish, so no lock is held across execute.
+   * Not holding this: hands what was counted as running to the executor, no lock held across execute. What the executor
+   * refuses gives its room back, which may start more, and hears of it: in a loop, so an executor refusing thousands of
+   * tasks in a row neither overflows the stack nor loses a refusal.
    */
   private void submitAll(java.util.List<Started> start) {
-    for (Started s : start) {
-      submit(s.owner, s.task);
+    ArrayDeque<Started> todo = new ArrayDeque<>(start);
+    while (!todo.isEmpty()) {
+      Started s = todo.poll();
+      RuntimeException refused = submit(s.owner, s.task);
+      if (refused == null) {
+        continue;
+      }
+      if (s.owner != null) {
+        java.util.List<Started> more = new java.util.ArrayList<>();
+        synchronized (this) {
+          release(s.owner, more);
+        }
+        todo.addAll(more);
+      }
+      if (!(refused instanceof RejectedExecutionException)) {
+        engine.log(System.Logger.Level.WARNING, "the executor failed to take blocking work", refused);
+      }
+      try {
+        s.task.rejected.run();
+      } catch (RuntimeException failure) {
+        engine.log(System.Logger.Level.WARNING, "blocking work was refused by the executor", failure);
+      }
     }
   }
 
@@ -175,7 +198,8 @@ final class Work {
     }
   }
 
-  private void submit(Owner owner, Task task) {
+  /** Hands task to the executor: null when it took it, else what it threw, a refusal or anything else it failed with. */
+  private RuntimeException submit(Owner owner, Task task) {
     Runnable run = () -> {
       Boolean outer = IN_WORK.get();
       IN_WORK.set(Boolean.TRUE);
@@ -192,33 +216,32 @@ final class Work {
     };
     try {
       executor.execute(run);
-    } catch (RejectedExecutionException e) {
-      if (owner != null) {
-        done(owner);
-      }
-      try {
-        task.rejected.run();
-      } catch (RuntimeException failure) {
-        engine.log(System.Logger.Level.WARNING, "blocking work was refused by the executor", failure);
-      }
+      return null;
+    } catch (RuntimeException e) {
+      return e;
     }
   }
 
-  /** Not holding this: one of owner's tasks ended, or never started; what waited for its room starts. */
+  /** Not holding this: one of owner's tasks ended; what waited for its room starts. */
   private void done(Owner owner) {
     java.util.List<Started> start = new java.util.ArrayList<>();
     synchronized (this) {
-      owner.running--;
-      running--;
-      if (owner.running == 0 && owner.queue.isEmpty()) {
-        owners.remove(owner.key);
-        turns.remove(owner);
-      } else if (!owner.queue.isEmpty() && !turns.contains(owner)) {
-        turns.add(owner);
-      }
-      startWhatFits(start);
+      release(owner, start);
     }
     submitAll(start);
+  }
+
+  /** Holding this: one of owner's tasks ended or never started; counts what may start in its room into start. */
+  private void release(Owner owner, java.util.List<Started> start) {
+    owner.running--;
+    running--;
+    if (owner.running == 0 && owner.queue.isEmpty()) {
+      owners.remove(owner.key);
+      turns.remove(owner);
+    } else if (!owner.queue.isEmpty() && !turns.contains(owner)) {
+      turns.add(owner);
+    }
+    startWhatFits(start);
   }
 
   /** How many tasks may run at once, for tests. */

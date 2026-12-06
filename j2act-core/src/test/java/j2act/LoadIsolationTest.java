@@ -116,46 +116,57 @@ class LoadIsolationTest {
   }
 
   /**
-   * An executor may block the caller until it has room, as Spring's concurrency-limited SimpleAsyncTaskExecutor does,
-   * and gives that room back only when a task has returned. Work hands tasks over holding no lock, so a task finishing
-   * never waits for a caller that waits for it.
+   * An executor that refuses task after task: each refusal gives its room back and starts the next, in a loop, so ten
+   * thousand of them neither overflow the stack nor lose a refusal, and nothing stays counted as running.
    */
   @Test
-  void anExecutorThatBlocksTheCallerUntilItHasRoomNeverDeadlocks() throws Exception {
-    java.util.concurrent.Semaphore permits = new java.util.concurrent.Semaphore(2);
-    java.util.concurrent.Executor limited = task -> {
-      permits.acquireUninterruptibly();
-      Thread t = new Thread(() -> {
-        try {
-          task.run();
-        } finally {
-          permits.release();
-        }
-      });
+  void refusalAfterRefusalLosesNoneAndLeavesNothingRunning() throws Exception {
+    java.util.concurrent.atomic.AtomicBoolean took = new java.util.concurrent.atomic.AtomicBoolean();
+    java.util.concurrent.Executor once = task -> {
+      if (!took.compareAndSet(false, true)) {
+        throw new java.util.concurrent.RejectedExecutionException("full");
+      }
+      Thread t = new Thread(task);
       t.setDaemon(true);
       t.start();
     };
     try (Harness h = new Harness(() -> new SlowPage())) {
-      Work work = new Work(h.engine, limited, 8, 8);
+      Work work = new Work(h.engine, once, 1, 1);
       CountDownLatch go = new CountDownLatch(1);
-      CountDownLatch ran = new CountDownLatch(3);
-      Runnable body = () -> {
+      CountDownLatch first = new CountDownLatch(1);
+      work.execute("a", () -> {
         try {
           go.await(5, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
         }
-        ran.countDown();
-      };
-      work.execute("a", body, () -> { });
-      work.execute("b", body, () -> { });
-      Thread third = new Thread(() -> work.execute("c", body, () -> { }));
-      third.setDaemon(true);
-      third.start();
-      Harness.eventually(() -> third.getState() == Thread.State.WAITING || third.getState() == Thread.State.TIMED_WAITING,
-        "the third waits for the executor's room");
+        first.countDown();
+      }, () -> { });
+      int queued = 10_000;
+      java.util.concurrent.atomic.AtomicInteger refused = new java.util.concurrent.atomic.AtomicInteger();
+      for (int i = 0; i < queued; i++) {
+        work.execute("a", () -> { }, refused::incrementAndGet);
+      }
       go.countDown();
-      assertTrue(ran.await(5, TimeUnit.SECONDS), "all three ran: " + ran.getCount() + " left");
+      assertTrue(first.await(5, TimeUnit.SECONDS), "the first ran");
+      Harness.eventually(() -> refused.get() == queued, "every refusal heard: " + refused.get());
+      assertEquals(0, work.running(), "nothing counted as running");
+    }
+  }
+
+  /** An executor failing with something other than a refusal, as Spring's does when an interrupted caller waited: it is one. */
+  @Test
+  void anyFailureToTakeWorkIsARefusal() {
+    java.util.concurrent.Executor broken = task -> {
+      throw new IllegalStateException("interrupted while waiting");
+    };
+    try (Harness h = new Harness(() -> new SlowPage())) {
+      Work work = new Work(h.engine, broken, 2, 2);
+      java.util.concurrent.atomic.AtomicInteger refused = new java.util.concurrent.atomic.AtomicInteger();
+      work.execute("a", () -> { }, refused::incrementAndGet);
+      work.execute("b", () -> { }, refused::incrementAndGet);
+      assertEquals(2, refused.get());
+      assertEquals(0, work.running());
     }
   }
 

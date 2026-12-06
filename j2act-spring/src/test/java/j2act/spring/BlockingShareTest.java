@@ -1,9 +1,12 @@
 package j2act.spring;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
@@ -56,13 +59,37 @@ class BlockingShareTest {
   }
 
   @Test
-  void aThreadPerTaskExecutorHasNoLimitUnlessItSetsOne() {
-    assertEquals(Integer.MAX_VALUE, J2ActAutoConfiguration.blockingShare(new SimpleAsyncTaskExecutor()));
-    SimpleAsyncTaskExecutor limited = new SimpleAsyncTaskExecutor();
-    limited.setConcurrencyLimit(8);
-    assertEquals(6, J2ActAutoConfiguration.blockingShare(limited));
-    limited.setConcurrencyLimit(2);
-    assertEquals(1, J2ActAutoConfiguration.blockingShare(limited));
+  void aThreadPerTaskExecutorHasNoLimit() {
+    SimpleAsyncTaskExecutor unlimited = new SimpleAsyncTaskExecutor();
+    assertFalse(J2ActAutoConfiguration.makesCallerWait(unlimited));
+    assertEquals(Integer.MAX_VALUE, J2ActAutoConfiguration.blockingShare(unlimited));
+  }
+
+  /** One with a concurrency limit makes its caller wait for room, which a lane handing it work could be waiting for. */
+  @Test
+  void aThreadPerTaskExecutorWithALimitIsNotUsed() {
+    for (int limit : new int[] {0, 2, 8}) {
+      SimpleAsyncTaskExecutor limited = new SimpleAsyncTaskExecutor();
+      limited.setConcurrencyLimit(limit);
+      assertTrue(J2ActAutoConfiguration.makesCallerWait(limited), "limit " + limit);
+    }
+  }
+
+  /** A pool that runs a task on its caller when full makes the caller do it; one that refuses it is fine. */
+  @Test
+  void aPoolRunningTasksOnItsCallerIsNotUsed() {
+    ThreadPoolTaskExecutor callerRuns = pool(2, 2, 0);
+    callerRuns.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+    ThreadPoolTaskExecutor aborts = pool(2, 2, 0);
+    callerRuns.initialize();
+    aborts.initialize();
+    try {
+      assertTrue(J2ActAutoConfiguration.makesCallerWait(callerRuns));
+      assertFalse(J2ActAutoConfiguration.makesCallerWait(aborts));
+    } finally {
+      callerRuns.shutdown();
+      aborts.shutdown();
+    }
   }
 
   @Test
