@@ -134,21 +134,6 @@ class JavalinMountTest {
     }
   }
 
-  static final java.util.concurrent.atomic.AtomicInteger waiting = new java.util.concurrent.atomic.AtomicInteger();
-  static volatile java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(0);
-
-  /** An action that blocks until the test lets it go. */
-  public static final class Waiting extends LiveComponent {
-    @Override protected View setup() {
-      var wait = action(() -> {
-        waiting.incrementAndGet();
-        release.await(10, TimeUnit.SECONDS);
-        return null;
-      });
-      return () -> html(head(title("Waiting")), body(button("wait").onClick(e -> wait.run())));
-    }
-  }
-
   private static Javalin app;
   private static J2ActPlugin plugin;
   private static int port;
@@ -465,45 +450,53 @@ class JavalinMountTest {
     String second = get("/app/tally").body();
     Client one = connect(first, null);
     Client two = connect(second, null);
-    one.send("{\"type\":\"event\",\"handler\":\"" + find(first, "data-j2-click=\"([^\"]+)\">Tally 0") + "\",\"id\":\"1\"}");
-    one.await(m -> m.contains("\"type\":\"patch\"") && m.contains("Tally 1"));
-    two.await(m -> m.contains("\"type\":\"patch\"") && m.contains("Tally 1"));
-    one.socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
-    two.socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+    try {
+      one.send("{\"type\":\"event\",\"handler\":\"" + find(first, "data-j2-click=\"([^\"]+)\">Tally 0")
+        + "\",\"id\":\"1\"}");
+      one.await(m -> m.contains("\"type\":\"patch\"") && m.contains("Tally 1"));
+      two.await(m -> m.contains("\"type\":\"patch\"") && m.contains("Tally 1"));
+    } finally {
+      one.socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+      two.socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+    }
   }
 
-  /** On virtual threads, blocking work takes no share of a pool: more action bodies wait at once than a pool would let. */
+  /**
+   * On virtual threads, blocking work takes no share of a pool (ADR 0037); a pool a customizer hands over instead gets
+   * its own share, so slow actions cannot take every thread of it from rendering.
+   */
   @Test
-  void onVirtualThreadsBlockingWorkHasNoCap() throws Exception {
-    waiting.set(0);
-    release = new java.util.concurrent.CountDownLatch(1);
-    J2ActPlugin own = new J2ActPlugin(j2act -> j2act.routes(routes(page("/", Waiting.class))));
+  void onVirtualThreadsBlockingWorkHasNoCapButAPoolHandedOverHasItsShare() throws Exception {
+    org.junit.jupiter.api.Assumptions.assumeTrue(io.javalin.util.ConcurrencyUtil.isLoomAvailable(), "virtual threads");
+    assertEquals(Integer.MAX_VALUE, blockingLimit(config -> { }));
+    java.util.concurrent.ExecutorService fixed = java.util.concurrent.Executors.newFixedThreadPool(8);
+    try {
+      assertEquals(6, blockingLimit(j2act -> j2act.customize(builder -> builder.withExecutor(fixed))),
+        "three quarters of the eight threads handed over");
+    } finally {
+      fixed.shutdownNow();
+    }
+    assertEquals(5, blockingLimit(j2act -> j2act.customize(builder -> builder.withBlockingWork(5))), "the app's own");
+  }
+
+  /** How much blocking work runs at once on a Javalin with virtual threads and this plugin config. */
+  private static int blockingLimit(java.util.function.Consumer<J2ActPlugin.Config> more) throws Exception {
+    J2ActPlugin own = new J2ActPlugin(j2act -> {
+      j2act.routes(routes(page("/", Home.class)));
+      more.accept(j2act);
+    });
     Javalin other = Javalin.create(config -> {
       config.concurrency.useVirtualThreads = true;
       config.registerPlugin(own);
     }).start(0);
-    // More than the 8 a pool of unknown size would get; work over the limit starts anyway after waiting 500 ms.
-    int pages = 12;
     try {
-      List<Client> clients = new java.util.ArrayList<>();
-      List<String> clicks = new java.util.ArrayList<>();
-      for (int i = 0; i < pages; i++) {
-        String html = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + other.port() + "/")).build(),
-          HttpResponse.BodyHandlers.ofString()).body();
-        clients.add(connect("ws://localhost:" + other.port() + "/_j2act/ws", html, null));
-        clicks.add("{\"type\":\"event\",\"handler\":\"" + find(html, "data-j2-click=\"([^\"]+)\">wait")
-          + "\",\"id\":\"1\"}");
-      }
-      for (int i = 0; i < pages; i++) {
-        clients.get(i).send(clicks.get(i));
-      }
-      long deadline = System.currentTimeMillis() + 400;
-      while (waiting.get() < pages && System.currentTimeMillis() < deadline) {
-        Thread.sleep(5);
-      }
-      assertEquals(pages, waiting.get(), "every action body runs at once, none waiting for a turn");
+      java.lang.reflect.Field field = J2Act.class.getDeclaredField("work");
+      field.setAccessible(true);
+      Object work = field.get(own.j2Act());
+      java.lang.reflect.Method max = work.getClass().getDeclaredMethod("max");
+      max.setAccessible(true);
+      return (int) max.invoke(work);
     } finally {
-      release.countDown();
       other.stop();
     }
   }

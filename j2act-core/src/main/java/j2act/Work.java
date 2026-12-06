@@ -184,6 +184,11 @@ final class Work {
     startWhatFits();
   }
 
+  /** How many tasks may run at once, for tests. */
+  int max() {
+    return max;
+  }
+
   /** How many tasks run now, for tests. */
   synchronized int running() {
     return running;

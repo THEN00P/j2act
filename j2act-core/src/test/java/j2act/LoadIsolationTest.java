@@ -51,6 +51,31 @@ class LoadIsolationTest {
   }
 
   /** However much waits for its turn, one check for overdue work is scheduled at a time, every half second. */
+  /**
+   * A share given with an executor belongs to it: an adapter's unlimited share for its virtual threads does not carry
+   * over to a pool a customizer hands over instead, and an explicit withBlockingWork wins over both.
+   */
+  @Test
+  void aShareGivenWithAnExecutorStaysWithIt() {
+    ExecutorService own = Executors.newCachedThreadPool();
+    ExecutorService fixed = Executors.newFixedThreadPool(4);
+    try {
+      try (Harness h = new Harness(() -> new SlowPage(), b -> b.withExecutor(own, Integer.MAX_VALUE))) {
+        assertEquals(Integer.MAX_VALUE, h.engine.work.max(), "the adapter's share");
+      }
+      try (Harness h = new Harness(() -> new SlowPage(), b -> b.withExecutor(own, Integer.MAX_VALUE).withExecutor(fixed))) {
+        assertEquals(3, h.engine.work.max(), "the pool handed over instead gets three quarters of its four threads");
+      }
+      try (Harness h = new Harness(() -> new SlowPage(),
+          b -> b.withBlockingWork(2).withExecutor(own, Integer.MAX_VALUE))) {
+        assertEquals(2, h.engine.work.max(), "the app's own setting wins");
+      }
+    } finally {
+      own.shutdownNow();
+      fixed.shutdownNow();
+    }
+  }
+
   @Test
   void waitingWorkSchedulesOneOverdueCheckAtATime() throws Exception {
     ExecutorService pool = Executors.newFixedThreadPool(4);

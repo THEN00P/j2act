@@ -70,11 +70,8 @@ public class J2ActAutoConfiguration {
       .withContextPath(context == null ? "" : context.getContextPath());
     Executor executor = taskExecutor.getIfAvailable();
     if (executor != null) {
-      builder.withExecutor(executor);
-      int share = blockingShare(executor);
-      if (share > 0) {
-        builder.withBlockingWork(share);
-      }
+      // The share belongs to Spring's executor: a customizer handing over another one gets that one's (ADR 0037).
+      builder.withExecutor(executor, blockingShare(executor));
     }
     identity.ifAvailable(builder::withIdentity);
     retainedStorage.ifAvailable(builder::withRetainedStateStorage);

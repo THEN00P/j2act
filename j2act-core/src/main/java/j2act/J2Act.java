@@ -1004,8 +1004,8 @@ public final class J2Act implements AutoCloseable {
       this.ownedExecutor = Executors.newFixedThreadPool(32, daemon("j2act-worker"));
       this.executor = ownedExecutor;
     }
-    this.work = new Work(this, executor, b.blockingWork > 0 ? b.blockingWork : Work.share(executor),
-      b.blockingWorkPerTab);
+    this.work = new Work(this, executor, b.blockingWork > 0 ? b.blockingWork
+      : b.executorShare > 0 && b.executor == executor ? b.executorShare : Work.share(executor), b.blockingWorkPerTab);
     this.sweeper = Executors.newSingleThreadScheduledExecutor(daemon("j2act-sweeper"));
     long every = b.sweepInterval.toMillis();
     sweeper.scheduleWithFixedDelay(this::sweep, every, every, TimeUnit.MILLISECONDS);
@@ -1904,20 +1904,39 @@ public final class J2Act implements AutoCloseable {
       this.resolver = resolver;
     }
 
-    /** Pool for lanes and query runs; defaults to an owned pool of 32 daemon threads (ADR 0017). */
+    /**
+     * Pool for lanes and blocking work; defaults to an owned pool of 32 daemon threads (ADR 0017). Blocking work takes
+     * the share of it {@link #withBlockingWork} sets, or else what j2act can tell from the executor: a share given with
+     * an earlier executor does not carry over to this one.
+     */
     public Builder withExecutor(Executor executor) {
       this.executor = executor;
+      this.executorShare = 0;
+      return this;
+    }
+
+    /**
+     * Pool for lanes and blocking work, and how much of it blocking work may use at once, as an adapter knows of the
+     * executor it hands over: Integer.MAX_VALUE for one of virtual threads (ADR 0037). The share belongs to this
+     * executor: a later withExecutor drops it, and {@link #withBlockingWork} overrides it.
+     */
+    public Builder withExecutor(Executor executor, int blockingShare) {
+      this.executor = executor;
+      this.executorShare = blockingShare;
       return this;
     }
 
     private int blockingWork;
+    /** The share of blocking work given with the executor; 0 when it came without one. */
+    private int executorShare;
     private int blockingWorkPerTab = 4;
 
     /**
      * How much of the executor blocking work may use at once: async(...) bodies, action bodies and transfers, so that
      * the rest is always there for rendering (ADR 0037). By default three quarters of a pool j2act can see the size
-     * of, and 8 threads otherwise; j2act-spring sets it from Spring's task executor, and on Jakarta EE the context
-     * parameter j2act.blockingWork does. Integer.MAX_VALUE for an executor of virtual threads.
+     * of, and 8 threads otherwise; j2act-spring gives it with Spring's task executor, j2act-javalin with its virtual
+     * threads (see {@link #withExecutor(Executor, int)}), and on Jakarta EE the context parameter j2act.blockingWork
+     * sets it. Integer.MAX_VALUE for an executor of virtual threads. Set here, it wins over any executor's share.
      */
     public Builder withBlockingWork(int maxAtOnce) {
       this.blockingWork = maxAtOnce;
