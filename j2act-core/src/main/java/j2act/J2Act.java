@@ -1907,18 +1907,20 @@ public final class J2Act implements AutoCloseable {
     /**
      * Pool for lanes and blocking work; defaults to an owned pool of 32 daemon threads (ADR 0017). Blocking work takes
      * the share of it {@link #withBlockingWork} sets, or else what j2act can tell from the executor: a share given with
-     * an earlier executor does not carry over to this one.
+     * another executor does not carry over to this one, and one given with this very executor stays.
      */
     public Builder withExecutor(Executor executor) {
+      if (executor != this.executor) {
+        this.executorShare = 0;
+      }
       this.executor = executor;
-      this.executorShare = 0;
       return this;
     }
 
     /**
      * Pool for lanes and blocking work, and how much of it blocking work may use at once, as an adapter knows of the
      * executor it hands over: Integer.MAX_VALUE for one of virtual threads (ADR 0037). The share belongs to this
-     * executor: a later withExecutor drops it, and {@link #withBlockingWork} overrides it.
+     * executor: a later withExecutor of another one drops it, and {@link #withBlockingWork} overrides it.
      */
     public Builder withExecutor(Executor executor, int blockingShare) {
       this.executor = executor;

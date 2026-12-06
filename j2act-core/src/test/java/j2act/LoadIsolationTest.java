@@ -53,7 +53,8 @@ class LoadIsolationTest {
   /** However much waits for its turn, one check for overdue work is scheduled at a time, every half second. */
   /**
    * A share given with an executor belongs to it: an adapter's unlimited share for its virtual threads does not carry
-   * over to a pool a customizer hands over instead, and an explicit withBlockingWork wins over both.
+   * over to a pool a customizer hands over instead, the same executor handed over again keeps it, and an explicit
+   * withBlockingWork wins over both.
    */
   @Test
   void aShareGivenWithAnExecutorStaysWithIt() {
@@ -65,6 +66,9 @@ class LoadIsolationTest {
       }
       try (Harness h = new Harness(() -> new SlowPage(), b -> b.withExecutor(own, Integer.MAX_VALUE).withExecutor(fixed))) {
         assertEquals(3, h.engine.work.max(), "the pool handed over instead gets three quarters of its four threads");
+      }
+      try (Harness h = new Harness(() -> new SlowPage(), b -> b.withExecutor(fixed, 2).withExecutor(fixed))) {
+        assertEquals(2, h.engine.work.max(), "the same executor handed over again keeps its share");
       }
       try (Harness h = new Harness(() -> new SlowPage(),
           b -> b.withBlockingWork(2).withExecutor(own, Integer.MAX_VALUE))) {

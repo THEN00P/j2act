@@ -449,15 +449,18 @@ class JavalinMountTest {
     String first = get("/app/tally").body();
     String second = get("/app/tally").body();
     Client one = connect(first, null);
-    Client two = connect(second, null);
     try {
-      one.send("{\"type\":\"event\",\"handler\":\"" + find(first, "data-j2-click=\"([^\"]+)\">Tally 0")
-        + "\",\"id\":\"1\"}");
-      one.await(m -> m.contains("\"type\":\"patch\"") && m.contains("Tally 1"));
-      two.await(m -> m.contains("\"type\":\"patch\"") && m.contains("Tally 1"));
+      Client two = connect(second, null);
+      try {
+        one.send("{\"type\":\"event\",\"handler\":\"" + find(first, "data-j2-click=\"([^\"]+)\">Tally 0")
+          + "\",\"id\":\"1\"}");
+        one.await(m -> m.contains("\"type\":\"patch\"") && m.contains("Tally 1"));
+        two.await(m -> m.contains("\"type\":\"patch\"") && m.contains("Tally 1"));
+      } finally {
+        two.socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+      }
     } finally {
       one.socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
-      two.socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
     }
   }
 
