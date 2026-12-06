@@ -23,6 +23,8 @@ public final class App {
   public static Javalin start(int port) {
     return Javalin.create(config -> {
       config.router.contextPath = "/counter-javalin";
+      // Virtual threads where the JVM has them: lanes and action bodies run on them, with no cap on blocking work.
+      config.concurrency.useVirtualThreads = true;
       config.routes.get("/api/hello", ctx -> ctx.result("hello from Javalin"));
       config.registerPlugin(new J2ActPlugin(j2act -> j2act
         .routes(routes(

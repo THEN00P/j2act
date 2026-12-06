@@ -9,11 +9,15 @@ import java.util.concurrent.TimeUnit;
 import j2act.LiveComponent;
 import j2act.View;
 
-/** A counter over the socket, and a slow read inside loading(...) that streams down the open response. */
+/**
+ * A counter of this page over the socket, one every visitor shares, and a slow read inside loading(...) that streams
+ * down the open response.
+ */
 public class HomePage extends LiveComponent {
 
   @Override protected View setup() {
     var count = createSignal(0);
+    Everyone everyone = useSharedStore(Everyone.class);
     var greeting = createMemo(() -> CompletableFuture.supplyAsync(() -> "Hello from a slow read",
       CompletableFuture.delayedExecutor(1, TimeUnit.SECONDS)));
     return () -> html(
@@ -25,6 +29,9 @@ public class HomePage extends LiveComponent {
         button("Clicked " + count.get())
           .withId("counter")
           .onClick(e -> count.set(count.get() + 1)),
+        button("Everyone clicked " + everyone.clicks())
+          .withId("everyone")
+          .onClick(e -> everyone.click()),
         loading(() -> p(greeting.get())
           .withId("greeting"))
           .withFallback(p("Loading…")

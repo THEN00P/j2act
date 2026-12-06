@@ -113,6 +113,42 @@ class JavalinMountTest {
     }
   }
 
+  /** One tally for every page of the app (ADR 0037). */
+  @j2act.SharedScoped
+  public static class Tally extends j2act.Store {
+    private final j2act.Signal<Integer> count = createSignal(0);
+
+    public int count() {
+      return count.get();
+    }
+
+    public void add() {
+      count.update(n -> n + 1);
+    }
+  }
+
+  public static final class TallyPage extends LiveComponent {
+    @Override protected View setup() {
+      Tally tally = useSharedStore(Tally.class);
+      return () -> html(head(title("Tally")), body(button("Tally " + tally.count()).onClick(e -> tally.add())));
+    }
+  }
+
+  static final java.util.concurrent.atomic.AtomicInteger waiting = new java.util.concurrent.atomic.AtomicInteger();
+  static volatile java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(0);
+
+  /** An action that blocks until the test lets it go. */
+  public static final class Waiting extends LiveComponent {
+    @Override protected View setup() {
+      var wait = action(() -> {
+        waiting.incrementAndGet();
+        release.await(10, TimeUnit.SECONDS);
+        return null;
+      });
+      return () -> html(head(title("Waiting")), body(button("wait").onClick(e -> wait.run())));
+    }
+  }
+
   private static Javalin app;
   private static J2ActPlugin plugin;
   private static int port;
@@ -132,6 +168,7 @@ class JavalinMountTest {
         page("/streamed", Streamed.class),
         page("/echo", EchoPage.class),
         page("/transfers", Transfers.class),
+        page("/tally", TallyPage.class),
         redirect("/old", "/"),
         page("/gone", Gone.class),
         fallback(Missing.class)
@@ -423,6 +460,55 @@ class JavalinMountTest {
   }
 
   @Test
+  void aSharedStoreWriteReachesEveryPage() throws Exception {
+    String first = get("/app/tally").body();
+    String second = get("/app/tally").body();
+    Client one = connect(first, null);
+    Client two = connect(second, null);
+    one.send("{\"type\":\"event\",\"handler\":\"" + find(first, "data-j2-click=\"([^\"]+)\">Tally 0") + "\",\"id\":\"1\"}");
+    one.await(m -> m.contains("\"type\":\"patch\"") && m.contains("Tally 1"));
+    two.await(m -> m.contains("\"type\":\"patch\"") && m.contains("Tally 1"));
+    one.socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+    two.socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+  }
+
+  /** On virtual threads, blocking work takes no share of a pool: more action bodies wait at once than a pool would let. */
+  @Test
+  void onVirtualThreadsBlockingWorkHasNoCap() throws Exception {
+    waiting.set(0);
+    release = new java.util.concurrent.CountDownLatch(1);
+    J2ActPlugin own = new J2ActPlugin(j2act -> j2act.routes(routes(page("/", Waiting.class))));
+    Javalin other = Javalin.create(config -> {
+      config.concurrency.useVirtualThreads = true;
+      config.registerPlugin(own);
+    }).start(0);
+    // More than the 8 a pool of unknown size would get; work over the limit starts anyway after waiting 500 ms.
+    int pages = 12;
+    try {
+      List<Client> clients = new java.util.ArrayList<>();
+      List<String> clicks = new java.util.ArrayList<>();
+      for (int i = 0; i < pages; i++) {
+        String html = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + other.port() + "/")).build(),
+          HttpResponse.BodyHandlers.ofString()).body();
+        clients.add(connect("ws://localhost:" + other.port() + "/_j2act/ws", html, null));
+        clicks.add("{\"type\":\"event\",\"handler\":\"" + find(html, "data-j2-click=\"([^\"]+)\">wait")
+          + "\",\"id\":\"1\"}");
+      }
+      for (int i = 0; i < pages; i++) {
+        clients.get(i).send(clicks.get(i));
+      }
+      long deadline = System.currentTimeMillis() + 400;
+      while (waiting.get() < pages && System.currentTimeMillis() < deadline) {
+        Thread.sleep(5);
+      }
+      assertEquals(pages, waiting.get(), "every action body runs at once, none waiting for a turn");
+    } finally {
+      release.countDown();
+      other.stop();
+    }
+  }
+
+  @Test
   void routesAreRequired() {
     IllegalStateException missing = assertThrows(IllegalStateException.class,
       () -> Javalin.create(config -> config.registerPlugin(new J2ActPlugin(j2act -> { }))));
@@ -438,12 +524,16 @@ class JavalinMountTest {
   }
 
   private Client connect(String html, String origin) throws Exception {
+    return connect("ws://localhost:" + port + "/app/_j2act/ws", html, origin);
+  }
+
+  private Client connect(String socketUrl, String html, String origin) throws Exception {
     Client client = new Client();
     WebSocket.Builder builder = http.newWebSocketBuilder();
     if (origin != null) {
       builder.header("Origin", origin);
     }
-    client.socket = builder.buildAsync(URI.create("ws://localhost:" + port + "/app/_j2act/ws"), client)
+    client.socket = builder.buildAsync(URI.create(socketUrl), client)
       .get(5, TimeUnit.SECONDS);
     client.send("{\"type\":\"hello\",\"tab\":\"" + find(html, "name=\"j2-tab\" content=\"([^\"]+)\"")
       + "\",\"token\":\"" + find(html, "name=\"j2-token\" content=\"([^\"]+)\"") + "\"}");
