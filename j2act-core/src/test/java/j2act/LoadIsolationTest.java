@@ -80,16 +80,23 @@ class LoadIsolationTest {
     }
   }
 
-  /** A pool with an unbounded queue runs its core threads only, whether or not something waits in the queue. */
+  /**
+   * A pool starts threads past its core only when its queue refuses a task, so blocking work takes three quarters of the
+   * core whatever the queue holds or can hold, and of the maximum only when the queue hands tasks over at once.
+   */
   @Test
-  void aBusyUnboundedQueueStillMeansTheCoreThreads() throws Exception {
-    java.util.concurrent.ThreadPoolExecutor pool = new java.util.concurrent.ThreadPoolExecutor(4, 64, 1,
+  void blockingWorkTakesItsShareOfTheThreadsAPoolIsSureToRun() throws Exception {
+    java.util.concurrent.ThreadPoolExecutor unbounded = new java.util.concurrent.ThreadPoolExecutor(4, 64, 1,
       TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>());
+    java.util.concurrent.ThreadPoolExecutor bounded = new java.util.concurrent.ThreadPoolExecutor(4, 64, 1,
+      TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(100));
+    java.util.concurrent.ThreadPoolExecutor handing = new java.util.concurrent.ThreadPoolExecutor(4, 64, 1,
+      TimeUnit.SECONDS, new java.util.concurrent.SynchronousQueue<>());
     CountDownLatch hold = new CountDownLatch(1);
     try {
-      assertEquals(3, Work.share(pool), "an idle pool");
+      assertEquals(3, Work.share(unbounded), "an unbounded queue");
       for (int i = 0; i < 5; i++) {
-        pool.execute(() -> {
+        unbounded.execute(() -> {
           try {
             hold.await(5, TimeUnit.SECONDS);
           } catch (InterruptedException e) {
@@ -97,15 +104,14 @@ class LoadIsolationTest {
           }
         });
       }
-      assertEquals(1, pool.getQueue().size(), "one task waits");
-      assertEquals(3, Work.share(pool), "a busy pool");
-      java.util.concurrent.ThreadPoolExecutor bounded = new java.util.concurrent.ThreadPoolExecutor(4, 64, 1,
-        TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(10));
-      assertEquals(48, Work.share(bounded), "a bounded queue lets the pool grow to its maximum");
-      bounded.shutdown();
+      assertEquals(3, Work.share(unbounded), "an unbounded queue with a task waiting in it");
+      assertEquals(3, Work.share(bounded), "a bounded queue: a render waits in it while the core threads are taken");
+      assertEquals(48, Work.share(handing), "a queue that hands tasks over grows the pool to its maximum");
     } finally {
       hold.countDown();
-      pool.shutdown();
+      unbounded.shutdown();
+      bounded.shutdown();
+      handing.shutdown();
     }
   }
 

@@ -1935,8 +1935,8 @@ public final class J2Act implements AutoCloseable {
 
     /**
      * How much of the executor blocking work may use at once: async(...) bodies, action bodies and transfers, so that
-     * the rest is always there for rendering (ADR 0037). By default three quarters of a pool j2act can see the size
-     * of, and 8 threads otherwise; j2act-spring gives it with Spring's task executor, j2act-javalin with its virtual
+     * the rest is always there for rendering (ADR 0037). By default three quarters of the threads a pool j2act can
+     * see is sure to run (its core threads, or its maximum when its queue hands tasks over), and 8 threads otherwise; j2act-spring gives it with Spring's task executor, j2act-javalin with its virtual
      * threads (see {@link #withExecutor(Executor, int)}), and on Jakarta EE the context parameter j2act.blockingWork
      * sets it. Integer.MAX_VALUE for an executor of virtual threads. Set here, it wins over any executor's share.
      */

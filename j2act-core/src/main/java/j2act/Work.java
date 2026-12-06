@@ -195,17 +195,18 @@ final class Work {
   }
 
   /**
-   * How much of executor blocking work may use: three quarters of a pool whose size is known, so a quarter is always
-   * there for the lanes; 8 threads of one whose size is not, which an adapter or the application sets when it knows.
+   * How much of executor blocking work may use: three quarters of the threads a pool is sure to run (its core, or its
+   * maximum when it hands tasks over and never queues them), so a quarter is always there for the lanes; 8 threads of
+   * one whose size is not known, which an adapter or the application sets when it knows.
    */
   static int share(Executor executor) {
     if (executor instanceof java.util.concurrent.ThreadPoolExecutor) {
       java.util.concurrent.ThreadPoolExecutor pool = (java.util.concurrent.ThreadPoolExecutor) executor;
-      // With a queue that never fills, a pool never grows past its core. What it can hold is what is left of it plus
-      // what waits in it, so a busy unbounded queue is still unbounded.
-      java.util.concurrent.BlockingQueue<Runnable> queue = pool.getQueue();
-      boolean unbounded = (long) queue.remainingCapacity() + queue.size() >= Integer.MAX_VALUE;
-      int threads = unbounded ? pool.getCorePoolSize() : pool.getMaximumPoolSize();
+      // A pool starts threads past its core only when its queue refuses a task. A queue with room for any, bounded or
+      // not, takes a render while blocking work holds every core thread, and that render waits: only the core threads
+      // are sure to run. A SynchronousQueue holds nothing, so the pool grows to its maximum at once.
+      int threads = pool.getQueue() instanceof java.util.concurrent.SynchronousQueue ? pool.getMaximumPoolSize()
+        : pool.getCorePoolSize();
       return Math.max(1, threads * 3 / 4);
     }
     if (executor instanceof java.util.concurrent.ForkJoinPool) {

@@ -97,7 +97,9 @@ public class J2ActAutoConfiguration {
     if (executor instanceof org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor) {
       org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor pool =
         (org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor) executor;
-      int threads = pool.getQueueCapacity() == Integer.MAX_VALUE ? pool.getCorePoolSize() : pool.getMaxPoolSize();
+      // Threads past the core start only when the queue is full: with any room in it, a render waits behind blocking
+      // work holding every core thread. A capacity of 0 hands tasks over, growing the pool to its maximum.
+      int threads = pool.getQueueCapacity() > 0 ? pool.getCorePoolSize() : pool.getMaxPoolSize();
       return Math.max(1, threads * 3 / 4);
     }
     if (executor instanceof org.springframework.core.task.SimpleAsyncTaskExecutor
