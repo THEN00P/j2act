@@ -452,8 +452,11 @@ public final class Reactive {
   }
 
   /**
-   * The future of an async(...): a thread that waits for it with get() or join() before it started runs it itself, so
-   * a body waiting for a load, which waits for another, needs no more of the pool's threads than its own (ADR 0037).
+   * The future of an async(...): a thread that joins it before it started runs it itself, so a body joining a load,
+   * which joins another, needs no more of the pool's threads than its own (ADR 0037). join() cannot be interrupted, so
+   * running the load here changes nothing for its caller. get() stays the interruptible wait it is: run here, an
+   * interrupt meant for the caller would stop the load for everyone waiting on it, and one that ignores interrupts
+   * could not be left. A thread waiting in get() is parked, so the load still starts over the limits (Work).
    */
   private static final class AsyncFuture<R> extends CompletableFuture<R> {
     volatile Work.Task task;
@@ -463,24 +466,6 @@ public final class Reactive {
       if (t != null && !isDone()) {
         t.runHere();
       }
-    }
-
-    /** An interrupted caller hears of it at once, as from any get, and never starts the load. */
-    @Override public R get() throws InterruptedException, java.util.concurrent.ExecutionException {
-      if (Thread.interrupted()) {
-        throw new InterruptedException();
-      }
-      runIfWaiting();
-      return super.get();
-    }
-
-    /**
-     * Waits as asked and no longer, so it never runs the load here, which could take longer than the deadline: a wait
-     * with a deadline counts as parked, so the load starts over the limits once it waited its half second (Work).
-     */
-    @Override public R get(long timeout, java.util.concurrent.TimeUnit unit)
-      throws InterruptedException, java.util.concurrent.ExecutionException, java.util.concurrent.TimeoutException {
-      return super.get(timeout, unit);
     }
 
     @Override public R join() {

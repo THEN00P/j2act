@@ -389,41 +389,57 @@ class LoadIsolationTest {
     }
   }
 
-  /** A page whose action is interrupted before it waits for a load: the wait throws, and the load is not run there. */
+  /** A page whose action waits for a load with get() and is interrupted while it waits. */
   static final class InterruptedPage extends LiveComponent {
     static volatile String outcome;
     static volatile boolean ranOnWaiter;
+    static volatile CountDownLatch release;
 
     @Override protected View setup() {
       var go = action(() -> {
         Thread waiter = Thread.currentThread();
-        Thread.currentThread().interrupt();
+        java.util.concurrent.CompletableFuture<String> load = Reactive.async(() -> {
+          ranOnWaiter |= Thread.currentThread() == waiter;
+          release.await(5, TimeUnit.SECONDS);
+          return "loaded";
+        });
+        new Thread(() -> {
+          try {
+            Thread.sleep(100);
+          } catch (InterruptedException ignored) {
+            // the test ends either way
+          }
+          waiter.interrupt();
+        }).start();
         try {
-          Reactive.async(() -> {
-            ranOnWaiter |= Thread.currentThread() == waiter;
-            return "loaded";
-          }).get();
+          load.get();
           outcome = "returned";
         } catch (InterruptedException e) {
           outcome = "interrupted";
         }
+        release.countDown();
         return null;
       });
       return () -> T.page("i", T.div(T.button("go").onClick(e -> go.run())));
     }
   }
 
+  /**
+   * get() stays the interruptible wait it is: it never runs the load on its caller, so an interrupt reaches the wait,
+   * not the load, which everyone else waiting on it still gets.
+   */
   @Test
-  void anInterruptedWaitForALoadThrowsAndDoesNotRunIt() {
+  void aWaitInGetIsInterruptibleAndNeverRunsTheLoad() {
     InterruptedPage.outcome = null;
     InterruptedPage.ranOnWaiter = false;
+    InterruptedPage.release = new CountDownLatch(1);
     try (Harness h = new Harness(InterruptedPage::new)) {
       h.load();
       h.connect();
       h.click(Harness.clickOn(h.html, "go"));
       Harness.eventually(() -> InterruptedPage.outcome != null, "the action ended");
       assertEquals("interrupted", InterruptedPage.outcome);
-      assertTrue(!InterruptedPage.ranOnWaiter, "the load did not run on the interrupted thread");
+      assertTrue(!InterruptedPage.ranOnWaiter, "the load did not run on the waiting thread");
     }
   }
 
