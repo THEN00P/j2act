@@ -227,6 +227,17 @@ class JavalinMountTest {
     HttpResponse<String> again = http.send(HttpRequest.newBuilder(URI.create(base() + "/app/_j2act/runtime.js"))
       .header("If-None-Match", etag).build(), HttpResponse.BodyHandlers.ofString());
     assertEquals(304, again.statusCode());
+    HttpResponse<String> anyOf = http.send(HttpRequest.newBuilder(URI.create(base() + "/app/_j2act/runtime.js"))
+      .header("If-None-Match", "\"older\", " + etag).build(), HttpResponse.BodyHandlers.ofString());
+    assertEquals(304, anyOf.statusCode(), "one of several tags");
+    HttpResponse<String> star = http.send(HttpRequest.newBuilder(URI.create(base() + "/app/_j2act/runtime.js"))
+      .header("If-None-Match", "*").build(), HttpResponse.BodyHandlers.ofString());
+    assertEquals(304, star.statusCode(), "any version");
+    HttpResponse<Void> head = http.send(HttpRequest.newBuilder(URI.create(base() + "/app/_j2act/runtime.js"))
+      .method("HEAD", HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.discarding());
+    assertEquals(200, head.statusCode());
+    assertEquals(String.valueOf(runtime.body().getBytes(java.nio.charset.StandardCharsets.UTF_8).length),
+      head.headers().firstValue("Content-Length").orElse(null), "HEAD gives the size a GET sends");
   }
 
   @Test

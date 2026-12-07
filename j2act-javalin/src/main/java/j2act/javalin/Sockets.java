@@ -29,6 +29,33 @@ final class Sockets {
   private Sockets() {
   }
 
+  /** The sockets open now, whose writes the watchdog checks. */
+  private static final java.util.Set<JavalinConnection> OPEN = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  private static java.util.concurrent.ScheduledExecutorService watchdog;
+
+  /**
+   * Checks connection's write in progress every second from now on, so one that stalls past SEND_TIME closes the socket
+   * even when nothing more is sent: the page may be waiting for that very message.
+   */
+  static void watch(JavalinConnection connection) {
+    OPEN.add(connection);
+    synchronized (Sockets.class) {
+      if (watchdog == null) {
+        watchdog = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+          Thread t = new Thread(r, "j2act-javalin-sockets");
+          t.setDaemon(true);
+          return t;
+        });
+        watchdog.scheduleWithFixedDelay(() -> {
+          long now = System.currentTimeMillis();
+          for (JavalinConnection c : OPEN) {
+            c.checkStalled(now);
+          }
+        }, 1, 1, TimeUnit.SECONDS);
+      }
+    }
+  }
+
   static void register(RoutesConfig routes, J2Act j2Act) {
     routes.wsBeforeUpgrade(PATH, ctx -> {
       if (!sameOrigin(ctx.header("Origin"), ctx.header("Host"))) {
@@ -49,7 +76,9 @@ final class Sockets {
         if (idle != null && !idle.isZero() && !idle.isNegative()) {
           ctx.enableAutomaticPings(Math.max(1000, idle.toMillis() / 2), TimeUnit.MILLISECONDS);
         }
-        ctx.attribute(CONNECTION, new JavalinConnection(session));
+        JavalinConnection connection = new JavalinConnection(session);
+        ctx.attribute(CONNECTION, connection);
+        watch(connection);
       });
       ws.onMessage(ctx -> {
         JavalinConnection connection = ctx.attribute(CONNECTION);
@@ -114,6 +143,19 @@ final class Sockets {
 
     JavalinConnection(Session session) {
       this.session = session;
+    }
+
+    /** Closes the socket if a write has been going on for longer than SEND_TIME; forgets it once closed. */
+    void checkStalled(long now) {
+      synchronized (this) {
+        if (!closed && writingSince != 0 && now - writingSince > SEND_TIME) {
+          LOG.log(System.Logger.Level.DEBUG, "socket client does not keep up; closing");
+          fail("client too slow");
+        }
+        if (closed || !session.isOpen()) {
+          OPEN.remove(this);
+        }
+      }
     }
 
     @Override public void send(String message) {

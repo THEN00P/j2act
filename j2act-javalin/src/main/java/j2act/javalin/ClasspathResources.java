@@ -77,7 +77,7 @@ final class ClasspathResources {
         ctx.header("ETag", etag);
         ctx.header("Cache-Control", "no-cache");
         ctx.header("X-Content-Type-Options", "nosniff");
-        if (etag.equals(ctx.header("If-None-Match"))) {
+        if (matches(ctx.header("If-None-Match"), etag)) {
           ctx.status(304);
           return true;
         }
@@ -85,12 +85,37 @@ final class ClasspathResources {
         ctx.contentType(type == null ? "application/octet-stream" : withCharset(type));
         if (ctx.method() == HandlerType.GET) {
           ctx.result(in.readAllBytes());
+        } else if (size >= 0) {
+          // HEAD: the size a GET would send, which an empty response would otherwise give as 0.
+          ctx.header("Content-Length", Long.toString(size));
         }
         return true;
       }
     } catch (IOException | java.net.URISyntaxException e) {
       return false;
     }
+  }
+
+  /**
+   * Whether an If-None-Match header matches etag (RFC 9110, 13.1.2): "*", or any of its comma-separated tags, compared
+   * weakly, so a tag with or without W/ matches.
+   */
+  static boolean matches(String ifNoneMatch, String etag) {
+    if (ifNoneMatch == null) {
+      return false;
+    }
+    String mine = weak(etag);
+    for (String tag : ifNoneMatch.split(",")) {
+      String t = tag.trim();
+      if (t.equals("*") || weak(t).equals(mine)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String weak(String tag) {
+    return tag.startsWith("W/") ? tag.substring(2) : tag;
   }
 
   /** Text goes out as UTF-8, which is what the distributions are. */

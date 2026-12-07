@@ -189,4 +189,29 @@ class JavalinConnectionTest {
     assertEquals(1008, jetty.closedWith, "the page reconnects and gets what it has not acknowledged");
     assertEquals(List.of("a"), jetty.sent);
   }
+
+  /** A write that stalls past SEND_TIME closes the socket without another send: the page may wait for that message. */
+  @Test
+  void aStalledWriteClosesTheSocketWithNothingMoreSent() {
+    Strict jetty = new Strict(false);
+    Sockets.JavalinConnection connection = new Sockets.JavalinConnection(jetty.session);
+    connection.send("last");
+    long start = System.currentTimeMillis();
+    connection.checkStalled(start + Sockets.JavalinConnection.SEND_TIME / 2);
+    assertNull(jetty.closedWith, "still in time");
+    connection.checkStalled(start + Sockets.JavalinConnection.SEND_TIME + 1_000);
+    assertEquals(1008, jetty.closedWith);
+  }
+
+  /** If-None-Match matches any of its tags, weakly, or "*". */
+  @Test
+  void ifNoneMatchTakesAnyOfItsTagsOrAStar() {
+    String etag = "W/\"12-34\"";
+    assertTrue(ClasspathResources.matches(etag, etag));
+    assertTrue(ClasspathResources.matches("*", etag));
+    assertTrue(ClasspathResources.matches("\"other\", W/\"12-34\"", etag));
+    assertTrue(ClasspathResources.matches("\"12-34\"", etag), "compared weakly");
+    assertTrue(!ClasspathResources.matches("\"other\"", etag));
+    assertTrue(!ClasspathResources.matches(null, etag));
+  }
 }
