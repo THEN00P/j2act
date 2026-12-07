@@ -21,7 +21,7 @@ class FailedLoadTest {
 
   static volatile CompletableFuture<String> gate;
 
-  static final class CatchingShell extends Layout {
+  static final class CatchingShell extends Layout<CatchingShell> {
     @Override protected LayoutView setup() {
       return child -> T.page("t", T.span("shell;"), errored(child).withFallback((error, reset) -> T.div(
         T.span("caught:" + error.getMessage() + ";"),
@@ -29,26 +29,26 @@ class FailedLoadTest {
     }
   }
 
-  static final class PlainShell extends Layout {
+  static final class PlainShell extends Layout<PlainShell> {
     @Override protected LayoutView setup() {
       return child -> T.page("t", T.span("shell;"), child);
     }
   }
 
-  static final class Quick extends LiveComponent {
+  static final class Quick extends LiveComponent<Quick> {
     @Override protected View setup() {
       return () -> T.page("t", T.span("quick;"));
     }
   }
 
-  static final class Loads extends LiveComponent {
+  static final class Loads extends LiveComponent<Loads> {
     @Override protected View setup() {
       var value = createMemo((AsyncSupplier<String>) () -> gate);
       return () -> T.page("t", T.span("loaded:" + value.get() + ";"));
     }
   }
 
-  static final class CatchesItself extends LiveComponent {
+  static final class CatchesItself extends LiveComponent<CatchesItself> {
     @Override protected View setup() {
       var value = createMemo((AsyncSupplier<String>) () -> gate);
       return () -> T.page("t", errored(() -> T.span("loaded:" + value.get() + ";"))
@@ -56,7 +56,7 @@ class FailedLoadTest {
     }
   }
 
-  private static PageMatch.Frame frame(String id, java.util.function.Supplier<? extends ComponentTag> factory) {
+  private static PageMatch.Frame frame(String id, java.util.function.Supplier<? extends ComponentTag<?>> factory) {
     return new PageMatch.Frame(id, factory);
   }
 

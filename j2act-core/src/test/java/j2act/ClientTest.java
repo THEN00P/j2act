@@ -30,7 +30,7 @@ class ClientTest {
   }
 
   /** Live content for annotate(): re-renders on its own State. */
-  static final class Badge extends ComponentTag {
+  static final class Badge extends ComponentTag<Badge> {
 
   @Override protected View setup() {
     var clicks = createSignal(0);
@@ -38,7 +38,7 @@ class ClientTest {
   }
   }
 
-  static final class Gauge extends LiveComponent {
+  static final class Gauge extends LiveComponent<Gauge> {
 
   @Override protected View setup() {
     var meter = createClient(Meter.class);
@@ -214,7 +214,7 @@ class ClientTest {
     }
   }
 
-  static final class CallsInRender extends LiveComponent {
+  static final class CallsInRender extends LiveComponent<CallsInRender> {
 
   @Override protected View setup() {
     var meter = createClient(Meter.class);
@@ -225,7 +225,7 @@ class ClientTest {
   }
   }
 
-  static final class MountsTwice extends LiveComponent {
+  static final class MountsTwice extends LiveComponent<MountsTwice> {
 
   @Override protected View setup() {
     var meter = createClient(Meter.class);

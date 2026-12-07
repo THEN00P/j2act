@@ -71,7 +71,7 @@ class KeyedListTest {
   }
 
   /** A store's list, written in place: post, delete, reverse, edit, replace. */
-  static final class Chat extends LiveComponent {
+  static final class Chat extends LiveComponent<Chat> {
     @Override protected View setup() {
       var messages = createStore(items(3));
       var title = createSignal("t0");
@@ -112,7 +112,7 @@ class KeyedListTest {
 
   static volatile Room lastRoom;
 
-  static final class RoomPage extends LiveComponent {
+  static final class RoomPage extends LiveComponent<RoomPage> {
     @Override protected View setup() {
       Room room = Reactive.useBrowserStore(Room.class);
       lastRoom = room;
@@ -154,7 +154,7 @@ class KeyedListTest {
   }
 
   /** A list over a store map's values: what reads them subscribes to the map, so an entry added shows as its row. */
-  static final class MapValues extends LiveComponent {
+  static final class MapValues extends LiveComponent<MapValues> {
     @Override protected View setup() {
       var byId = createStore(new java.util.LinkedHashMap<>(Map.of("a", "A")));
       return () -> T.page("map", T.div(keyed(byId.get().values(), v -> v, v -> T.div(T.span(v)))).withId("messages"),
@@ -174,7 +174,7 @@ class KeyedListTest {
   }
 
   /** A region of plain rows only, each holding a list kept by key: its patches are list operations. */
-  static final class Groups extends LiveComponent {
+  static final class Groups extends LiveComponent<Groups> {
     @Override protected View setup() {
       var groups = createSignal(1);
       return () -> T.page("groups", T.div(j2act.internal.regions.Regions.of(() ->
@@ -336,7 +336,7 @@ class KeyedListTest {
   }
 
   /** The whole view runs again for each change: the list is made anew, from the rows of the one before. */
-  static final class Rerun extends LiveComponent {
+  static final class Rerun extends LiveComponent<Rerun> {
     @Override protected View setup() {
       var messages = createStore(items(3));
       var suffix = createSignal("");
@@ -368,7 +368,7 @@ class KeyedListTest {
   }
 
   /** Rows with a list of their own, and the same key twice. */
-  static final class Nested extends LiveComponent {
+  static final class Nested extends LiveComponent<Nested> {
     @Override protected View setup() {
       var groups = createSignal(List.of("a", "b"));
       var counts = createSignal(2);
@@ -400,7 +400,7 @@ class KeyedListTest {
   }
 
   /** A row holding a controlled field: a patch around the list carries it. */
-  static final class Fields extends LiveComponent {
+  static final class Fields extends LiveComponent<Fields> {
     @Override protected View setup() {
       var title = createSignal("t");
       var values = createSignal(List.of("x", "y"));
@@ -427,7 +427,7 @@ class KeyedListTest {
   }
 
   /** Rows that read what the list is made from: each runs again for it, the list for its membership. */
-  static final class Reading extends LiveComponent {
+  static final class Reading extends LiveComponent<Reading> {
     @Override protected View setup() {
       var n = createSignal(1);
       return () -> T.page("reading", T.div(j2act.internal.regions.Regions.of(() -> keyed(RandomAppTest.rowsFor(n.get()),
@@ -455,7 +455,7 @@ class KeyedListTest {
   static volatile java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(0);
 
   /** Rows in rows, reading what an action writes while it holds its transition. */
-  static final class Held extends LiveComponent {
+  static final class Held extends LiveComponent<Held> {
     @Override protected View setup() {
       var n = createSignal(1);
       var bump = Reactive.action(() -> {

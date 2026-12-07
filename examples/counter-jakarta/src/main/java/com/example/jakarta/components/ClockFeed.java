@@ -12,7 +12,7 @@ import j2act.Signal;
 import j2act.html.tags.PTag;
 
 /** Pushes from a managed scheduler thread; update() runs on the tab's lane (ADR 0014). */
-public final class ClockFeed extends ComponentTag {
+public final class ClockFeed extends ComponentTag<ClockFeed> {
 
   @Inject private TickBus bus;
 

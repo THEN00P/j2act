@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test;
 /** download(): token handed over the socket, body streamed on the fetching thread (ADR 0012). */
 class DownloadTest {
 
-  static final class Export extends LiveComponent {
+  static final class Export extends LiveComponent<Export> {
 
   @Override protected View setup() {
     var filter = createSignal("ad");

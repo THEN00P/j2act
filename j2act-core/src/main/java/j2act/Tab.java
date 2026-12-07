@@ -99,7 +99,7 @@ public final class Tab {
   private volatile AuthCtx resolvedAuth;
 
   /** Mounted route frames, outer layout first, and the route node id of each. */
-  private final List<ComponentTag> frames = new ArrayList<>();
+  private final List<ComponentTag<?>> frames = new ArrayList<>();
   private final List<String> frameIds = new ArrayList<>();
   private List<Middleware> guards = new ArrayList<>();
   /** Head children each frame rendered last, keyed for the merge (ADR 0007). */
@@ -772,7 +772,7 @@ public final class Tab {
       discardPreload();
     }
     for (int i = common; i < next.size(); i++) {
-      ComponentTag instance;
+      ComponentTag<?> instance;
       if (back != null) {
         instance = back.frames.get(i - common);
       } else if (adopted != null) {
@@ -792,10 +792,10 @@ public final class Tab {
         throw new IllegalStateException(frames.get(i).getClass().getName()
           + " has child routes, so it must extend Layout (ADR 0008)");
       }
-      ((Layout) frames.get(i)).content = frames.get(i + 1);
+      ((Layout<?>) frames.get(i)).content = frames.get(i + 1);
     }
     if (!frames.isEmpty() && frames.get(frames.size() - 1) instanceof Layout) {
-      ((Layout) frames.get(frames.size() - 1)).content = null;
+      ((Layout<?>) frames.get(frames.size() - 1)).content = null;
     }
     guards = new ArrayList<>(match.guards);
     RouteInfo nextRoute = new RouteInfo(resolution.url, match.params);
@@ -812,7 +812,7 @@ public final class Tab {
       root.dispose();
     }
     if (back != null) {
-      for (ComponentTag frame : back.frames) {
+      for (ComponentTag<?> frame : back.frames) {
         frame.scope.frameRoute.follow();
         frame.scope.leftBehind(false);
       }
@@ -842,13 +842,13 @@ public final class Tab {
   private static final class LeftPage {
     final int common;
     final List<String> ids;
-    final List<ComponentTag> frames;
+    final List<ComponentTag<?>> frames;
     /** The URL it shows. */
     final RouteInfo route;
     /** One of its own loads redirected it, and will not land, so going back mounts it anew. */
     boolean noReturn;
 
-    LeftPage(int common, List<String> ids, List<ComponentTag> frames, RouteInfo route) {
+    LeftPage(int common, List<String> ids, List<ComponentTag<?>> frames, RouteInfo route) {
       this.common = common;
       this.ids = ids;
       this.frames = frames;
@@ -911,7 +911,7 @@ public final class Tab {
     }
     if (onScreen) {
       List<String> ids = new ArrayList<>(frameIds.subList(common, end));
-      List<ComponentTag> kept = new ArrayList<>(frames.subList(common, end));
+      List<ComponentTag<?>> kept = new ArrayList<>(frames.subList(common, end));
       FrameRouteCell top = kept.get(0).scope.frameRoute;
       RouteInfo shows = left != null ? left.route : addressBar != null ? addressBar : (RouteInfo) top.peek();
       top.stop(shows);
@@ -921,7 +921,7 @@ public final class Tab {
         kept.addAll(left.frames);
         for (int i = 0; i < end - common; i++) {
           // What it placed last was never shown.
-          ((Layout) kept.get(i)).content = kept.get(i + 1);
+          ((Layout<?>) kept.get(i)).content = kept.get(i + 1);
           markDirty(kept.get(i).scope);
         }
       }
@@ -930,7 +930,7 @@ public final class Tab {
       leftPage.noReturn = noReturn;
     }
     for (int i = frames.size() - 1; i >= common; i--) {
-      ComponentTag leaving = frames.remove(i);
+      ComponentTag<?> leaving = frames.remove(i);
       frameIds.remove(i);
       if ((!onScreen || i >= end) && i > 0 && leaving.scope != null) {
         leaving.scope.dispose();
@@ -1109,7 +1109,7 @@ public final class Tab {
    */
   void hotSwapped() {
     for (int i = 0; i < frames.size(); i++) {
-      ComponentTag frame = frames.get(i);
+      ComponentTag<?> frame = frames.get(i);
       if (frame.scope != null && frame.scope.shapeChanged(frame.getClass())) {
         engine.log(System.Logger.Level.INFO, "j2act dev: " + frame.getClass().getName()
           + " has new fields; mounting it again, so its state starts over", null);
@@ -2697,12 +2697,12 @@ public final class Tab {
     final int common;
     final Scope parent;
     final List<String> frameIds;
-    final List<ComponentTag> instances;
+    final List<ComponentTag<?>> instances;
     final Scope root;
     final FrameRouteCell route;
     boolean dirty;
 
-    PreloadedRoute(String url, int common, Scope parent, List<String> frameIds, List<ComponentTag> instances,
+    PreloadedRoute(String url, int common, Scope parent, List<String> frameIds, List<ComponentTag<?>> instances,
       Scope root, FrameRouteCell route) {
       this.url = url;
       this.common = common;
@@ -2743,10 +2743,10 @@ public final class Tab {
     if (leftPageFor(common, next) != null) {
       return; // It is what the page still shows, so there is nothing to mount.
     }
-    List<ComponentTag> instances = new ArrayList<>();
+    List<ComponentTag<?>> instances = new ArrayList<>();
     List<String> ids = new ArrayList<>();
     for (int i = common; i < next.size(); i++) {
-      ComponentTag instance = next.get(i).factory.get();
+      ComponentTag<?> instance = next.get(i).factory.get();
       instance.routeFrame = true;
       instance.withKey(next.get(i).id);
       instances.add(instance);
@@ -2756,10 +2756,10 @@ public final class Tab {
       if (!(instances.get(i) instanceof Layout)) {
         return;
       }
-      ((Layout) instances.get(i)).content = instances.get(i + 1);
+      ((Layout<?>) instances.get(i)).content = instances.get(i + 1);
     }
     if (instances.get(instances.size() - 1) instanceof Layout) {
-      ((Layout) instances.get(instances.size() - 1)).content = null;
+      ((Layout<?>) instances.get(instances.size() - 1)).content = null;
     }
     Scope parent = frames.get(common - 1).scope;
     FrameRouteCell route = new FrameRouteCell(this, parent.routeCell(), new RouteInfo(resolution.url, resolution.match.params));
@@ -2884,7 +2884,7 @@ public final class Tab {
   }
 
   /** Built-in page for 404 without a fallback() route and for 403. */
-  static final class MessagePage extends LiveComponent {
+  static final class MessagePage extends LiveComponent<MessagePage> {
     private final String title;
 
     MessagePage(String title) {

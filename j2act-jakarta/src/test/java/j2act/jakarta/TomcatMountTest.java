@@ -49,7 +49,7 @@ import j2act.html.tags.HtmlTag;
 /** The Jakarta mount on a plain servlet container: no CDI, no managed executor, non-root context path. */
 class TomcatMountTest {
 
-  public static final class Counter extends ComponentTag {
+  public static final class Counter extends ComponentTag<Counter> {
 
   @Override protected View setup() {
     var count = createSignal(0);
@@ -57,7 +57,7 @@ class TomcatMountTest {
   }
   }
 
-  public static final class Home extends LiveComponent {
+  public static final class Home extends LiveComponent<Home> {
 
   @Override protected View setup() {
     return () -> html(head(title("Tomcat")), body(new Counter(), new Counter()));

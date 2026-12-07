@@ -7,7 +7,7 @@ import static j2act.Reactive.*;
 import static j2act.html.TagCreator.*;
 import static j2act.router.Routes.*;
 
-public class UserTablePage extends LiveComponent {
+public class UserTablePage extends LiveComponent<UserTablePage> {
   @Inject private Users users;
 
   @Override protected View setup() {

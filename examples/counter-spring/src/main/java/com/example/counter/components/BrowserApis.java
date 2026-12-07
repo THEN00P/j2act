@@ -14,7 +14,7 @@ import j2act.html.tags.DivTag;
  * a handler run after the patch, in order; the copy runs inside the click, so the
  * clipboard's user-activation rule holds.
  */
-public final class BrowserApis extends ComponentTag {
+public final class BrowserApis extends ComponentTag<BrowserApis> {
 
   public static BrowserApis browserApis() {
     return new BrowserApis();

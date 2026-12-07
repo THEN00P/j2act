@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 /** ADR 0032: what the server sends a tab is numbered, kept until acknowledged, and resent on reconnect. */
 class AcknowledgedTest {
 
-  static final class Counter extends LiveComponent {
+  static final class Counter extends LiveComponent<Counter> {
     static volatile CompletableFuture<String> called;
 
     @Override protected View setup() {
@@ -224,13 +224,13 @@ class AcknowledgedTest {
     }
   }
 
-  static final class SecretChild extends ComponentTag {
+  static final class SecretChild extends ComponentTag<SecretChild> {
     @Override protected View setup() {
       return () -> T.button("child secret").onClick(e -> SignedInPage.ran.incrementAndGet());
     }
   }
 
-  static final class SignedInPage extends LiveComponent {
+  static final class SignedInPage extends LiveComponent<SignedInPage> {
     static final java.util.concurrent.atomic.AtomicInteger ran = new java.util.concurrent.atomic.AtomicInteger();
 
     @Override protected View setup() {
@@ -309,7 +309,7 @@ class AcknowledgedTest {
     }
   }
 
-  static final class Large extends ComponentTag {
+  static final class Large extends ComponentTag<Large> {
     private final Signal<Integer> version;
     private final String name;
 
@@ -323,7 +323,7 @@ class AcknowledgedTest {
     }
   }
 
-  static final class ThreeLarge extends LiveComponent {
+  static final class ThreeLarge extends LiveComponent<ThreeLarge> {
     static volatile Signal<Integer> version;
 
     @Override protected View setup() {
@@ -359,7 +359,7 @@ class AcknowledgedTest {
     }
   }
 
-  static final class ShowsAButton extends LiveComponent {
+  static final class ShowsAButton extends LiveComponent<ShowsAButton> {
     static volatile Signal<Integer> version;
     static volatile Signal<Boolean> shown;
     static final java.util.concurrent.atomic.AtomicInteger clicks = new java.util.concurrent.atomic.AtomicInteger();
@@ -411,13 +411,13 @@ class AcknowledgedTest {
     }
   }
 
-  static final class Grandchild extends ComponentTag {
+  static final class Grandchild extends ComponentTag<Grandchild> {
     @Override protected View setup() {
       return () -> T.button("grandchild").onClick(e -> ShowsAButton.clicks.incrementAndGet());
     }
   }
 
-  static final class Child extends ComponentTag {
+  static final class Child extends ComponentTag<Child> {
     private final Signal<Boolean> shown;
     private final Signal<String> label;
 
@@ -431,7 +431,7 @@ class AcknowledgedTest {
     }
   }
 
-  static final class HasAGrandchild extends LiveComponent {
+  static final class HasAGrandchild extends LiveComponent<HasAGrandchild> {
     static volatile Signal<Integer> version;
     static volatile Signal<Boolean> shown;
     static volatile Signal<String> label;

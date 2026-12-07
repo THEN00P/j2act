@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 /** The first auth() of a tab can come from a load, on a thread that is not the lane. */
 class AuthInLoadTest {
 
-  static final class Greets extends LiveComponent {
+  static final class Greets extends LiveComponent<Greets> {
     @Override protected View setup() {
       var name = createMemo(() -> async(() -> auth().name()));
       return () -> T.page("t", T.span("hello " + name.get() + ";"));

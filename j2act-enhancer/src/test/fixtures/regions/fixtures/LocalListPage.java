@@ -9,7 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** A list kept by id over a store of the page's own, edited by a click, as the demo's stores page has one. */
-public final class LocalListPage extends LiveComponent {
+public final class LocalListPage extends LiveComponent<LocalListPage> {
   public static int rows;
 
   @Override protected View setup() {

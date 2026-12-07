@@ -13,7 +13,7 @@ import j2act.View;
  * A counter of this page over the socket, one every visitor shares, and a slow read inside loading(...) that streams
  * down the open response.
  */
-public class HomePage extends LiveComponent {
+public class HomePage extends LiveComponent<HomePage> {
 
   @Override protected View setup() {
     var count = createSignal(0);

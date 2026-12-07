@@ -20,7 +20,7 @@ import j2act.html.tags.DivTag;
  * messages live inside Quill's own container as a slot, updating as the text changes.
  * That is the case wire:ignore and phx-update="ignore" leave stale.
  */
-public final class NoteEditor extends ComponentTag {
+public final class NoteEditor extends ComponentTag<NoteEditor> {
 
   private Editor editor;
   private Signal<String> text;

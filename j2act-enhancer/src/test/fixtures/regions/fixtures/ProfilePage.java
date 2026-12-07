@@ -8,7 +8,7 @@ import j2act.LiveComponent;
 import j2act.View;
 
 /** A store of one bean, two regions each reading one of its fields. */
-public final class ProfilePage extends LiveComponent {
+public final class ProfilePage extends LiveComponent<ProfilePage> {
 
   public static int nameRuns;
 

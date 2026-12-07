@@ -40,7 +40,7 @@ class StoredTest {
 
   static final List<Todo> GIVEN = new ArrayList<>();
 
-  static final class Todos extends LiveComponent {
+  static final class Todos extends LiveComponent<Todos> {
     @Override protected View setup() {
       var todos = createStore(GIVEN);
       var later = action((String title) -> {
@@ -90,7 +90,7 @@ class StoredTest {
   static final java.util.concurrent.atomic.AtomicInteger FIRST_ROW_READS = new java.util.concurrent.atomic.AtomicInteger();
 
   /** A row that reads its own part of the projection, so it renders apart from the list. */
-  static final class RowLine extends ComponentTag {
+  static final class RowLine extends ComponentTag<RowLine> {
     private final Prop<Projection<Row>> rows = prop();
     private final Prop<Integer> index = prop();
 
@@ -110,7 +110,7 @@ class StoredTest {
     }
   }
 
-  static final class Loaded extends LiveComponent {
+  static final class Loaded extends LiveComponent<Loaded> {
     @Override protected View setup() {
       var rows = Reactive.createProjection(() -> Reactive.async(() -> {
         int n = LOADS.incrementAndGet();
@@ -143,7 +143,7 @@ class StoredTest {
 
   static final java.util.concurrent.CompletableFuture<Void>[] HELD = new java.util.concurrent.CompletableFuture[1];
 
-  static final class GuessedCollections extends LiveComponent {
+  static final class GuessedCollections extends LiveComponent<GuessedCollections> {
     @Override protected View setup() {
       // var infers what the overload returns: a List, a Map and a Set, which is what the store hands out.
       var tags = Reactive.createOptimisticStore(new ArrayList<String>());
@@ -185,7 +185,7 @@ class StoredTest {
   static final List<Row> SAVED = new java.util.concurrent.CopyOnWriteArrayList<>();
   static final java.util.concurrent.CompletableFuture<Void>[] GATE = new java.util.concurrent.CompletableFuture[1];
 
-  static final class Guessed extends LiveComponent {
+  static final class Guessed extends LiveComponent<Guessed> {
     @Override protected View setup() {
       var rows = Reactive.createOptimisticStore(() -> Reactive.async(() -> new ArrayList<>(SAVED)), Row::getId);
       var add = action((String label) -> {
@@ -268,7 +268,7 @@ class StoredTest {
     }
   }
 
-  static final class Derived extends LiveComponent {
+  static final class Derived extends LiveComponent<Derived> {
     @Override protected View setup() {
       var todos = createStore(new ArrayList<>(List.of(new Todo("a"), new Todo("b"))));
       var summary = createStore(d -> d.setOpen((int) todos.get().stream().filter(t -> !t.isDone()).count()),
@@ -337,7 +337,7 @@ class StoredTest {
   static final PriceCache CACHE = new PriceCache();
   static final java.util.List<Boolean> SAME_CACHE = new java.util.concurrent.CopyOnWriteArrayList<>();
 
-  static final class Baskets extends LiveComponent {
+  static final class Baskets extends LiveComponent<Baskets> {
     @Override protected View setup() {
       var basket = createStore(new Basket("one", CACHE));
       return () -> {

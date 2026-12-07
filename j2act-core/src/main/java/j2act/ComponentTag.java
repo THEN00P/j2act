@@ -9,7 +9,7 @@ import java.util.List;
  * factory call in a parent's view is only a description, whose Props the kept instance takes.
  *
  * <pre>{@code
- * public final class Counter extends ComponentTag {
+ * public final class Counter extends ComponentTag<Counter> {
  *   private final Prop<String> label = prop("");
  *
  *   public static Counter counter() { return new Counter(); }
@@ -22,8 +22,11 @@ import java.util.List;
  *   }
  * }
  * }</pre>
+ *
+ * <p>T is the component's own class, as {@code Tag<T>} has it for tags, so that withKey(...) returns it and the
+ * component's own with* builders can follow in any order.
  */
-public abstract class ComponentTag implements DomContent {
+public abstract class ComponentTag<T extends ComponentTag<T>> implements DomContent {
 
   /** The Props its field initializers created. */
   /** Shared empty until a primitive is made, as a region's are never. */
@@ -44,16 +47,22 @@ public abstract class ComponentTag implements DomContent {
   protected abstract View setup();
 
   /** On a re-render: takes the Props of this render's description, which is then dropped. */
-  final void adoptProps(ComponentTag description) {
+  final void adoptProps(ComponentTag<?> description) {
     for (int i = 0; i < primitives.size() && i < description.primitives.size(); i++) {
       ((Prop<?>) primitives.get(i)).adopt((Prop<?>) description.primitives.get(i));
     }
   }
 
   /** Slot identity among repeated siblings; never rendered (ADR 0019). */
-  public ComponentTag withKey(Object key) {
+  public final T withKey(Object key) {
     this.key = key;
-    return this;
+    return self();
+  }
+
+  /** This component as its own class, for a builder of a base class shared by several components. */
+  @SuppressWarnings("unchecked")
+  protected final T self() {
+    return (T) this;
   }
 
   /** A tracked input, written by a with* builder: the only field a parent's description hands over. */

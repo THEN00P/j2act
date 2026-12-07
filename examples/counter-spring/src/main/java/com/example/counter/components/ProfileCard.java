@@ -12,7 +12,7 @@ import j2act.html.tags.DivTag;
 import j2act.Prop;
 
 /** Remounted by an if on the page: its load lives as long as its slot, so showing it again loads again (ADR 0031). */
-public final class ProfileCard extends ComponentTag {
+public final class ProfileCard extends ComponentTag<ProfileCard> {
 
   @Inject private Directory directory;
 

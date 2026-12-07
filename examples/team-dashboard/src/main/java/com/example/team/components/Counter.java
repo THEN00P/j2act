@@ -16,7 +16,7 @@ import j2act.html.tags.DivTag;
  * State binds to the tree slot (ADR 0019): two siblings never share state
  * or morph targets.
  */
-public final class Counter extends ComponentTag {
+public final class Counter extends ComponentTag<Counter> {
 
   private final Prop<String> label = prop("Clicked");
 

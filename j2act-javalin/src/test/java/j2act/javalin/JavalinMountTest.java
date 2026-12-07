@@ -48,28 +48,28 @@ import j2act.View;
 /** The Javalin mount on a real Jetty: non-root context path, the app's own endpoints, static files and error pages. */
 class JavalinMountTest {
 
-  public static final class Counter extends ComponentTag {
+  public static final class Counter extends ComponentTag<Counter> {
     @Override protected View setup() {
       var count = createSignal(0);
       return () -> button("Count " + count.get()).onClick(e -> count.set(count.get() + 1));
     }
   }
 
-  public static final class Home extends LiveComponent {
+  public static final class Home extends LiveComponent<Home> {
     @Override protected View setup() {
       return () -> html(head(title("Javalin")), body(new Counter(), new Counter()));
     }
   }
 
   /** Shadowed by the app's own GET endpoint at the same path. */
-  public static final class Shadowed extends LiveComponent {
+  public static final class Shadowed extends LiveComponent<Shadowed> {
     @Override protected View setup() {
       return () -> html(head(title("Shadowed")), body(p("j2act's page")));
     }
   }
 
   /** Not there: notFound() renders the fallback page with a 404. */
-  public static final class Gone extends LiveComponent {
+  public static final class Gone extends LiveComponent<Gone> {
     @Override protected View setup() {
       return () -> {
         throw j2act.router.Routes.notFound();
@@ -77,7 +77,7 @@ class JavalinMountTest {
     }
   }
 
-  public static final class Missing extends LiveComponent {
+  public static final class Missing extends LiveComponent<Missing> {
     @Override protected View setup() {
       return () -> html(head(title("Missing")), body(h1("j2act's not-found page")));
     }
@@ -86,7 +86,7 @@ class JavalinMountTest {
   /** What streams in after the shell (ADR 0031). */
   static volatile CompletableFuture<String> reviews = new CompletableFuture<>();
 
-  public static final class Streamed extends LiveComponent {
+  public static final class Streamed extends LiveComponent<Streamed> {
     @Override protected View setup() {
       var loaded = createMemo(() -> reviews);
       return () -> html(
@@ -100,14 +100,14 @@ class JavalinMountTest {
   }
 
   /** Echoes how long an event's value was, to show long socket messages arrive whole. */
-  public static final class Echo extends ComponentTag {
+  public static final class Echo extends ComponentTag<Echo> {
     @Override protected View setup() {
       var length = createSignal(0);
       return () -> input().withId("echo").withValue("length " + length.get()).onChange(e -> length.set(e.value().length()));
     }
   }
 
-  public static final class EchoPage extends LiveComponent {
+  public static final class EchoPage extends LiveComponent<EchoPage> {
     @Override protected View setup() {
       return () -> html(head(title("Echo")), body(new Echo()));
     }
@@ -127,7 +127,7 @@ class JavalinMountTest {
     }
   }
 
-  public static final class TallyPage extends LiveComponent {
+  public static final class TallyPage extends LiveComponent<TallyPage> {
     @Override protected View setup() {
       Tally tally = useSharedStore(Tally.class);
       return () -> html(head(title("Tally")), body(button("Tally " + tally.count()).onClick(e -> tally.add())));

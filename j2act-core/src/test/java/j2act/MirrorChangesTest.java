@@ -56,7 +56,7 @@ class MirrorChangesTest {
     }
   }
 
-  static final class Page extends LiveComponent {
+  static final class Page extends LiveComponent<Page> {
     @Override protected View setup() {
       Room room = Reactive.useSharedStore(Room.class, "room");
       return () -> T.page("room", T.div(KeyedListTest.keyed(room.lines.get(), Line::getId,
@@ -67,7 +67,7 @@ class MirrorChangesTest {
 
   static final java.util.concurrent.atomic.AtomicInteger ROWS = new java.util.concurrent.atomic.AtomicInteger();
 
-  static final class CountingPage extends LiveComponent {
+  static final class CountingPage extends LiveComponent<CountingPage> {
     @Override protected View setup() {
       Room room = Reactive.useSharedStore(Room.class, "counted");
       return () -> T.page("room", T.div(KeyedListTest.keyed(room.lines.get(), Line::getId, line -> {
@@ -218,7 +218,7 @@ class MirrorChangesTest {
     }
   }
 
-  static final class SlowPage extends LiveComponent {
+  static final class SlowPage extends LiveComponent<SlowPage> {
     @Override protected View setup() {
       Slow slow = Reactive.useSharedStore(Slow.class, "slow");
       return () -> T.page("slow", Reactive.loading(() -> T.div(KeyedListTest.keyed(slow.lines.get(), Line::getId,

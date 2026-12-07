@@ -66,7 +66,7 @@ final class Heads {
   }
 
   /** The merged children: the route's frames from the outer layout in, then any other scope's. */
-  String merged(List<ComponentTag> frames) {
+  String merged(List<ComponentTag<?>> frames) {
     // The same heads in the same frames: the same merge, which every flush asks for.
     Scope[] now = new Scope[frames.size()];
     for (int i = 0; i < now.length; i++) {
@@ -81,10 +81,10 @@ final class Heads {
     return mergedHtml;
   }
 
-  private String merge(List<ComponentTag> frames) {
+  private String merge(List<ComponentTag<?>> frames) {
     Map<String, String> merged = new LinkedHashMap<>();
     Set<Scope> seen = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
-    for (ComponentTag frame : frames) {
+    for (ComponentTag<?> frame : frames) {
       if (frame.scope != null && byScope.containsKey(frame.scope)) {
         merged.putAll(byScope.get(frame.scope));
         seen.add(frame.scope);

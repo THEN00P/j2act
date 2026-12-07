@@ -20,7 +20,7 @@ import j2act.html.tags.HtmlTag;
  * pathParam("id"), so it refetches. Rename is a form submit whose field is
  * controlled: the render sets its value to the current name.
  */
-public class UserPage extends LiveComponent {
+public class UserPage extends LiveComponent<UserPage> {
 
   @Inject private Users users;
 

@@ -14,7 +14,7 @@ import j2act.html.tags.HtmlTag;
  * Shared layout: links are plain a() tags, and soft navigation keeps this layout (and
  * its State) mounted while the page inside changes (ADR 0011).
  */
-public class AppLayout extends Layout {
+public class AppLayout extends Layout<AppLayout> {
 
   private static final String CSS = ""
     + "body{font:15px/1.5 system-ui,sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem;color:#222}"

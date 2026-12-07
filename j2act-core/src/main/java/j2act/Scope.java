@@ -25,7 +25,7 @@ final class Scope {
    */
   String localPath;
   final String anchor;
-  ComponentTag instance;
+  ComponentTag<?> instance;
   /** The regions its view's last run made (ADR 0036). */
   List<CutTag> regionsMade = java.util.Collections.emptyList();
   /** What setup() returned, called on every render (ADR 0031). */
@@ -641,7 +641,7 @@ final class Scope {
   /** Runs the view, its reads subscribing this scope. */
   Tag<?> renderView() {
     Tag<?> root = view instanceof LayoutView
-      ? ((LayoutView) view).render(((Layout) instance).content)
+      ? ((LayoutView) view).render(((Layout<?>) instance).content)
       : view.render();
     if (root == null) {
       throw new IllegalStateException(instance.getClass().getName() + "'s view must return one root element");
@@ -650,7 +650,7 @@ final class Scope {
   }
 
   /** Attaches a component object to this slot and binds its field primitives by creation order. */
-  void bind(ComponentTag component) {
+  void bind(ComponentTag<?> component) {
     if (component instanceof CutTag) {
       // No setup and no primitives: a later description only brings what the view's new run made.
       CutTag cut = (CutTag) component;
@@ -735,7 +735,7 @@ final class Scope {
     }
   }
 
-  private void bindFields(ComponentTag component) {
+  private void bindFields(ComponentTag<?> component) {
     bindAll(component.primitives);
     if (view == null && settledCount < 0) {
       try {

@@ -13,7 +13,7 @@ class QueryStateTest {
 
   enum Sort { NAME, DATE }
 
-  static final class Search extends LiveComponent {
+  static final class Search extends LiveComponent<Search> {
 
   @Override protected View setup() {
     var q = createQueryState("q", "");

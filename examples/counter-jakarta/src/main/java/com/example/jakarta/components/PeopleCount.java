@@ -20,7 +20,7 @@ import j2act.html.tags.DivTag;
  * (ADR 0004). Shows the seam works, not a recommended layering. The export streams from
  * JPA on the servlet thread that serves the download (ADR 0012).
  */
-public final class PeopleCount extends ComponentTag {
+public final class PeopleCount extends ComponentTag<PeopleCount> {
 
   @PersistenceContext
   private EntityManager em;

@@ -31,20 +31,20 @@ class LeavingPageTest {
   static volatile CompletableFuture<String> awayGate;
   static volatile String awayTo;
 
-  static final class Shell extends Layout {
+  static final class Shell extends Layout<Shell> {
     @Override protected LayoutView setup() {
       return child -> T.page("t", T.span("shell;"), child);
     }
   }
 
-  static final class Middle extends Layout {
+  static final class Middle extends Layout<Middle> {
     @Override protected LayoutView setup() {
       return child -> T.page("t", T.span("middle;"), child);
     }
   }
 
   /** A page whose load depends on its URL, with something of its own to lose. */
-  static final class Item extends LiveComponent {
+  static final class Item extends LiveComponent<Item> {
     @Override protected View setup() {
       setups.incrementAndGet();
       var count = createSignal(0);
@@ -70,14 +70,14 @@ class LeavingPageTest {
   }
 
   /** What takes long, with no boundary around it, so the page before it stays up. */
-  static final class Slow extends LiveComponent {
+  static final class Slow extends LiveComponent<Slow> {
     @Override protected View setup() {
       var value = createMemo((AsyncSupplier<String>) () -> slow);
       return () -> T.page("t", T.span("slow " + value.get() + ";"));
     }
   }
 
-  static final class Quick extends LiveComponent {
+  static final class Quick extends LiveComponent<Quick> {
     @Override protected View setup() {
       return () -> T.page("t", T.span("quick;"));
     }
@@ -87,7 +87,7 @@ class LeavingPageTest {
   static volatile String busyWrote;
 
   /** A page with an action that runs until the test lets it end, writing a value of the page as it goes. */
-  static final class Busy extends LiveComponent {
+  static final class Busy extends LiveComponent<Busy> {
     @Override protected View setup() {
       var count = createSignal(0);
       var work = action(() -> {
@@ -100,7 +100,7 @@ class LeavingPageTest {
     }
   }
 
-  private static PageMatch.Frame frame(String id, java.util.function.Supplier<? extends ComponentTag> factory) {
+  private static PageMatch.Frame frame(String id, java.util.function.Supplier<? extends ComponentTag<?>> factory) {
     return new PageMatch.Frame(id, factory);
   }
 

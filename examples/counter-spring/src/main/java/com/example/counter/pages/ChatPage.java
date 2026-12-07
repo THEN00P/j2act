@@ -13,7 +13,7 @@ import j2act.View;
  * messages with their own buttons: the demo's "admin" may delete any message, everyone else only their own. The
  * delete has no check of its own: a button that is not on a page cannot be clicked.
  */
-public class ChatPage extends LiveComponent {
+public class ChatPage extends LiveComponent<ChatPage> {
 
   @Override protected View setup() {
     ChatRoom room = useSharedStore(ChatRoom.class, pathParam("room"));

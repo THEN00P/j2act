@@ -94,7 +94,7 @@ class ConsistencyTest {
     return Integer.toHexString((node + "|" + String.join(",", inputs)).hashCode());
   }
 
-  static final class Page extends LiveComponent {
+  static final class Page extends LiveComponent<Page> {
     private final Graph graph;
 
     Page(Graph graph) {

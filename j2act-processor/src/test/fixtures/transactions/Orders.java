@@ -178,7 +178,7 @@ public class Orders {
   }
 
   /** A component is never proxied, so its own transactional methods never start one either. */
-  public static class Checkout extends ComponentTag {
+  public static class Checkout extends ComponentTag<Checkout> {
     @Transactional
     void pay() {
     }

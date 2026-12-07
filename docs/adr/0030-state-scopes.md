@@ -47,7 +47,7 @@ public class Playback extends Store {
   public void play(Track next) { track.set(next); }
 }
 
-public final class SettingsPanel extends ComponentTag {
+public final class SettingsPanel extends ComponentTag<SettingsPanel> {
   @Inject private EditorContext editor;
   @Inject private Playback playback;
   ...

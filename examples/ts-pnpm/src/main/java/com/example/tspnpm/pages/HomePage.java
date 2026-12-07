@@ -10,7 +10,7 @@ import j2act.LiveComponent;
 import j2act.html.tags.HtmlTag;
 
 /** Two TypeScript client modules with npm packages, CSS imports and CSS modules. */
-public class HomePage extends LiveComponent {
+public class HomePage extends LiveComponent<HomePage> {
 
   @Override protected View setup() {
     return () -> html(

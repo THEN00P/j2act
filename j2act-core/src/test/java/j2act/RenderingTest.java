@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 
 class RenderingTest {
 
-  static final class Plain extends LiveComponent {
+  static final class Plain extends LiveComponent<Plain> {
 
   @Override protected View setup() {
     return () -> T.page("A & B",
@@ -34,7 +34,7 @@ class RenderingTest {
     }
   }
 
-  static final class Fields extends LiveComponent {
+  static final class Fields extends LiveComponent<Fields> {
 
   @Override protected View setup() {
     return () -> T.page("t", T.div(

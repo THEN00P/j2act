@@ -28,7 +28,7 @@ class UploadTest {
   static volatile Path target;
   static volatile String naming = "ok";
 
-  static final class Avatar extends LiveComponent {
+  static final class Avatar extends LiveComponent<Avatar> {
 
   @Override protected View setup() {
     var up = createUpload()
@@ -44,7 +44,7 @@ class UploadTest {
   }
   }
 
-  static final class Scratch extends LiveComponent {
+  static final class Scratch extends LiveComponent<Scratch> {
 
   @Override protected View setup() {
     var up = createUpload();

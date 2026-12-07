@@ -14,7 +14,7 @@ import j2act.View;
  * load, so a click a moment later lands on the finished report. onSettled records when
  * the page was really opened, which a preload never does.
  */
-public class ReportPage extends LiveComponent {
+public class ReportPage extends LiveComponent<ReportPage> {
 
   @Override protected View setup() {
     var openedAt = createSignal("not yet");

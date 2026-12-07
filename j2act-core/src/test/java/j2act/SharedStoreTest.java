@@ -54,7 +54,7 @@ class SharedStoreTest {
   }
 
   /** A room page: the room is the query's "room", and a toggle takes the room off the page. */
-  static final class RoomPage extends LiveComponent {
+  static final class RoomPage extends LiveComponent<RoomPage> {
     @Override protected View setup() {
       var shown = createSignal(true);
       return () -> T.page("r", T.div(
@@ -68,7 +68,7 @@ class SharedStoreTest {
     }
   }
 
-  static final class RoomView extends LiveComponent {
+  static final class RoomView extends LiveComponent<RoomView> {
     @Override protected View setup() {
       Room room = useSharedStore(Room.class, Reactive.queryParam("room"));
       return () -> T.span(room.name + ":" + String.join(",", room.messages.get()) + ";visits:" + room.visits.get()
@@ -96,7 +96,7 @@ class SharedStoreTest {
     final Signal<String> who = createSignal(Who.name());
   }
 
-  static final class GreetingPage extends LiveComponent {
+  static final class GreetingPage extends LiveComponent<GreetingPage> {
     @Override protected View setup() {
       Greeting greeting = useSharedStore(Greeting.class, "g");
       return () -> T.page("g", T.div(T.span("who:" + greeting.who.get() + ";")));
@@ -138,7 +138,7 @@ class SharedStoreTest {
     final Stored<List<Note>> notes = Reactive.createStore(new ArrayList<>());
   }
 
-  static final class CounterPage extends LiveComponent {
+  static final class CounterPage extends LiveComponent<CounterPage> {
     @Override protected View setup() {
       Counter counter = useSharedStore(Counter.class, "c");
       return () -> T.page("c", T.div(T.span("count:" + counter.count.get() + ";notes:" + counter.notes.get().size() + ";"),
@@ -208,7 +208,7 @@ class SharedStoreTest {
     final Signal<Opaque> value = createSignal(new Opaque());
   }
 
-  static final class HolderPage extends LiveComponent {
+  static final class HolderPage extends LiveComponent<HolderPage> {
     @Override protected View setup() {
       Holder holder = useSharedStore(Holder.class, "h");
       return () -> T.page("w", T.div(Reactive.errored(() -> T.span("text:" + holder.value.get().text))
@@ -322,7 +322,7 @@ class SharedStoreTest {
   static java.util.concurrent.CompletableFuture<String> saveResult = new java.util.concurrent.CompletableFuture<>();
 
   /** A room's visits, with an action that sets them once let through. */
-  static final class SavingView extends LiveComponent {
+  static final class SavingView extends LiveComponent<SavingView> {
     @Override protected View setup() {
       Room room = useSharedStore(Room.class, "f");
       var save = Reactive.action(() -> {
@@ -336,7 +336,7 @@ class SharedStoreTest {
     }
   }
 
-  static final class SavingPage extends LiveComponent {
+  static final class SavingPage extends LiveComponent<SavingPage> {
     @Override protected View setup() {
       var shown = createSignal(true);
       return () -> T.page("s", T.div(shown.get() ? new SavingView() : T.span("away;"),
@@ -393,7 +393,7 @@ class SharedStoreTest {
   static volatile Room handle;
 
   /** Reads a room it got from elsewhere, holding nothing. */
-  static final class HandlePage extends LiveComponent {
+  static final class HandlePage extends LiveComponent<HandlePage> {
     @Override protected View setup() {
       return () -> T.page("hp", T.span("msgs:" + String.join(",", handle.messages.get()) + ";"));
     }

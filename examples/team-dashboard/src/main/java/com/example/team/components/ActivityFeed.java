@@ -21,7 +21,7 @@ import j2act.html.tags.UlTag;
  * read-modify-write runs on this tab's lane, so no heartbeat is lost.
  * The unsubscribe cleanup runs on unmount, navigation away and eviction.
  */
-public final class ActivityFeed extends ComponentTag {
+public final class ActivityFeed extends ComponentTag<ActivityFeed> {
 
   @Inject private ActivityBus bus;
 

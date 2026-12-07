@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test;
 /** A memo's readers re-render only when its value changes (ADR 0031). */
 class DataPrimitivesTest {
 
-  static final class Threshold extends LiveComponent {
+  static final class Threshold extends LiveComponent<Threshold> {
 
   @Override protected View setup() {
     var n = createSignal(0);

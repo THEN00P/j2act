@@ -19,7 +19,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /** The store and loading-value overloads (ADR 0035) resolve the same under javac and ECJ. */
-public class StoreOverloads extends ComponentTag {
+public class StoreOverloads extends ComponentTag<StoreOverloads> {
 
   @Override protected View setup() {
     CompletableFuture<String> load = new CompletableFuture<>();

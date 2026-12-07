@@ -18,7 +18,7 @@ import j2act.internal.json.Json;
 /** Socket abuse limits: token buckets per tab chosen from identity, queue and frame bounds (ADR 0013). */
 class RateLimitTest {
 
-  static final class Clicks extends LiveComponent {
+  static final class Clicks extends LiveComponent<Clicks> {
 
   @Override protected View setup() {
     var n = createSignal(0);

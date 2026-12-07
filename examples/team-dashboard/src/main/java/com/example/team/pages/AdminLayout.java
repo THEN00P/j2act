@@ -14,7 +14,7 @@ import j2act.html.tags.HtmlTag;
  * are plain a() tags; the client turns same-origin route hrefs into soft
  * navigations that keep this layout mounted and morph only the content.
  */
-public class AdminLayout extends Layout {
+public class AdminLayout extends Layout<AdminLayout> {
 
   @Override protected LayoutView setup() {
     return content -> html(

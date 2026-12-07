@@ -8,7 +8,7 @@ import j2act.LiveComponent;
 import j2act.View;
 
 /** The chat demo's page: a row per line, with a delete button on the reader's own lines. */
-public final class RoomPage extends LiveComponent {
+public final class RoomPage extends LiveComponent<RoomPage> {
   public static int views;
   public static int rows;
 

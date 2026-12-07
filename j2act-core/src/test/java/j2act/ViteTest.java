@@ -30,7 +30,7 @@ class ViteTest {
     Mount<CustomTag> mount(String title);
   }
 
-  static final class Page extends LiveComponent {
+  static final class Page extends LiveComponent<Page> {
 
   @Override protected View setup() {
     var chart = createClient(Chart.class);

@@ -16,7 +16,7 @@ import j2act.Signal;
  * which runs on this tab's lane. The effect's cleanup unsubscribes on unmount
  * and on tab eviction.
  */
-public final class ClockFeed extends ComponentTag {
+public final class ClockFeed extends ComponentTag<ClockFeed> {
 
   @Inject private TickBus bus;
 

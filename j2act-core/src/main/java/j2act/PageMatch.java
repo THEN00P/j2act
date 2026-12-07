@@ -16,9 +16,9 @@ public final class PageMatch {
   /** One mount level. The id is the route node's identity: same id, same instance on navigation. */
   public static final class Frame {
     final String id;
-    final Supplier<? extends ComponentTag> factory;
+    final Supplier<? extends ComponentTag<?>> factory;
 
-    public Frame(String id, Supplier<? extends ComponentTag> factory) {
+    public Frame(String id, Supplier<? extends ComponentTag<?>> factory) {
       this.id = id;
       this.factory = factory;
     }
@@ -39,7 +39,7 @@ public final class PageMatch {
   }
 
   /** A single page with no layouts or guards. */
-  public PageMatch(Supplier<? extends LiveComponent> page, Map<String, String> params) {
+  public PageMatch(Supplier<? extends LiveComponent<?>> page, Map<String, String> params) {
     this(Collections.singletonList(new Frame("page", page)), params, Collections.emptyList(), null, 200);
   }
 

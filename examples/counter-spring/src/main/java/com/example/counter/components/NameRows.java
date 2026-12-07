@@ -16,7 +16,7 @@ import j2act.Prop;
 import j2act.Signal;
 
 /** Stateful rows keyed on the row itself (ADR 0019): the open row stays open through a reorder. */
-public final class NameRows extends ComponentTag {
+public final class NameRows extends ComponentTag<NameRows> {
 
   public static NameRows nameRows() {
     return new NameRows();
@@ -39,7 +39,7 @@ public final class NameRows extends ComponentTag {
     );
   }
 
-  public static final class Row extends ComponentTag {
+  public static final class Row extends ComponentTag<Row> {
 
     private final Prop<String> name = prop();
 

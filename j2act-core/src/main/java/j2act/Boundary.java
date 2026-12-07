@@ -10,7 +10,7 @@ import java.util.function.Supplier;
  * children render inside it; a read that stops them makes it show its fallback instead, keeping
  * what is mounted below, and it renders them again when the value lands.
  */
-public abstract class Boundary<B extends Boundary<B>> extends ComponentTag {
+public abstract class Boundary<B extends Boundary<B>> extends ComponentTag<B> {
 
   private final List<DomContent> children;
   private final Supplier<? extends DomContent> deferred;

@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 /** ADR 0035: a retained store goes into its tab's snapshot as JSON and comes back as what it held. */
 class RetainedStoreTest {
 
-  static final class Tags extends LiveComponent {
+  static final class Tags extends LiveComponent<Tags> {
     @Override protected View setup() {
       var tags = createRetainedStore(new ArrayList<String>(), String.class);
       return () -> T.page("t", T.div(
@@ -20,7 +20,7 @@ class RetainedStoreTest {
     }
   }
 
-  static final class Picked extends LiveComponent {
+  static final class Picked extends LiveComponent<Picked> {
     @Override protected View setup() {
       var picked = createRetainedStore(new java.util.TreeSet<String>(), String.class);
       return () -> T.page("t", T.div(

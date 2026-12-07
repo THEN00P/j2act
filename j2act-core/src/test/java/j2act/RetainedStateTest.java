@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 /** ADR 0026: snapshots on eviction, restore on remount, keys by slot and field name. */
 class RetainedStateTest {
 
-  static final class Form extends LiveComponent {
+  static final class Form extends LiveComponent<Form> {
 
   @Override protected View setup() {
     var name = createRetained("name", "");
@@ -66,14 +66,14 @@ class RetainedStateTest {
     }
   }
 
-  static Harness harness(Supplier<? extends LiveComponent> page, CountingStorage storage, Consumer<J2Act.Builder> config) {
+  static Harness harness(Supplier<? extends LiveComponent<?>> page, CountingStorage storage, Consumer<J2Act.Builder> config) {
     return new Harness(page, b -> {
       b.withReconnectGrace(Duration.ofMillis(100)).withRetainedStateStorage(storage);
       config.accept(b);
     });
   }
 
-  static Harness harness(Supplier<? extends LiveComponent> page, CountingStorage storage) {
+  static Harness harness(Supplier<? extends LiveComponent<?>> page, CountingStorage storage) {
     return harness(page, storage, b -> { });
   }
 
@@ -221,7 +221,7 @@ class RetainedStateTest {
     }
   }
 
-  static final class Plain extends LiveComponent {
+  static final class Plain extends LiveComponent<Plain> {
 
   @Override protected View setup() {
     var text = createSignal("");
@@ -257,7 +257,7 @@ class RetainedStateTest {
     }
   }
 
-  static final class NullableForm extends LiveComponent {
+  static final class NullableForm extends LiveComponent<NullableForm> {
 
   @Override protected View setup() {
     Signal<String> note = createRetained("note", null);
@@ -267,7 +267,7 @@ class RetainedStateTest {
 
   static List<String> rowIds = Arrays.asList("a", "b", "c");
 
-  static final class Row extends ComponentTag {
+  static final class Row extends ComponentTag<Row> {
     private String id;
 
     Row withId(String id) {
@@ -281,7 +281,7 @@ class RetainedStateTest {
   }
   }
 
-  static final class Rows extends LiveComponent {
+  static final class Rows extends LiveComponent<Rows> {
 
   @Override protected View setup() {
     return () -> T.page("rows", T.div(T.each(rowIds, id -> new Row().withId(id).withKey(id))));
@@ -314,7 +314,7 @@ class RetainedStateTest {
     }
   }
 
-  static final class Price extends LiveComponent {
+  static final class Price extends LiveComponent<Price> {
 
   @Override protected View setup() {
     var price = createRetained("price", new Money(0));

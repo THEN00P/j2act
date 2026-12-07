@@ -11,7 +11,7 @@ import j2act.ComponentTag;
 import j2act.Signal;
 import j2act.View;
 
-public class Retained extends ComponentTag {
+public class Retained extends ComponentTag<Retained> {
 
   @Override protected View setup() {
     var name = createRetained("");

@@ -18,7 +18,7 @@ import j2act.html.tags.DivTag;
  * Keyless query over JPA (ADR 0020). The loader runs on the container's managed
  * executor, so the injected repository's @PersistenceContext works there.
  */
-public final class SearchBox extends ComponentTag {
+public final class SearchBox extends ComponentTag<SearchBox> {
 
   @Inject private People people;
 

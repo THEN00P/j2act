@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 /** Plain scripts use the page's tags and browser ordering, without generated import maps (ADR 0022). */
 class BrowserAssetsTest {
 
-  static final class Page extends LiveComponent {
+  static final class Page extends LiveComponent<Page> {
 
   @Override protected View setup() {
     var clicks = createSignal(0);

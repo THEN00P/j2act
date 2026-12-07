@@ -21,7 +21,7 @@ public final class Saved implements java.io.Serializable {
     this.note = note;
   }
 
-  public static final class Page extends LiveComponent implements java.io.Serializable {
+  public static final class Page extends LiveComponent<Page> implements java.io.Serializable {
     @Override protected View setup() {
       var n = createSignal(0);
       return () -> html(head(title("saved")), body(button("more").onClick(e -> n.set(n.get() + 1)), span("n" + n.get())));

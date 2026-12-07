@@ -139,7 +139,7 @@ class RetainedPauseTest {
     }
   }
 
-  static final class Exporting extends LiveComponent {
+  static final class Exporting extends LiveComponent<Exporting> {
 
   @Override protected View setup() {
     var note = createRetained("note", "");
@@ -195,7 +195,7 @@ class RetainedPauseTest {
   }
 
   /** Keeps what is typed in plain State and copies it into the retained field when a snapshot is taken. */
-  static final class Asking extends LiveComponent {
+  static final class Asking extends LiveComponent<Asking> {
     static volatile Integer asked;
 
   @Override protected View setup() {
@@ -224,7 +224,7 @@ class RetainedPauseTest {
     }
   }
 
-  static final class TabPausing extends LiveComponent {
+  static final class TabPausing extends LiveComponent<TabPausing> {
     static volatile Boolean asked;
     static volatile TabPausing mounted;
 

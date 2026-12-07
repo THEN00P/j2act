@@ -29,7 +29,7 @@ class AsyncMemoTest {
     return FUTURES.computeIfAbsent(key, k -> new CompletableFuture<>());
   }
 
-  static final class Details extends ComponentTag {
+  static final class Details extends ComponentTag<Details> {
     private final Prop<Memo<String>> value = prop();
 
     Details withValue(Memo<String> v) {
@@ -42,7 +42,7 @@ class AsyncMemoTest {
     }
   }
 
-  static final class TwoBoundaries extends LiveComponent {
+  static final class TwoBoundaries extends LiveComponent<TwoBoundaries> {
     @Override protected View setup() {
       var product = createMemo(() -> future("product"));
       var reviews = createMemo(() -> future("reviews"));
@@ -72,7 +72,7 @@ class AsyncMemoTest {
     }
   }
 
-  static final class ReadsOutsideABoundary extends LiveComponent {
+  static final class ReadsOutsideABoundary extends LiveComponent<ReadsOutsideABoundary> {
     @Override protected View setup() {
       var title = createMemo(() -> async(() -> "ada"));
       return () -> T.page(title.get(), T.span("body:" + title.get()));
@@ -90,7 +90,7 @@ class AsyncMemoTest {
 
   static final AtomicInteger LOADS = new AtomicInteger();
 
-  static final class Reloads extends LiveComponent {
+  static final class Reloads extends LiveComponent<Reloads> {
     @Override protected View setup() {
       var who = createSignal("ada");
       var greeting = createMemo(() -> {
@@ -128,7 +128,7 @@ class AsyncMemoTest {
     }
   }
 
-  static final class Fails extends LiveComponent {
+  static final class Fails extends LiveComponent<Fails> {
     @Override protected View setup() {
       var attempt = new AtomicInteger();
       var value = createMemo(() -> async(() -> {
@@ -159,7 +159,7 @@ class AsyncMemoTest {
     }
   }
 
-  static final class Stale extends LiveComponent {
+  static final class Stale extends LiveComponent<Stale> {
     @Override protected View setup() {
       var attempt = new AtomicInteger();
       var feed = createMemo(() -> async(() -> {
@@ -188,7 +188,7 @@ class AsyncMemoTest {
     }
   }
 
-  static final class CopiesALoad extends ComponentTag {
+  static final class CopiesALoad extends ComponentTag<CopiesALoad> {
     @Override protected View setup() {
       var value = createMemo(() -> future("copied"));
       var copy = createSignal(() -> value.get());
@@ -196,7 +196,7 @@ class AsyncMemoTest {
     }
   }
 
-  static final class CopyInABoundary extends LiveComponent {
+  static final class CopyInABoundary extends LiveComponent<CopyInABoundary> {
     @Override protected View setup() {
       return () -> T.page("t", T.div(Reactive.loading(new CopiesALoad()).withFallback(T.span("waiting"))));
     }
@@ -217,7 +217,7 @@ class AsyncMemoTest {
     }
   }
 
-  static final class CopyAtTheRoot extends LiveComponent {
+  static final class CopyAtTheRoot extends LiveComponent<CopyAtTheRoot> {
     @Override protected View setup() {
       var value = createMemo(() -> async(() -> "ready"));
       var copy = createSignal(() -> value.get());
@@ -234,7 +234,7 @@ class AsyncMemoTest {
 
   static final List<String> SEEN = new java.util.concurrent.CopyOnWriteArrayList<>();
 
-  static final class EffectWaits extends LiveComponent {
+  static final class EffectWaits extends LiveComponent<EffectWaits> {
     @Override protected View setup() {
       var value = createMemo(() -> future("effect"));
       createEffect(value::get, v -> {

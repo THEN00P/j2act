@@ -20,7 +20,7 @@ import j2act.html.tags.HtmlTag;
  * the submit carries it as a field (ADR 0013). The Save button swaps to a
  * spinner client-side until the handler's morph lands.
  */
-public class SettingsPage extends LiveComponent {
+public class SettingsPage extends LiveComponent<SettingsPage> {
 
   @Inject private Users users;
   @Inject private CurrentUser currentUser;

@@ -38,7 +38,7 @@ class ConcurrencyTest {
     }
   }
 
-  static final class Feed extends LiveComponent {
+  static final class Feed extends LiveComponent<Feed> {
     private final Bus bus;
 
     Feed(Bus bus) {
@@ -99,7 +99,7 @@ class ConcurrencyTest {
     }
   }
 
-  static final class Holder extends LiveComponent {
+  static final class Holder extends LiveComponent<Holder> {
     static final AtomicReference<Signal<Integer>> handle = new AtomicReference<>();
 
   @Override protected View setup() {

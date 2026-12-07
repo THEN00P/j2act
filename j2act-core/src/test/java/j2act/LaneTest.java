@@ -36,7 +36,7 @@ class LaneTest {
   }
 
   /** A load that derives from a guess: its result arrives when the test says. */
-  static final class Blocked extends LiveComponent {
+  static final class Blocked extends LiveComponent<Blocked> {
     static final Map<String, CompletableFuture<String>> LOADS = new ConcurrentHashMap<>();
     static volatile CompletableFuture<Void> gate;
     static volatile CompletableFuture<String> result;
@@ -99,7 +99,7 @@ class LaneTest {
     }
   }
 
-  static final class BreaksOut extends LiveComponent {
+  static final class BreaksOut extends LiveComponent<BreaksOut> {
     static final Map<String, CompletableFuture<String>> PROFILES = new ConcurrentHashMap<>();
 
     @Override protected View setup() {
@@ -136,7 +136,7 @@ class LaneTest {
     }
   }
 
-  static final class Linked extends LiveComponent {
+  static final class Linked extends LiveComponent<Linked> {
     static volatile CompletableFuture<Void> failing;
     static volatile CompletableFuture<Void> passing;
 
@@ -184,7 +184,7 @@ class LaneTest {
     }
   }
 
-  static final class Chain extends LiveComponent {
+  static final class Chain extends LiveComponent<Chain> {
     static final Map<String, CompletableFuture<String>> LOADS = new ConcurrentHashMap<>();
     static volatile String next;
 
@@ -221,7 +221,7 @@ class LaneTest {
     }
   }
 
-  static final class CopiesAFailingLoad extends LiveComponent {
+  static final class CopiesAFailingLoad extends LiveComponent<CopiesAFailingLoad> {
     static final AtomicReference<CompletableFuture<String>> NEXT = new AtomicReference<>();
     static volatile CompletableFuture<String> result;
 
@@ -259,7 +259,7 @@ class LaneTest {
     }
   }
 
-  static final class Increments extends LiveComponent {
+  static final class Increments extends LiveComponent<Increments> {
     static volatile int server;
     static volatile CompletableFuture<Integer> landing;
     static volatile CompletableFuture<Integer> result;
@@ -301,7 +301,7 @@ class LaneTest {
     }
   }
 
-  static final class EditsACopy extends LiveComponent {
+  static final class EditsACopy extends LiveComponent<EditsACopy> {
     static volatile CompletableFuture<String> landing = CompletableFuture.completedFuture("v1");
     static volatile CompletableFuture<String> result;
 
@@ -344,7 +344,7 @@ class LaneTest {
     }
   }
 
-  static final class Awaits extends LiveComponent {
+  static final class Awaits extends LiveComponent<Awaits> {
     static volatile CompletableFuture<String> landing = CompletableFuture.completedFuture("old");
     static volatile CompletableFuture<String> result;
 
@@ -396,7 +396,7 @@ class LaneTest {
     }
   }
 
-  static final class LateMemo extends LiveComponent {
+  static final class LateMemo extends LiveComponent<LateMemo> {
     static volatile CompletableFuture<Void> gate;
 
     @Override protected View setup() {
@@ -435,7 +435,7 @@ class LaneTest {
     }
   }
 
-  static final class RefreshOutside extends LiveComponent {
+  static final class RefreshOutside extends LiveComponent<RefreshOutside> {
     static final Map<String, CompletableFuture<String>> LOADS = new ConcurrentHashMap<>();
     static volatile String next;
     static volatile CompletableFuture<String> refreshed;
@@ -471,7 +471,7 @@ class LaneTest {
     }
   }
 
-  static final class Confirms extends LiveComponent {
+  static final class Confirms extends LiveComponent<Confirms> {
     static volatile CompletableFuture<String> confirmed;
     static volatile CompletableFuture<String> resolved;
     static final CompletableFuture<String> LOAD = new CompletableFuture<>();
@@ -515,7 +515,7 @@ class LaneTest {
     }
   }
 
-  static final class GuessIsNotTruth extends LiveComponent {
+  static final class GuessIsNotTruth extends LiveComponent<GuessIsNotTruth> {
     static volatile CompletableFuture<String> confirmed;
     static final CompletableFuture<Void> GATE = new CompletableFuture<>();
 
@@ -549,7 +549,7 @@ class LaneTest {
     }
   }
 
-  static final class Diamond extends LiveComponent {
+  static final class Diamond extends LiveComponent<Diamond> {
     static final java.util.List<String> SEEN = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     @Override protected View setup() {
@@ -581,7 +581,7 @@ class LaneTest {
     }
   }
 
-  static final class Coalesces extends LiveComponent {
+  static final class Coalesces extends LiveComponent<Coalesces> {
     static final java.util.concurrent.atomic.AtomicInteger LOADS = new java.util.concurrent.atomic.AtomicInteger();
 
     @Override protected View setup() {
@@ -611,7 +611,7 @@ class LaneTest {
     }
   }
 
-  static final class SameValue extends LiveComponent {
+  static final class SameValue extends LiveComponent<SameValue> {
     static final CompletableFuture<String> LANDING = new CompletableFuture<>();
     static final java.util.concurrent.atomic.AtomicBoolean FIRST = new java.util.concurrent.atomic.AtomicBoolean(true);
 
@@ -643,7 +643,7 @@ class LaneTest {
     }
   }
 
-  static final class StaleHolds extends LiveComponent {
+  static final class StaleHolds extends LiveComponent<StaleHolds> {
     static final Map<String, CompletableFuture<String>> LOADS = new ConcurrentHashMap<>();
     static volatile String attempt;
 
@@ -685,7 +685,7 @@ class LaneTest {
     }
   }
 
-  static final class ThrowsOnRefresh extends LiveComponent {
+  static final class ThrowsOnRefresh extends LiveComponent<ThrowsOnRefresh> {
     static volatile boolean fail;
     static volatile CompletableFuture<String> refreshed;
 
@@ -719,7 +719,7 @@ class LaneTest {
     }
   }
 
-  static final class RefreshesUnread extends LiveComponent {
+  static final class RefreshesUnread extends LiveComponent<RefreshesUnread> {
     static volatile CompletableFuture<String> landing = CompletableFuture.completedFuture("old");
     static volatile CompletableFuture<String> result;
 
@@ -758,7 +758,7 @@ class LaneTest {
     }
   }
 
-  static final class UntracksOffTheLane extends LiveComponent {
+  static final class UntracksOffTheLane extends LiveComponent<UntracksOffTheLane> {
     static final java.util.concurrent.atomic.AtomicInteger LOADS = new java.util.concurrent.atomic.AtomicInteger();
 
     @Override protected View setup() {

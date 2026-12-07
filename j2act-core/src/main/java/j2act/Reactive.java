@@ -917,7 +917,7 @@ public final class Reactive {
   private static final ThreadLocal<Boolean> STATIC = new ThreadLocal<>();
 
   /** A component's view with no tab behind it, rendered once to static HTML. */
-  static Tag<?> staticView(ComponentTag component) {
+  static Tag<?> staticView(ComponentTag<?> component) {
     Boolean previous = STATIC.get();
     STATIC.set(Boolean.TRUE);
     try {

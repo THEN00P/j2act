@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test;
 /** What the port brings that the old core did not have: on, createDeferred, createFrom, reveal, hidden tabs. */
 class NewPrimitivesTest {
 
-  static final class OnPage extends LiveComponent {
+  static final class OnPage extends LiveComponent<OnPage> {
     static volatile CompletableFuture<String> next = CompletableFuture.completedFuture("page 1");
 
     @Override protected View setup() {
@@ -54,7 +54,7 @@ class NewPrimitivesTest {
     }
   }
 
-  static final class DeferredPage extends LiveComponent {
+  static final class DeferredPage extends LiveComponent<DeferredPage> {
     static volatile CompletableFuture<String> next = CompletableFuture.completedFuture("old");
 
     @Override protected View setup() {
@@ -87,7 +87,7 @@ class NewPrimitivesTest {
     }
   }
 
-  static final class FromPage extends LiveComponent {
+  static final class FromPage extends LiveComponent<FromPage> {
     static volatile Consumer<String> emit;
     static volatile int stopped;
 
@@ -118,7 +118,7 @@ class NewPrimitivesTest {
     }
   }
 
-  static final class RevealPage extends LiveComponent {
+  static final class RevealPage extends LiveComponent<RevealPage> {
     static volatile CompletableFuture<String> first;
     static volatile CompletableFuture<String> second;
 
@@ -133,7 +133,7 @@ class NewPrimitivesTest {
     }
   }
 
-  static final class ChangingReveal extends LiveComponent {
+  static final class ChangingReveal extends LiveComponent<ChangingReveal> {
     static volatile CompletableFuture<String> first;
     static volatile CompletableFuture<String> second;
     static volatile j2act.Signal<String> order;
@@ -213,7 +213,7 @@ class NewPrimitivesTest {
     }
   }
 
-  static final class HiddenPage extends LiveComponent {
+  static final class HiddenPage extends LiveComponent<HiddenPage> {
     static volatile CompletableFuture<String> next = CompletableFuture.completedFuture("old");
 
     @Override protected View setup() {

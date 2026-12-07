@@ -20,21 +20,21 @@ import j2act.internal.json.Json;
  */
 class RetainedRoutingTest {
 
-  public static final class Shell extends Layout {
+  public static final class Shell extends Layout<Shell> {
 
   @Override protected LayoutView setup() {
     return content -> html(head(title("app")), body(nav(a("Form").withHref("/form").withPreload(Preload.INTENT)), content));
   }
   }
 
-  public static final class Home extends LiveComponent {
+  public static final class Home extends LiveComponent<Home> {
 
   @Override protected View setup() {
     return () -> html(head(title("Home")), body(h1("Home")));
   }
   }
 
-  public static final class FormPage extends LiveComponent {
+  public static final class FormPage extends LiveComponent<FormPage> {
 
   @Override protected View setup() {
     var name = createRetained("");

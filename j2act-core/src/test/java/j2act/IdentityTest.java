@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 /** ADR 0019: held objects, tree slots with null holding its index, row keys. */
 class IdentityTest {
 
-  static final class Counter extends ComponentTag {
+  static final class Counter extends ComponentTag<Counter> {
     private final Prop<String> label = prop("C");
 
     Counter withLabel(String l) {
@@ -35,7 +35,7 @@ class IdentityTest {
     return new Counter();
   }
 
-  static final class TwoCounters extends LiveComponent {
+  static final class TwoCounters extends LiveComponent<TwoCounters> {
 
   @Override protected View setup() {
     return () -> T.page("t", T.div(counter().withLabel("A"), counter().withLabel("B")));
@@ -62,7 +62,7 @@ class IdentityTest {
     }
   }
 
-  static final class Toggle extends LiveComponent {
+  static final class Toggle extends LiveComponent<Toggle> {
 
   @Override protected View setup() {
     var show = createSignal(false);
@@ -93,7 +93,7 @@ class IdentityTest {
     }
   }
 
-  static final class Row extends ComponentTag {
+  static final class Row extends ComponentTag<Row> {
     private final Prop<String> name = prop();
 
     Row withName(String n) {
@@ -108,7 +108,7 @@ class IdentityTest {
   }
   }
 
-  static final class Rows extends LiveComponent {
+  static final class Rows extends LiveComponent<Rows> {
     private final boolean keyed;
 
     Rows(boolean keyed) {
@@ -154,7 +154,7 @@ class IdentityTest {
     }
   }
 
-  static final class Held extends LiveComponent {
+  static final class Held extends LiveComponent<Held> {
     private final Counter kept = counter().withLabel("H");
 
   @Override protected View setup() {
@@ -179,7 +179,7 @@ class IdentityTest {
     }
   }
 
-  static final class HeldTwice extends LiveComponent {
+  static final class HeldTwice extends LiveComponent<HeldTwice> {
     private final Counter kept = counter();
 
   @Override protected View setup() {

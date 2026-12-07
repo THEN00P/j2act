@@ -61,7 +61,7 @@ class LoadingValueTest {
   static CompletableFuture<String> name;
   static CompletableFuture<List<Row>> rows;
 
-  static final class Page extends LiveComponent {
+  static final class Page extends LiveComponent<Page> {
     @Override protected View setup() {
       Memo<String> user = createMemo(() -> name, "placeholder");
       Memo<Integer> length = createMemo(() -> user.get().length(), -1);
@@ -113,7 +113,7 @@ class LoadingValueTest {
 
   static CompletableFuture<String> late;
 
-  static final class Seeded extends LiveComponent {
+  static final class Seeded extends LiveComponent<Seeded> {
     @Override protected View setup() {
       Memo<String> source = createMemo(() -> late);
       Stored<Summary> waiting = createStore(d -> d.setName("of " + source.get()), new Summary());

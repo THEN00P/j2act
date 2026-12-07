@@ -105,6 +105,7 @@ final class Checks {
 
   void check(TypeElement type) {
     Scope scope = new Scope(type, source.imports(type));
+    componentSelfType(type, scope);
     boolean typeAllowsUnsafe = allowsUnsafe(type);
     boolean shared = isSharedStore(type);
     for (Element member : type.getEnclosedElements()) {
@@ -140,6 +141,53 @@ final class Checks {
     }
     for (Node block : source.initializers(type)) {
       scan(block, scope, typeAllowsUnsafe);
+    }
+  }
+
+  /**
+   * A component passes its own class to ComponentTag, as a tag does to Tag: withKey(...) returns that type, so a chain
+   * goes on with the component's own builders. Another class there compiles and fails at run time, where the chain
+   * casts this component to it; no class there gives withKey(...) back as a plain ComponentTag, which ends the chain.
+   */
+  private void componentSelfType(TypeElement type, Scope scope) {
+    if (type.getKind() != ElementKind.CLASS || !scope.isType(type, COMPONENT)
+        || type.getQualifiedName().contentEquals(COMPONENT)) {
+      return;
+    }
+    TypeMirror argument = null;
+    boolean raw = false;
+    for (TypeMirror t = type.asType(); t != null; ) {
+      TypeMirror next = null;
+      for (TypeMirror parent : types.directSupertypes(t)) {
+        Element element = types.asElement(parent);
+        if (element == null || element.getKind() != ElementKind.CLASS) {
+          continue;
+        }
+        if (((TypeElement) element).getQualifiedName().contentEquals(COMPONENT)) {
+          List<? extends TypeMirror> arguments = ((DeclaredType) parent).getTypeArguments();
+          raw = arguments.isEmpty();
+          argument = raw ? null : arguments.get(0);
+        } else {
+          next = parent;
+        }
+      }
+      if (argument != null || raw) {
+        break;
+      }
+      t = next;
+    }
+    if (argument != null && argument.getKind() == TypeKind.TYPEVAR) {
+      // An abstract base passes its own parameter on; the class that fixes it is checked in turn.
+      return;
+    }
+    String name = type.getSimpleName().toString();
+    if (raw) {
+      source.report(Diagnostic.Kind.WARNING, "j2act: " + name + " extends a component class without a type argument,"
+        + " so withKey(...) returns a plain ComponentTag and ends a chain of its builders; pass the class itself, as in"
+        + " extends ComponentTag<" + name + ">", type);
+    } else if (argument != null && !types.isSameType(types.erasure(argument), types.erasure(type.asType()))) {
+      source.report(Diagnostic.Kind.ERROR, "j2act: " + name + " passes " + argument + " as its own type, so a chain"
+        + " after withKey(...) casts it to that class and fails at run time; pass " + name + " itself", type);
     }
   }
 

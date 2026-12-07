@@ -11,7 +11,7 @@ import j2act.View;
  * after a send, and what the user typed since is kept. The sleep stands in for a slow connection, so the server is
  * always behind the typing.
  */
-public final class RewriteBox extends ComponentTag {
+public final class RewriteBox extends ComponentTag<RewriteBox> {
 
   public static RewriteBox rewriteBox() {
     return new RewriteBox();

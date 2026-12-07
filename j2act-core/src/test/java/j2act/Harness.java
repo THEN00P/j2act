@@ -36,11 +36,11 @@ final class Harness implements AutoCloseable {
   String token;
   private int ackSeq;
 
-  Harness(Supplier<? extends LiveComponent> page) {
+  Harness(Supplier<? extends LiveComponent<?>> page) {
     this(page, b -> { });
   }
 
-  Harness(Supplier<? extends LiveComponent> page, Consumer<J2Act.Builder> config) {
+  Harness(Supplier<? extends LiveComponent<?>> page, Consumer<J2Act.Builder> config) {
     this((PageResolver) path -> "/".equals(path) ? new PageMatch(page, Collections.emptyMap()) : null, config);
   }
 

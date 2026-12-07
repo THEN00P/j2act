@@ -19,7 +19,7 @@ class HooksTest {
 
   static final List<String> LOG = Collections.synchronizedList(new ArrayList<>());
 
-  static final class Watching extends LiveComponent {
+  static final class Watching extends LiveComponent<Watching> {
     @Override protected View setup() {
       var count = createSignal(0);
       var other = createSignal(0);
@@ -54,7 +54,7 @@ class HooksTest {
     }
   }
 
-  static final class Child extends ComponentTag {
+  static final class Child extends ComponentTag<Child> {
     @Override protected View setup() {
       onCleanup(() -> LOG.add("child registration"));
       createEffect(() -> 1, n -> () -> LOG.add("child effect"));
@@ -62,14 +62,14 @@ class HooksTest {
     }
   }
 
-  static final class Parent extends ComponentTag {
+  static final class Parent extends ComponentTag<Parent> {
     @Override protected View setup() {
       onCleanup(() -> LOG.add("parent registration"));
       return () -> T.div(new Child());
     }
   }
 
-  static final class Unmounts extends LiveComponent {
+  static final class Unmounts extends LiveComponent<Unmounts> {
     @Override protected View setup() {
       var shown = createSignal(true);
       return () -> T.page("t", T.div(
@@ -90,7 +90,7 @@ class HooksTest {
     }
   }
 
-  static final class Settles extends LiveComponent {
+  static final class Settles extends LiveComponent<Settles> {
     @Override protected View setup() {
       var ticks = createSignal(0);
       onSettled(() -> {
@@ -114,7 +114,7 @@ class HooksTest {
     }
   }
 
-  static final class SettleWrites extends LiveComponent {
+  static final class SettleWrites extends LiveComponent<SettleWrites> {
     @Override protected View setup() {
       var opened = createSignal("not yet");
       onSettled(() -> {
@@ -136,7 +136,7 @@ class HooksTest {
 
   static volatile java.util.concurrent.CompletableFuture<String> late;
 
-  static final class ReadyChild extends ComponentTag {
+  static final class ReadyChild extends ComponentTag<ReadyChild> {
     @Override protected View setup() {
       onSettled(() -> {
         LOG.add("ready child settled");
@@ -146,14 +146,14 @@ class HooksTest {
     }
   }
 
-  static final class PendingChild extends ComponentTag {
+  static final class PendingChild extends ComponentTag<PendingChild> {
     @Override protected View setup() {
       var value = Reactive.createMemo(() -> late);
       return () -> T.span("late:" + value.get());
     }
   }
 
-  static final class HiddenBySibling extends LiveComponent {
+  static final class HiddenBySibling extends LiveComponent<HiddenBySibling> {
     @Override protected View setup() {
       return () -> T.page("t", T.div(
         Reactive.loading(new ReadyChild(), new PendingChild()).withFallback(T.span("waiting")),
@@ -178,7 +178,7 @@ class HooksTest {
     }
   }
 
-  static final class WatchesSocket extends LiveComponent {
+  static final class WatchesSocket extends LiveComponent<WatchesSocket> {
     @Override protected View setup() {
       createEffect(() -> useTab().connected(), live -> {
         LOG.add("live " + live);

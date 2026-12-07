@@ -10,7 +10,7 @@ import j2act.ComponentTag;
 import j2act.Prop;
 import j2act.Tag;
 
-public class Keys extends ComponentTag {
+public class Keys extends ComponentTag<Keys> {
 
   private final List<String> names = List.of("Ada", "Grace");
 
@@ -33,7 +33,7 @@ public class Keys extends ComponentTag {
     return new Row();
   }
 
-  static final class Row extends ComponentTag {
+  static final class Row extends ComponentTag<Row> {
     private final Prop<String> name = prop();
 
     static Row row() {

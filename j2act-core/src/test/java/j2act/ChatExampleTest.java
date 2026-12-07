@@ -95,7 +95,7 @@ class ChatExampleTest {
     }
   }
 
-  static final class ChatPage extends LiveComponent {
+  static final class ChatPage extends LiveComponent<ChatPage> {
     @Override protected View setup() {
       ChatUser user = useSharedStore(ChatUser.class, auth().name());
       Chat chat = useSharedStore(Chat.class, "myChat");

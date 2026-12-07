@@ -17,7 +17,7 @@ import j2act.html.tags.DivTag;
  * laptop lid closed past the grace window, a pause or a restart, while a reload still clears it.
  * So does the signer, kept in the Signature store that any component of the tab can inject.
  */
-public final class DraftNote extends ComponentTag {
+public final class DraftNote extends ComponentTag<DraftNote> {
 
   /** Pause and Resume buttons (DraftNote.client.js): pausing is a browser call, j2act.pause(). */
   interface PauseControls extends Client {
