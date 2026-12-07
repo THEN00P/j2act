@@ -37,7 +37,9 @@ import j2act.PageResolver;
  * uploads and client modules are endpoints under /_j2act. A page
  * j2act rendered is the answer even when its status is an error, such as a not-found route's 404: Javalin's error
  * handlers for that status do not replace it. Components get no DI unless customize sets a members injector, such as
- * Guice's injectMembers. With config.concurrency.useVirtualThreads, lanes and query runs go to virtual threads.
+ * Guice's injectMembers. With config.concurrency.useVirtualThreads on a JVM with virtual threads, lanes and blocking
+ * work (action bodies, async(...), transfers) run on them, and blocking work takes no share of a pool: only the turn each
+ * tab or store gets, four at once by default (ADR 0037). Otherwise both run on j2act's own pool.
  *
  * <p>Authentication: a page answers more than its load. Its clicks, typing and soft navigations come over the socket
  * and never pass Javalin's handlers, so what guards a page is j2act's: withIdentity turns the page load's request
@@ -66,8 +68,8 @@ public final class J2ActPlugin extends Plugin<J2ActPlugin.Config> {
     }
 
     /**
-     * Tunes the mount, after the plugin's own settings: identity, members injector, stores, Retained State,
-     * timeouts, executor. Called in the order given.
+     * Tunes the mount, after the plugin's own settings: identity, members injector, stores, shared store checks,
+     * Retained State, timeouts, executor, blocking work. Called in the order given.
      */
     public Config customize(Consumer<J2Act.Builder> customizer) {
       customizers.add(Objects.requireNonNull(customizer, "customizer"));
@@ -100,7 +102,9 @@ public final class J2ActPlugin extends Plugin<J2ActPlugin.Config> {
     J2Act.Builder builder = J2Act.builder(resolver).withContextPath(contextPath);
     if (state.concurrency.useVirtualThreads && ConcurrencyUtil.isLoomAvailable()) {
       ownExecutor = ConcurrencyUtil.executorService("j2act", true);
-      builder.withExecutor(ownExecutor);
+      // One thread per task, so blocking work needs no share of a pool (ADR 0037); an executor a customizer hands over
+      // instead gets its own share.
+      builder.withExecutor(ownExecutor, Integer.MAX_VALUE);
     }
     JsonBinding json = JavalinJson.of(state.jsonMapper);
     if (json != null) {

@@ -426,12 +426,12 @@ public final class Reactive {
     if (tab == null) {
       throw new IllegalStateException("async(...) needs a tab: call it from a memo, a handler or an action");
     }
-    CompletableFuture<R> result = new CompletableFuture<>();
+    AsyncFuture<R> result = new AsyncFuture<>();
     LoadThread thread = new LoadThread();
     if (tab.lane.isCurrent()) {
       tab.rt.onSupersede(thread::interrupt);
     }
-    tab.engine.work.execute(tab, () -> {
+    result.task = tab.engine.work.execute(tab, () -> {
       if (!thread.begin()) {
         result.cancel(false);
         return;
@@ -451,6 +451,33 @@ public final class Reactive {
     return result;
   }
 
+  /**
+   * The future of an async(...): a thread that joins it before it started runs it itself, so a body joining a load,
+   * which joins another, needs no more of the pool's threads than its own (ADR 0037). join() cannot be interrupted, so
+   * running the load here changes nothing for its caller. get() stays the interruptible wait it is: run here, an
+   * interrupt meant for the caller would stop the load for everyone waiting on it, and one that ignores interrupts
+   * could not be left. A thread waiting in get() is parked, so the load still starts over the limits (Work).
+   */
+  private static final class AsyncFuture<R> extends CompletableFuture<R> {
+    volatile Work.Task task;
+
+    private void runIfWaiting() {
+      Work.Task t = task;
+      if (t != null && !isDone()) {
+        t.runHere();
+      }
+    }
+
+    @Override public R join() {
+      runIfWaiting();
+      return super.join();
+    }
+
+    @Override public <U> CompletableFuture<U> newIncompleteFuture() {
+      return new CompletableFuture<>();
+    }
+  }
+
   /** The thread one async(...) runs on, so a newer run can stop its blocking work. */
   private static final class LoadThread {
     private Thread thread;
@@ -461,10 +488,15 @@ public final class Reactive {
       return !interrupted;
     }
 
-    /** An interrupt meant for this run stops here. */
+    /**
+     * An interrupt meant for this run stops here; any other stays, as one for a caller that joined the load and runs it
+     * on its own thread (Work.Task.runHere).
+     */
     synchronized void end() {
       thread = null;
-      Thread.interrupted();
+      if (interrupted) {
+        Thread.interrupted();
+      }
     }
 
     synchronized void interrupt() {

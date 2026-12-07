@@ -766,6 +766,37 @@ class JavaStoreTest {
   }
 
   /**
+   * A row a store tracked field by field stays one a shallow store refuses for as long as the row lives, as in Solid,
+   * whose lookup keeps it: also once the store and its record of the row were collected, so whether it throws never
+   * depends on when the collector ran.
+   */
+  @Test
+  void aRowAStoreTrackedIsRefusedByAShallowStoreAfterTheCollectorRan() {
+    Row raw = new Row(1, "one");
+    collect(trackedOnce(raw));
+    for (int i = 0; i < 5; i++) {
+      System.gc();
+    }
+    IllegalStateException row = assertThrows(IllegalStateException.class,
+      () -> shape.create(new ArrayList<>(List.of(raw)), true));
+    assertTrue(row.getMessage().contains("row at 0"), row.getMessage());
+  }
+
+  @SuppressWarnings("unchecked")
+  private java.lang.ref.WeakReference<List<Row>> trackedOnce(Row raw) {
+    List<Row> rows = (List<Row>) shape.create(new ArrayList<>(List.of(raw)));
+    j2act.internal.signals.Owner root = rt.createRoot(owner -> {
+      rt.createEffect(prev -> rows.get(0).getLabel(), (value, prev) -> null);
+      return owner;
+    });
+    rt.flush();
+    root.dispose();
+    rt.flush();
+    // The store and its record of the row go together: nothing but the lookup's weak entry refers to the record.
+    return new java.lang.ref.WeakReference<>(rows);
+  }
+
+  /**
    * Collects what nothing holds strongly, until ref is cleared: the records of a store's objects that nothing reads
    * are held weakly, so a store must keep what was written without them.
    */

@@ -142,6 +142,17 @@ public final class Action<V, R> {
       return CURRENT.get();
     }
 
+    /** Installs the call this thread runs for, null for none, and returns the one to put back. */
+    static Call swap(Call next) {
+      Call previous = CURRENT.get();
+      if (next == null) {
+        CURRENT.remove();
+      } else {
+        CURRENT.set(next);
+      }
+      return previous;
+    }
+
     /** Writes to other graphs' values, by graph, in order: sent when the body ended well, dropped if it failed. */
     private final java.util.Map<ReactiveHost, java.util.List<Runnable>> outgoing = new java.util.LinkedHashMap<>();
 

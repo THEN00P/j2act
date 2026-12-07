@@ -113,6 +113,27 @@ class JavalinMountTest {
     }
   }
 
+  /** One tally for every page of the app (ADR 0037). */
+  @j2act.SharedScoped
+  public static class Tally extends j2act.Store {
+    private final j2act.Signal<Integer> count = createSignal(0);
+
+    public int count() {
+      return count.get();
+    }
+
+    public void add() {
+      count.update(n -> n + 1);
+    }
+  }
+
+  public static final class TallyPage extends LiveComponent {
+    @Override protected View setup() {
+      Tally tally = useSharedStore(Tally.class);
+      return () -> html(head(title("Tally")), body(button("Tally " + tally.count()).onClick(e -> tally.add())));
+    }
+  }
+
   private static Javalin app;
   private static J2ActPlugin plugin;
   private static int port;
@@ -132,6 +153,7 @@ class JavalinMountTest {
         page("/streamed", Streamed.class),
         page("/echo", EchoPage.class),
         page("/transfers", Transfers.class),
+        page("/tally", TallyPage.class),
         redirect("/old", "/"),
         page("/gone", Gone.class),
         fallback(Missing.class)
@@ -205,6 +227,17 @@ class JavalinMountTest {
     HttpResponse<String> again = http.send(HttpRequest.newBuilder(URI.create(base() + "/app/_j2act/runtime.js"))
       .header("If-None-Match", etag).build(), HttpResponse.BodyHandlers.ofString());
     assertEquals(304, again.statusCode());
+    HttpResponse<String> anyOf = http.send(HttpRequest.newBuilder(URI.create(base() + "/app/_j2act/runtime.js"))
+      .header("If-None-Match", "\"older\", " + etag).build(), HttpResponse.BodyHandlers.ofString());
+    assertEquals(304, anyOf.statusCode(), "one of several tags");
+    HttpResponse<String> star = http.send(HttpRequest.newBuilder(URI.create(base() + "/app/_j2act/runtime.js"))
+      .header("If-None-Match", "*").build(), HttpResponse.BodyHandlers.ofString());
+    assertEquals(304, star.statusCode(), "any version");
+    HttpResponse<Void> head = http.send(HttpRequest.newBuilder(URI.create(base() + "/app/_j2act/runtime.js"))
+      .method("HEAD", HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.discarding());
+    assertEquals(200, head.statusCode());
+    assertEquals(String.valueOf(runtime.body().getBytes(java.nio.charset.StandardCharsets.UTF_8).length),
+      head.headers().firstValue("Content-Length").orElse(null), "HEAD gives the size a GET sends");
   }
 
   @Test
@@ -423,6 +456,66 @@ class JavalinMountTest {
   }
 
   @Test
+  void aSharedStoreWriteReachesEveryPage() throws Exception {
+    String first = get("/app/tally").body();
+    String second = get("/app/tally").body();
+    Client one = connect(first, null);
+    try {
+      Client two = connect(second, null);
+      try {
+        one.send("{\"type\":\"event\",\"handler\":\"" + find(first, "data-j2-click=\"([^\"]+)\">Tally 0")
+          + "\",\"id\":\"1\"}");
+        one.await(m -> m.contains("\"type\":\"patch\"") && m.contains("Tally 1"));
+        two.await(m -> m.contains("\"type\":\"patch\"") && m.contains("Tally 1"));
+      } finally {
+        two.socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+      }
+    } finally {
+      one.socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+    }
+  }
+
+  /**
+   * On virtual threads, blocking work takes no share of a pool (ADR 0037); a pool a customizer hands over instead gets
+   * its own share, so slow actions cannot take every thread of it from rendering.
+   */
+  @Test
+  void onVirtualThreadsBlockingWorkHasNoCapButAPoolHandedOverHasItsShare() throws Exception {
+    org.junit.jupiter.api.Assumptions.assumeTrue(io.javalin.util.ConcurrencyUtil.isLoomAvailable(), "virtual threads");
+    assertEquals(Integer.MAX_VALUE, blockingLimit(config -> { }));
+    java.util.concurrent.ExecutorService fixed = java.util.concurrent.Executors.newFixedThreadPool(8);
+    try {
+      assertEquals(6, blockingLimit(j2act -> j2act.customize(builder -> builder.withExecutor(fixed))),
+        "three quarters of the eight threads handed over");
+    } finally {
+      fixed.shutdownNow();
+    }
+    assertEquals(5, blockingLimit(j2act -> j2act.customize(builder -> builder.withBlockingWork(5))), "the app's own");
+  }
+
+  /** How much blocking work runs at once on a Javalin with virtual threads and this plugin config. */
+  private static int blockingLimit(java.util.function.Consumer<J2ActPlugin.Config> more) throws Exception {
+    J2ActPlugin own = new J2ActPlugin(j2act -> {
+      j2act.routes(routes(page("/", Home.class)));
+      more.accept(j2act);
+    });
+    Javalin other = Javalin.create(config -> {
+      config.concurrency.useVirtualThreads = true;
+      config.registerPlugin(own);
+    }).start(0);
+    try {
+      java.lang.reflect.Field field = J2Act.class.getDeclaredField("work");
+      field.setAccessible(true);
+      Object work = field.get(own.j2Act());
+      java.lang.reflect.Method max = work.getClass().getDeclaredMethod("max");
+      max.setAccessible(true);
+      return (int) max.invoke(work);
+    } finally {
+      other.stop();
+    }
+  }
+
+  @Test
   void routesAreRequired() {
     IllegalStateException missing = assertThrows(IllegalStateException.class,
       () -> Javalin.create(config -> config.registerPlugin(new J2ActPlugin(j2act -> { }))));
@@ -438,16 +531,25 @@ class JavalinMountTest {
   }
 
   private Client connect(String html, String origin) throws Exception {
+    return connect("ws://localhost:" + port + "/app/_j2act/ws", html, origin);
+  }
+
+  private Client connect(String socketUrl, String html, String origin) throws Exception {
     Client client = new Client();
     WebSocket.Builder builder = http.newWebSocketBuilder();
     if (origin != null) {
       builder.header("Origin", origin);
     }
-    client.socket = builder.buildAsync(URI.create("ws://localhost:" + port + "/app/_j2act/ws"), client)
+    client.socket = builder.buildAsync(URI.create(socketUrl), client)
       .get(5, TimeUnit.SECONDS);
-    client.send("{\"type\":\"hello\",\"tab\":\"" + find(html, "name=\"j2-tab\" content=\"([^\"]+)\"")
-      + "\",\"token\":\"" + find(html, "name=\"j2-token\" content=\"([^\"]+)\"") + "\"}");
-    client.await(m -> m.contains("\"type\":\"ready\""));
+    try {
+      client.send("{\"type\":\"hello\",\"tab\":\"" + find(html, "name=\"j2-tab\" content=\"([^\"]+)\"")
+        + "\",\"token\":\"" + find(html, "name=\"j2-token\" content=\"([^\"]+)\"") + "\"}");
+      client.await(m -> m.contains("\"type\":\"ready\""));
+    } catch (Exception | AssertionError e) {
+      client.socket.abort(); // opened, but j2act never said ready: nothing else would close it
+      throw e;
+    }
     return client;
   }
 

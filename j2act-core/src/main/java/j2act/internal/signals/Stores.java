@@ -122,6 +122,12 @@ public final class Stores {
   private Map<Object, WeakReference<StoreTarget>> storeLookup;
   /** Solid's $OWNER stamp: the backings the store allocated, each with its owning target. */
   private Map<Object, WeakReference<StoreTarget>> owned;
+  /**
+   * The raws a plain store ever tracked field by field, for as long as each raw lives. Solid's lookup keeps a raw's
+   * proxy while the raw lives; the lookup here keeps its target only while something else does, so whether a raw was
+   * tracked, which a shallow store must refuse (R41/R44), cannot depend on when the collector ran.
+   */
+  private Map<Object, Boolean> deepTracked;
   OptHooks optHooks;
   AffectsHooks affectsHooks;
   /** A projection's draft writes carry it: the derive is the author (store/types.ts). */
@@ -184,6 +190,7 @@ public final class Stores {
     this.shape = shape;
     this.storeLookup = shape.identityMap();
     this.owned = shape.identityMap();
+    this.deepTracked = shape.identityMap();
     this.snapshots = shape.keepsSnapshots() ? shape.identityMap() : null;
     Scheduler q = s();
     rt.graph.slotUnobservedHook = node -> {
@@ -510,6 +517,9 @@ public final class Stores {
 
   private StoreTarget createTarget(Object value, StoreTarget parent, Object parentKey, StoreFamily fam) {
     StoreTarget t = new StoreTarget();
+    if (fam == null) {
+      deepTracked.put(value, Boolean.TRUE);
+    }
     t.v = value;
     t.ch = isView(value);
     t.u = parent;
@@ -565,7 +575,7 @@ public final class Stores {
       if (shape.targetOf(v) != null) {
         return;
       }
-      if (lookupTarget(v, null) != null) {
+      if (lookupTarget(v, null) != null || deepTracked.containsKey(v)) {
         throw new IllegalStateException(sharedRow(v, key));
       }
       rawMark(v);

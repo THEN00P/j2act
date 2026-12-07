@@ -48,7 +48,8 @@ final class ReactiveHost {
 
   ReactiveHost(J2Act engine) {
     this.engine = engine;
-    this.lane = new Lane(engine.executor);
+    // A refused drain goes again a little later (J2Act.submit): a lane must never stop for good.
+    this.lane = new Lane(engine::submit);
     this.rt = new Runtime(this::postLanding, microtasks::add);
     rt.setErrorLog((message, cause) -> engine.log(System.Logger.Level.WARNING,
       message != null ? message : "a reactive computation failed", cause));

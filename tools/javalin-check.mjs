@@ -6,7 +6,7 @@ import { openBrowser } from "./cdp.mjs";
 
 const URL = process.argv[2] || "http://localhost:8093/counter-javalin/";
 const b = await openBrowser();
-const { js, until, open, check } = b;
+const { cdp, js, until, open, check } = b;
 
 b.run(async () => {
   await open(URL);
@@ -19,4 +19,20 @@ b.run(async () => {
   check("the patch morphs the button in place", await js(`${counter} === window.__counter`));
   check("the app's own endpoint answers beside the pages", await js(`fetch('${URL}api/hello').then(r => r.text())
     .then(t => t === 'hello from Javalin')`));
+
+  // Two tabs of one browser, as sibling frames in a page of the same origin that j2act does not render, so no patch
+  // of either page can remove the other: the shared store (ADR 0037) carries a click in one to the other, both ways.
+  await cdp("Page.navigate", { url: `${URL}api/hello` });
+  await until(`location.pathname.endsWith('/api/hello') && document.readyState === 'complete'`);
+  await js(`(() => { for (const id of ['one', 'two']) { const f = document.createElement('iframe'); f.id = id;
+    f.src = '${URL}'; document.body.appendChild(f); } return true; })()`);
+  const tab = (id) => `document.getElementById('${id}').contentDocument`;
+  const everyone = (id) => `Number(${tab(id)}.getElementById('everyone')?.textContent.replace('Everyone clicked ', ''))`;
+  const ready = (id) => `!!${tab(id)}?.getElementById('everyone') && !!document.getElementById('${id}').contentWindow.j2act`;
+  check("two tabs load", await until(`${ready("one")} && ${ready("two")}`, 5000));
+  const before = await js(everyone("one"));
+  await js(`${tab("one")}.getElementById('everyone').click(); true`);
+  check("a shared store write reaches the other tab", await until(`${everyone("two")} === ${before + 1}`));
+  await js(`${tab("two")}.getElementById('everyone').click(); true`);
+  check("and the other tab's write comes back", await until(`${everyone("one")} === ${before + 2}`));
 });

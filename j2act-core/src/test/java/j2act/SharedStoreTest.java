@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -691,6 +692,101 @@ class SharedStoreTest {
   private static int holders(SharedHub entry) {
     synchronized (entry) {
       return entry.holders;
+    }
+  }
+
+  /** Looks up another key from its constructor, once the other key's maker is inside its own. */
+  @SharedScoped
+  public static class Linked extends Store {
+    static volatile J2Act engine;
+    static volatile CountDownLatch bothIn;
+    final Signal<Integer> n = createSignal(0);
+
+    public Linked() {
+      int key = (Integer) sharedKey();
+      if (key >= 64) {
+        bothIn.countDown();
+        try {
+          bothIn.await(5, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+        engine.sharedStore(Linked.class, key - 64);
+      }
+    }
+  }
+
+  /**
+   * Two stores made at once, each looking up a store of another key from its constructor, in no cycle: neither waits
+   * for the other, as each key is made under its own lock, never one it shares with other keys.
+   */
+  @Test
+  void storesMadeAtOnceThatLookUpOtherKeysNeverWaitForEachOther() throws Exception {
+    try (Harness h = BrowserStoreTest.harness(RoomPage::new)) {
+      for (int round = 0; round < 64; round++) {
+        Linked.engine = h.engine;
+        Linked.bothIn = new CountDownLatch(2);
+        int a = 64 + 2 * round;
+        int b = a + 1;
+        java.util.concurrent.CompletableFuture<?> first = java.util.concurrent.CompletableFuture.runAsync(
+          () -> h.engine.sharedStore(Linked.class, a));
+        java.util.concurrent.CompletableFuture<?> second = java.util.concurrent.CompletableFuture.runAsync(
+          () -> h.engine.sharedStore(Linked.class, b));
+        java.util.concurrent.CompletableFuture.allOf(first, second).get(10, java.util.concurrent.TimeUnit.SECONDS);
+      }
+    }
+  }
+
+  /** Fails its constructor while failNext is set. */
+  @SharedScoped
+  public static class Fragile extends Store {
+    static volatile boolean failNext;
+    final Signal<Integer> kept = createRetained(0);
+
+    public Fragile() {
+      if (failNext) {
+        failNext = false;
+        throw new IllegalStateException("fails on purpose");
+      }
+    }
+  }
+
+  /** A store whose making failed leaves its Retained State where it was, for the next lookup to restore. */
+  @Test
+  void aStoreThatFailedToStartKeepsItsRetainedState() {
+    CountingStorage storage = new CountingStorage();
+    try (Harness h = new Harness(RoomPage::new, b -> b.withReconnectGrace(Duration.ofMillis(150))
+        .withRetainedStateStorage(storage))) {
+      h.engine.sharedStore(Fragile.class, "f").kept.set(5);
+      Harness.eventually(() -> h.engine.shared.isEmpty() && !storage.saved.isEmpty(), "it ended and saved");
+      Fragile.failNext = true;
+      assertThrows(RuntimeException.class, () -> h.engine.sharedStore(Fragile.class, "f"));
+      Fragile again = h.engine.sharedStore(Fragile.class, "f");
+      Harness.eventually(() -> again.kept.get() == 5, "its state came back: " + again.kept.get());
+    } finally {
+      Fragile.failNext = false;
+    }
+  }
+
+  /**
+   * Where the checks are on because the first store class loads from a class folder, as a test's do, the very first
+   * keyed lookup is checked too: a key equal to it with other fields fails, rather than becoming what others compare to.
+   */
+  @Test
+  void theFirstKeyedLookupIsCheckedWhenAStoreClassTurnsTheChecksOn() {
+    try (J2Act engine = J2Act.builder(p -> new PageMatch(CounterPage::new, java.util.Collections.emptyMap())).build()) {
+      engine.sharedStore(Room.class, new RoomKey(1, "first"));
+      assertThrows(IllegalArgumentException.class, () -> engine.sharedStore(Room.class, new RoomKey(1, "second")));
+    }
+  }
+
+  /** Keys Java tells apart are told apart in storage: -0.0 and 0.0 are not equal, so they find different state. */
+  @Test
+  void negativeAndPositiveZeroKeysFindDifferentState() {
+    try (Harness h = BrowserStoreTest.harness(RoomPage::new)) {
+      assertTrue(!SharedHub.storageId(h.engine, Room.class, -0.0).equals(SharedHub.storageId(h.engine, Room.class, 0.0)));
+      assertTrue(!SharedHub.storageId(h.engine, Room.class, -0.0f).equals(SharedHub.storageId(h.engine, Room.class, 0.0f)));
+      assertEquals(SharedHub.storageId(h.engine, Room.class, 1.5), SharedHub.storageId(h.engine, Room.class, 1.5));
     }
   }
 }

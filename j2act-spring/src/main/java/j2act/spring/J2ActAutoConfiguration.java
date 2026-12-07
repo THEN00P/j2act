@@ -69,12 +69,14 @@ public class J2ActAutoConfiguration {
       .withStoreLookup(beanFactory::getBean)
       .withContextPath(context == null ? "" : context.getContextPath());
     Executor executor = taskExecutor.getIfAvailable();
-    if (executor != null) {
-      builder.withExecutor(executor);
-      int share = blockingShare(executor);
-      if (share > 0) {
-        builder.withBlockingWork(share);
-      }
+    if (executor != null && cannotUse(executor)) {
+      // j2act hands the executor tasks from its own threads: one that makes them wait for room could wait for itself.
+      LOG.log(System.Logger.Level.INFO, "j2act runs on its own pool: Spring's task executor makes its caller wait"
+        + " when busy (a concurrency limit, or a pool that runs a task on its caller) or discards tasks, and j2act"
+        + " needs one that refuses them instead (ADR 0037)");
+    } else if (executor != null) {
+      // The share belongs to Spring's executor: a customizer handing over another one gets that one's (ADR 0037).
+      builder.withExecutor(executor, blockingShare(executor));
     }
     identity.ifAvailable(builder::withIdentity);
     retainedStorage.ifAvailable(builder::withRetainedStateStorage);
@@ -91,24 +93,62 @@ public class J2ActAutoConfiguration {
     return builder.build();
   }
 
+  private static final System.Logger LOG = System.getLogger("j2act.spring");
+
   /**
-   * How much of Spring's task executor blocking work may use (ADR 0037): three quarters of a thread pool, which grows
-   * past its core only once its queue is full, and no limit for one that starts a thread per task, such as Boot's with
-   * virtual threads; 0 when j2act cannot tell.
+   * Whether j2act cannot use executor (ADR 0037): a SimpleAsyncTaskExecutor with a concurrency limit blocks its caller
+   * until a task ends, and a pool whose rejection policy is not a refusal (AbortPolicy) runs a task on its caller, or
+   * discards it with nothing hearing of it, whether it is Spring's ThreadPoolTaskExecutor or a plain ThreadPoolExecutor.
+   */
+  static boolean cannotUse(Executor executor) {
+    if (executor instanceof org.springframework.core.task.SimpleAsyncTaskExecutor) {
+      return ((org.springframework.core.task.SimpleAsyncTaskExecutor) executor).isThrottleActive();
+    }
+    java.util.concurrent.ThreadPoolExecutor pool = null;
+    if (executor instanceof org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor) {
+      try {
+        pool = ((org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor) executor).getThreadPoolExecutor();
+      } catch (IllegalStateException notStarted) {
+        return false; // Its policy is set when it starts, AbortPolicy unless the app sets another.
+      }
+    } else if (executor instanceof java.util.concurrent.ThreadPoolExecutor) {
+      pool = (java.util.concurrent.ThreadPoolExecutor) executor;
+    }
+    return pool != null
+      && !(pool.getRejectedExecutionHandler() instanceof java.util.concurrent.ThreadPoolExecutor.AbortPolicy);
+  }
+
+  /**
+   * How much of Spring's task executor blocking work may use (ADR 0037): three quarters of the threads it is sure to
+   * run, so a quarter is always there for rendering, and no limit for one that starts a thread per task with no limit,
+   * such as Boot's with virtual threads; 0 when j2act cannot tell.
    */
   static int blockingShare(Executor executor) {
     if (executor instanceof org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor) {
       org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor pool =
         (org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor) executor;
-      int threads = pool.getQueueCapacity() == Integer.MAX_VALUE ? pool.getCorePoolSize() : pool.getMaxPoolSize();
-      return Math.max(1, threads * 3 / 4);
+      // Threads past the core start only when the queue refuses a task: with any room in it, a render waits behind
+      // blocking work holding every core thread. A queue that hands tasks over grows the pool to its maximum. The
+      // queue itself says which, as a subclass may make its own (createQueue); before the pool starts, its capacity.
+      boolean handsOver;
+      try {
+        handsOver = pool.getThreadPoolExecutor().getQueue() instanceof java.util.concurrent.SynchronousQueue;
+      } catch (IllegalStateException notStarted) {
+        handsOver = pool.getQueueCapacity() <= 0;
+      }
+      return threeQuarters(handsOver ? pool.getMaxPoolSize() : pool.getCorePoolSize());
     }
-    if (executor instanceof org.springframework.core.task.SimpleAsyncTaskExecutor
-        && ((org.springframework.core.task.SimpleAsyncTaskExecutor) executor).getConcurrencyLimit()
-          == org.springframework.core.task.SimpleAsyncTaskExecutor.UNBOUNDED_CONCURRENCY) {
-      return Integer.MAX_VALUE;
+    if (executor instanceof org.springframework.core.task.SimpleAsyncTaskExecutor) {
+      // A thread per task. One with a limit makes its caller wait, which j2act cannot use (cannotUse).
+      return ((org.springframework.core.task.SimpleAsyncTaskExecutor) executor).isThrottleActive() ? 0
+        : Integer.MAX_VALUE;
     }
     return 0;
+  }
+
+  /** Three quarters of threads, at least 1, without overflowing for a pool of a billion threads. */
+  static int threeQuarters(int threads) {
+    return (int) Math.max(1, threads * 3L / 4);
   }
 
   /** The scopes @TabScoped and @BrowserScoped name: one store bean per tab, or per browser (ADR 0030). */

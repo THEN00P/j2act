@@ -683,36 +683,31 @@ public final class J2Act implements AutoCloseable {
     }
   }
 
-  private static final Object[] SHARED_LOCKS = new Object[64];
-
-  static {
-    for (int i = 0; i < SHARED_LOCKS.length; i++) {
-      SHARED_LOCKS[i] = new Object();
-    }
-  }
-
   /**
-   * The lock under which a store is made here, by its class and key: a page's first lookup, another server opening
-   * it, and a takeover all take the same one, so only one of them makes it.
+   * The store each key is being made into, by the thread making it: one maker per key, so the hub that consumes the
+   * snapshot is the one that stays, and a lookup of the same key meanwhile waits for it. A store whose constructor looks
+   * up another key makes that one on its own: keys never share a lock, so stores that look each other up in no cycle
+   * never wait for each other.
    */
-  private static Object sharedLock(SharedId id) {
-    return SHARED_LOCKS[Math.floorMod(id.hashCode(), SHARED_LOCKS.length)];
+  private final Map<SharedId, Making> making = new ConcurrentHashMap<>();
+
+  private static final class Making {
+    final Thread maker = Thread.currentThread();
+    final java.util.concurrent.CompletableFuture<SharedHub> made = new java.util.concurrent.CompletableFuture<>();
   }
 
   /** The live hub for the key, made or revived, with one more holder. */
   private SharedHub joinShared(Class<? extends Store> type, Object key) {
     SharedId id = new SharedId(type, key);
+    // Before the key's check: the first store class decides whether the checks are on.
+    noticeStoreClass(type);
     checkKey(type, key, shared.get(id));
     while (true) {
       SharedHub entry = shared.get(id);
       if (entry == null) {
-        // One maker per key, so the hub that consumes the snapshot is the one that stays.
-        synchronized (sharedLock(id)) {
-          entry = shared.get(id);
-          if (entry == null) {
-            entry = newShared(type, key);
-            shared.put(id, entry);
-          }
+        entry = makeOrAwait(id, type, key);
+        if (entry == null) {
+          continue; // The maker failed; this lookup makes it again.
         }
       }
       synchronized (entry) {
@@ -771,6 +766,36 @@ public final class J2Act implements AutoCloseable {
   }
 
 
+  /** The hub this thread made for id, or the one another thread made meanwhile; null when that one failed. */
+  private SharedHub makeOrAwait(SharedId id, Class<? extends Store> type, Object key) {
+    Making mine = new Making();
+    Making other = making.putIfAbsent(id, mine);
+    if (other != null) {
+      if (other.maker == Thread.currentThread()) {
+        throw new IllegalStateException(type.getName() + " looks up its own key while it is being made (ADR 0037)");
+      }
+      try {
+        return other.made.join();
+      } catch (java.util.concurrent.CompletionException | java.util.concurrent.CancellationException failed) {
+        return null;
+      }
+    }
+    try {
+      SharedHub entry = shared.get(id);
+      if (entry == null) {
+        entry = newShared(type, key);
+        shared.put(id, entry);
+      }
+      mine.made.complete(entry);
+      return entry;
+    } catch (RuntimeException | Error e) {
+      mine.made.completeExceptionally(e);
+      throw e;
+    } finally {
+      making.remove(id, mine);
+    }
+  }
+
   /** A hub for the key, with its Retained State back if it saved some, and its store made on its lane. */
   private SharedHub newShared(Class<? extends Store> type, Object key) {
     // No user's request: a shared store reads nobody's identity (ADR 0037).
@@ -779,10 +804,11 @@ public final class J2Act implements AutoCloseable {
     hub.sharedFor = entry;
     hub.host.unread = () -> idleShared(entry);
     String storageId = entry.storageId();
+    boolean restored = false;
     try {
       Optional<String> stored = snapshots.storage.load(storageId);
       if (stored.isPresent()) {
-        snapshots.storage.delete(storageId);
+        restored = true;
         Retained.Snapshot snapshot = Retained.decode(stored.get());
         if (snapshot.expiresAt > clock.millis()) {
           hub.snapshot.restore(new ConcurrentHashMap<>(snapshot.entries));
@@ -794,6 +820,14 @@ public final class J2Act implements AutoCloseable {
     // Its effects need no socket: they run for everyone.
     hub.goLive();
     makeStore(entry, type, key);
+    if (restored) {
+      // Only now: a store whose constructor or injection failed leaves its state for the next lookup to restore.
+      try {
+        snapshots.storage.delete(storageId);
+      } catch (RuntimeException e) {
+        log(System.Logger.Level.WARNING, "a shared store's restored retained state could not be deleted", e);
+      }
+    }
     return entry;
   }
 
@@ -1004,8 +1038,8 @@ public final class J2Act implements AutoCloseable {
       this.ownedExecutor = Executors.newFixedThreadPool(32, daemon("j2act-worker"));
       this.executor = ownedExecutor;
     }
-    this.work = new Work(this, executor, b.blockingWork > 0 ? b.blockingWork : Work.share(executor),
-      b.blockingWorkPerTab);
+    this.work = new Work(this, executor, b.blockingWork > 0 ? b.blockingWork
+      : b.executorShare > 0 && b.executor == executor ? b.executorShare : Work.share(executor), b.blockingWorkPerTab);
     this.sweeper = Executors.newSingleThreadScheduledExecutor(daemon("j2act-sweeper"));
     long every = b.sweepInterval.toMillis();
     sweeper.scheduleWithFixedDelay(this::sweep, every, every, TimeUnit.MILLISECONDS);
@@ -1489,7 +1523,7 @@ public final class J2Act implements AutoCloseable {
     long now = clock.millis();
     if (now - lastStorageSweep >= 60_000) {
       lastStorageSweep = now;
-      executor.execute(() -> {
+      submit(() -> {
         try {
           snapshots.storage.sweep(Instant.ofEpochMilli(now));
         } catch (RuntimeException e) {
@@ -1765,6 +1799,24 @@ public final class J2Act implements AutoCloseable {
     }
   }
 
+  /** How long a task the executor refused waits before it is handed over again. */
+  static final long RETRY_MILLIS = 50;
+
+  /**
+   * Hands the engine's own task to the executor, which may refuse it when full (withExecutor): then it goes again a
+   * little later, from the sweeper, until it is taken or the engine closes. A lane's drain, a sweep or a deletion must
+   * run, and nothing would hand it over again.
+   */
+  void submit(Runnable task) {
+    try {
+      executor.execute(task);
+    } catch (RuntimeException refused) {
+      warnOnce("executor-refused", "the executor refused j2act's own work (" + refused + "); it goes again every "
+        + RETRY_MILLIS + " ms until it is taken. Give j2act an executor with room for its lanes (ADR 0037).");
+      afterMillis(RETRY_MILLIS, () -> submit(task));
+    }
+  }
+
   /** Runs task on the sweeper thread after a delay. */
   void afterMillis(long millis, Runnable task) {
     try {
@@ -1904,20 +1956,52 @@ public final class J2Act implements AutoCloseable {
       this.resolver = resolver;
     }
 
-    /** Pool for lanes and query runs; defaults to an owned pool of 32 daemon threads (ADR 0017). */
+    /**
+     * Pool for lanes and blocking work; defaults to an owned pool of 32 daemon threads (ADR 0017). It must never make its
+     * caller wait for room: j2act hands it tasks from its own threads, which a limit on concurrent tasks would count, so
+     * a caller waiting for room could wait for itself. It may refuse a task instead. Blocking work takes
+     * the share of it {@link #withBlockingWork} sets, or else what j2act can tell from the executor: a share given with
+     * another executor does not carry over to this one, and one given with this very executor stays.
+     */
     public Builder withExecutor(Executor executor) {
+      requireUsable(executor);
+      if (executor != this.executor) {
+        this.executorShare = 0;
+      }
       this.executor = executor;
       return this;
     }
 
+    /**
+     * Pool for lanes and blocking work, and how much of it blocking work may use at once, as an adapter knows of the
+     * executor it hands over: Integer.MAX_VALUE for one of virtual threads (ADR 0037). The share belongs to this
+     * executor: a later withExecutor of another one drops it, and {@link #withBlockingWork} overrides it.
+     */
+    public Builder withExecutor(Executor executor, int blockingShare) {
+      requireUsable(executor);
+      this.executor = executor;
+      this.executorShare = blockingShare;
+      return this;
+    }
+
+    private static void requireUsable(Executor executor) {
+      String problem = executor == null ? null : Work.unusable(executor);
+      if (problem != null) {
+        throw new IllegalArgumentException("j2act cannot use this executor: " + problem + " (ADR 0037)");
+      }
+    }
+
     private int blockingWork;
+    /** The share of blocking work given with the executor; 0 when it came without one. */
+    private int executorShare;
     private int blockingWorkPerTab = 4;
 
     /**
      * How much of the executor blocking work may use at once: async(...) bodies, action bodies and transfers, so that
-     * the rest is always there for rendering (ADR 0037). By default three quarters of a pool j2act can see the size
-     * of, and 8 threads otherwise; j2act-spring sets it from Spring's task executor, and on Jakarta EE the context
-     * parameter j2act.blockingWork does. Integer.MAX_VALUE for an executor of virtual threads.
+     * the rest is always there for rendering (ADR 0037). By default three quarters of the threads a pool j2act can
+     * see is sure to run (its core threads, or its maximum when its queue hands tasks over), and 8 threads otherwise; j2act-spring gives it with Spring's task executor, j2act-javalin with its virtual
+     * threads (see {@link #withExecutor(Executor, int)}), and on Jakarta EE the context parameter j2act.blockingWork
+     * sets it. Integer.MAX_VALUE for an executor of virtual threads. Set here, it wins over any executor's share.
      */
     public Builder withBlockingWork(int maxAtOnce) {
       this.blockingWork = maxAtOnce;
