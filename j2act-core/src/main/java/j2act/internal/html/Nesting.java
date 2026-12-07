@@ -24,10 +24,15 @@ public final class Nesting {
     /** It closes an open element first: `at` and what is inside it end before the new element starts. */
     CLOSES,
     /**
-     * It goes into an element the parser makes for it under `at`, named by `wrapper`: a tr's tbody, a td's tr, a col's
-     * colgroup, and directly in an html element a head for a title and a body for a div or text.
+     * It goes into an element the parser makes for it under `at`, named by `into`: a tr's tbody, a td's tr, a col's
+     * colgroup, and in a page's html before its body, the body.
      */
     WRAPS,
+    /**
+     * It goes into an element already there under `at`, named by `into`: in a page's html, a title into the head
+     * written before it, and what follows the body into the body.
+     */
+    MOVES,
     /** It goes before the table `at`, out of the table element it stood in. */
     FOSTERS,
     /** Its tag is dropped and what is inside it stays where it is: a div in a select, a tr outside a table. */
@@ -40,17 +45,17 @@ public final class Nesting {
   public static final class Fix {
     public final Repair repair;
     public final Open at;
-    /** For WRAPS, the element the parser makes for it; null otherwise. */
-    public final String wrapper;
+    /** For WRAPS the element the parser makes for it, for MOVES the one already there it goes into; else null. */
+    public final String into;
 
     Fix(Repair repair, Open at) {
       this(repair, at, null);
     }
 
-    Fix(Repair repair, Open at, String wrapper) {
+    Fix(Repair repair, Open at, String into) {
       this.repair = repair;
       this.at = at;
-      this.wrapper = wrapper;
+      this.into = into;
     }
 
     @Override public String toString() {
@@ -62,15 +67,36 @@ public final class Nesting {
   public static final class Open {
     public final String name;
     public final Open up;
+    /** A page's own html element (see document()), not one nested in a view, which the parser drops. */
+    private final boolean document;
+    /** For a page's html: a body came before, which what follows goes into. */
+    private final boolean afterBody;
 
-    private Open(String name, Open up) {
+    private Open(String name, Open up, boolean document, boolean afterBody) {
       this.name = name;
       this.up = up;
+      this.document = document;
+      this.afterBody = afterBody;
     }
 
     /** An element opened inside this one, or inside nothing when `up` is null. */
     public static Open push(Open up, String name) {
-      return new Open(name.toLowerCase(java.util.Locale.ROOT), up);
+      return new Open(name.toLowerCase(java.util.Locale.ROOT), up, false, false);
+    }
+
+    /**
+     * The html element of a page, html(head(...), body(...)), as j2act serves it: the renderer takes its head out,
+     * wherever it stands, and writes the merged head first (ADR 0007), so the parser reads the rest after a head.
+     */
+    public static Open document() {
+      return new Open("html", null, true, false);
+    }
+
+    /** What is open for the next child after `child` was put here: a page's html after its body knows it. */
+    public Open next(String child) {
+      return document && !afterBody && child != null
+        && (child.equalsIgnoreCase("body") || child.equalsIgnoreCase("frameset"))
+        ? new Open(name, up, true, true) : this;
     }
 
     /** Whether two are the same elements open, by name, from the innermost out. */
@@ -79,7 +105,7 @@ public final class Nesting {
         if (a == b) {
           return true;
         }
-        if (!a.name.equals(b.name)) {
+        if (!a.name.equals(b.name) || a.document != b.document || a.afterBody != b.afterBody) {
           return false;
         }
         a = a.up;
@@ -140,6 +166,9 @@ public final class Nesting {
   /** What a table, a table section or a row keeps as it is, besides what it makes a wrapper for. */
   private static final Set<String> IN_TABLE = set("caption", "colgroup", "tbody", "thead", "tfoot", "style", "script",
     "template");
+  /** What a start tag after the head puts back into it ("after head"). */
+  private static final Set<String> AFTER_HEAD = set("base", "basefont", "bgsound", "link", "meta", "noframes", "script",
+    "style", "template", "title");
   private static final Set<String> IN_HEAD = set("base", "basefont", "bgsound", "link", "meta", "title", "noscript",
     "noframes", "style", "script", "template");
 
@@ -202,19 +231,8 @@ public final class Nesting {
     if (parent.equals("colgroup")) {
       return child != null && (child.equals("col") || child.equals("template")) ? null : new Fix(Repair.CLOSES, open);
     }
-    if (parent.equals("html")) {
-      // The document's top, as a whole page's view has it, html(head(...), body(...)): the "before head" mode. A head
-      // and a body stay where they are; anything else gets the head or body the parser makes for it, what belongs in
-      // a head that head, and text or any other element a body. Which of the html element's children came before is
-      // not looked at: a second head or body, which the parser drops, counts as the first, and what follows a head or
-      // body, which the parser puts into it, counts as wrapped, which moves it out from where it stood all the same.
-      if (child != null && (child.equals("head") || child.equals("body") || child.equals("frameset"))) {
-        return null;
-      }
-      if (child != null && child.equals("html")) {
-        return new Fix(Repair.DROPS, open);
-      }
-      return new Fix(Repair.WRAPS, open, child != null && IN_HEAD.contains(child) ? "head" : "body");
+    if (open.document) {
+      return document(child, open);
     }
     if (parent.equals("head")) {
       return child != null && IN_HEAD.contains(child) ? null : new Fix(Repair.CLOSES, open);
@@ -323,6 +341,27 @@ public final class Nesting {
       return new Fix(Repair.DROPS, open);
     }
     return null;
+  }
+
+  /** Where the parser puts what stands directly in a page's html, after the head the renderer wrote (document()). */
+  private static Fix document(String child, Open open) {
+    if (child != null && child.equals("head")) {
+      // The renderer takes it out and merges it into the head it writes first.
+      return null;
+    }
+    if (child != null && (child.equals("body") || child.equals("frameset"))) {
+      // A second one is dropped, and what is in it goes into the first.
+      return open.afterBody ? new Fix(Repair.DROPS, open) : null;
+    }
+    if (child != null && (child.equals("html") || TABLE_PARTS.contains(child) || child.equals("frame"))) {
+      return new Fix(Repair.DROPS, open);
+    }
+    if (open.afterBody) {
+      return new Fix(Repair.MOVES, open, "body");
+    }
+    // "After head": what belongs in a head goes back into it, but a noscript, and anything else gets a body.
+    return child != null && AFTER_HEAD.contains(child) ? new Fix(Repair.MOVES, open, "head")
+      : new Fix(Repair.WRAPS, open, "body");
   }
 
   private static boolean table(String name) {
