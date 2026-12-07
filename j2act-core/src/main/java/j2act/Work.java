@@ -72,6 +72,10 @@ final class Work {
       if (!claimed.compareAndSet(false, true)) {
         return false;
       }
+      Runnable pause = afterClaim;
+      if (pause != null) {
+        pause.run();
+      }
       List<Task> start = new ArrayList<>();
       synchronized (Work.this) {
         if (counted) {
@@ -281,10 +285,13 @@ final class Work {
     startWhatFits(start);
   }
 
-  /** Holding this: an owner with nothing running or waiting is forgotten. */
+  /**
+   * Holding this: an owner with nothing running or waiting is forgotten, if it is still the one its key maps to: a task
+   * that ran elsewhere can come back to an owner already forgotten and replaced by a new one, which is not idle.
+   */
   private void forgetIfIdle(Owner owner) {
     if (owner.running.isEmpty() && owner.queue.isEmpty()) {
-      owners.remove(owner.key);
+      owners.remove(owner.key, owner);
       turns.remove(owner);
     }
   }
@@ -314,6 +321,9 @@ final class Work {
 
   /** Whether a check for overdue work is scheduled: one at a time, however much waits. */
   private boolean overdueCheck;
+
+  /** Runs in runHere between its claim and its lock, for tests to stop it there; null otherwise. */
+  static volatile Runnable afterClaim;
 
   /** Checks for overdue work scheduled: for tests. */
   static final java.util.concurrent.atomic.AtomicLong overdueChecks = new java.util.concurrent.atomic.AtomicLong();

@@ -389,6 +389,45 @@ class LoadIsolationTest {
     }
   }
 
+  /**
+   * A waiter claims a task the pool was handed; before it takes Work's lock, the pool's run of it does nothing, which
+   * forgets its idle owner, and another task of the same key gets a new owner. When the waiter goes on, it must not
+   * forget the new owner, or a third task would start beside the second past the owner's limit of one.
+   */
+  @Test
+  void aTaskRunByItsWaiterNeverForgetsTheOwnerThatReplacedItsOwn() throws Exception {
+    List<Runnable> handed = new CopyOnWriteArrayList<>();
+    ExecutorService waiter = Executors.newSingleThreadExecutor();
+    CountDownLatch claimed = new CountDownLatch(1);
+    CountDownLatch goOn = new CountDownLatch(1);
+    try (Harness h = new Harness(() -> new SlowPage())) {
+      Work work = new Work(h.engine, handed::add, 8, 1);
+      Work.Task first = work.execute("a", () -> { }, () -> { });
+      assertEquals(1, handed.size());
+      Work.afterClaim = () -> {
+        claimed.countDown();
+        try {
+          goOn.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      };
+      java.util.concurrent.Future<Boolean> ran = waiter.submit(first::runHere);
+      assertTrue(claimed.await(5, TimeUnit.SECONDS));
+      Work.afterClaim = null;
+      handed.get(0).run(); // The pool's run: claimed already, so it does nothing, and the owner is forgotten.
+      work.execute("a", () -> { }, () -> { });
+      assertEquals(2, handed.size(), "the second starts under a new owner");
+      goOn.countDown();
+      assertTrue(ran.get(5, TimeUnit.SECONDS), "the waiter ran the first");
+      work.execute("a", () -> { }, () -> { });
+      assertEquals(2, handed.size(), "the third waits for the second: the new owner is still its owner");
+    } finally {
+      Work.afterClaim = null;
+      waiter.shutdownNow();
+    }
+  }
+
   /** A page whose action waits for a load with get() and is interrupted while it waits. */
   static final class InterruptedPage extends LiveComponent {
     static volatile String outcome;
