@@ -30,7 +30,7 @@ class NestingTest {
   // which it counts among the special elements and the standard does not: the table goes by the standard, so an li
   // in a dialog in an li folds where it might not have to.
   private static final List<String> VOID = Arrays.asList("hr", "input", "img", "br", "col");
-  /** What a whole page's view puts at its top and in its head, besides the elements above. */
+  /** What a page's view puts in its head, and the head, html and body tags themselves. */
   private static final List<String> DOCUMENT = Arrays.asList("html", "head", "body", "title", "style", "script",
     "noscript", "meta", "link", "base");
   private static final Set<String> VOIDS = new java.util.HashSet<>(Arrays.asList("hr", "input", "img", "br", "col",
@@ -72,42 +72,22 @@ class NestingTest {
     assertTrue(wrong.isEmpty(), String.join("\n", wrong));
   }
 
-  /**
-   * A whole page's view, html(head(...), body(...)), as the renderer serves it: its head taken out and the merged head
-   * written first, then the html element's other children, before and after its body. And what stands in the head.
-   */
+  /** What stands in a page's head, which the renderer writes as the document's head (ADR 0007). */
   @Test
-  void theTableSaysWhatTheParserDoesInAPagesHtmlAndInItsHead() {
-    Nesting.Open page = Nesting.Open.document();
-    Nesting.Open afterBody = page.next("body");
-    Nesting.Open head = Nesting.Open.push(page, "head");
+  void theTableSaysWhatTheParserDoesInAHead() {
+    Nesting.Open head = Nesting.Open.push(Nesting.Open.push(null, "html"), "head");
     List<String> children = new ArrayList<>(ELEMENTS);
     children.addAll(VOID);
     children.addAll(DOCUMENT);
     children.add(null);
     List<String> wrong = new ArrayList<>();
     for (String child : children) {
-      List<String> problems = new ArrayList<>();
-      if (!"head".equals(child)) {
-        // A head is never where the view has it: the renderer takes it out.
-        problems.add(check("<!DOCTYPE html><html><head></head>", "</html>", "html", page, child));
-        problems.add(check("<!DOCTYPE html><html><head></head><body></body>", "</html>", "html", afterBody, child));
-      }
-      problems.add(check("<!DOCTYPE html><html><head>", "</head><body></body></html>", "head", head, child));
-      for (String problem : problems) {
-        if (problem != null) {
-          wrong.add(problem);
-        }
+      String problem = check("<!DOCTYPE html><html><head>", "</head><body></body></html>", "head", head, child);
+      if (problem != null) {
+        wrong.add(problem);
       }
     }
     assertTrue(wrong.isEmpty(), String.join("\n", wrong));
-    assertEquals(null, Nesting.repair("head", page));
-    assertEquals(null, Nesting.repair("body", page));
-    assertEquals(Nesting.Repair.DROPS, Nesting.repair("body", afterBody).repair);
-    assertEquals("head", Nesting.repair("title", page).into);
-    assertEquals("body", Nesting.repair("noscript", page).into);
-    assertEquals("body", Nesting.repair("div", afterBody).into);
-    assertTrue(page.next("div") == page && afterBody.next("body") == afterBody);
   }
 
   /** An html nested in a view is not a page's: the parser drops it, and with it a head or body inside it. */
@@ -149,8 +129,7 @@ class NestingTest {
     Node a = comment(doc, "a");
     Node b = comment(doc, "b");
     Nesting.Fix fix = Nesting.repair(child, open);
-    // A dropped tag keeps what is around it together only where text would stay: at a page's top even a dropped col
-    // starts a body, and what it held goes where its text would.
+    // A dropped tag keeps what is around it together only where text would stay, and what it held goes there too.
     boolean predicted = fix == null || fix.repair == Nesting.Repair.EMPTIES
       || fix.repair == Nesting.Repair.DROPS && Nesting.repair(null, open) == null;
     // A repair can move what came before too, as the adoption agency does for an a in an a.
@@ -174,7 +153,7 @@ class NestingTest {
     // Where it went: into the element the table names, or nowhere for a tag it drops (a body's or html's attributes
     // go onto the one there).
     Node placed = child == null ? text(doc) : marked(doc);
-    if (fix != null && (fix.repair == Nesting.Repair.WRAPS || fix.repair == Nesting.Repair.MOVES)
+    if (fix != null && fix.repair == Nesting.Repair.WRAPS
       && (placed == null || !fix.into.equals(placed.getParentNode().getLocalName()))) {
       return (child == null ? "text" : "<" + child + ">") + " in " + open + ": the table says " + fix + " into <"
         + fix.into + ">, the parser puts it " + (placed == null ? "nowhere" : "into <"

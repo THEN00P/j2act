@@ -6,8 +6,8 @@ import j2act.ComponentTag;
 import j2act.View;
 
 /**
- * A whole page's view, as the renderer serves it: its head taken out and written first, then the rest of what stands
- * in html(...). A head and one body stay; anything else goes into the head or a body.
+ * A page's view, html(head(...), body(...)): the renderer places what html(...) holds itself, its head into the head
+ * it writes and the rest after it, so each of those is looked at as a root of its own.
  */
 public class Documents extends ComponentTag {
 
@@ -25,19 +25,33 @@ public class Documents extends ComponentTag {
               meta())))));
   }
 
+  /** What stands directly in a page's html is rendered where it stands, and nothing there is cut. */
   public static class Bare extends ComponentTag {
 
     @Override protected View setup() {
       return () -> html(
-        title("Users"), // expect: title in html(...): the browser's parser puts it into the head j2act writes before it
-        noscript("Turn on JavaScript"), // expect: noscript in html(...): the browser's parser puts it into a body of its own
-        tr( // expect: tr in html(...): the browser's parser drops its tag
-          td("cell")), // expect: td in body(...): the browser's parser drops its tag
+        title("Users"),
+        noscript("Turn on JavaScript"),
         body(
           p("one")),
-        body( // expect: body in html(...): the browser's parser drops its tag
+        body(
           p("two")),
-        div("after")); // expect: div in html(...): the browser's parser puts it into the body before it
+        div("after"));
+    }
+  }
+
+  /** The same through with(...), whose arguments the enhancer cuts: what is below each is still looked at. */
+  public static class Built extends ComponentTag {
+
+    @Override protected View setup() {
+      return () -> html()
+        .with(
+          head(
+            title("Users")))
+        .with(
+          body(
+            p(
+              div("block")))); // expect: div in p(...): the browser's parser ends the p before it
     }
   }
 }
