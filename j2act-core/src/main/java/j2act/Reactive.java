@@ -452,8 +452,8 @@ public final class Reactive {
   }
 
   /**
-   * The future of an async(...): a thread that waits for it before it started runs it itself, so a body waiting for a
-   * load, which waits for another, needs no more of the pool's threads than its own (ADR 0037).
+   * The future of an async(...): a thread that waits for it with get() or join() before it started runs it itself, so
+   * a body waiting for a load, which waits for another, needs no more of the pool's threads than its own (ADR 0037).
    */
   private static final class AsyncFuture<R> extends CompletableFuture<R> {
     volatile Work.Task task;
@@ -470,9 +470,12 @@ public final class Reactive {
       return super.get();
     }
 
+    /**
+     * Waits as asked and no longer, so it never runs the load here, which could take longer than the deadline: a wait
+     * with a deadline counts as parked, so the load starts over the limits once it waited its half second (Work).
+     */
     @Override public R get(long timeout, java.util.concurrent.TimeUnit unit)
       throws InterruptedException, java.util.concurrent.ExecutionException, java.util.concurrent.TimeoutException {
-      runIfWaiting();
       return super.get(timeout, unit);
     }
 
