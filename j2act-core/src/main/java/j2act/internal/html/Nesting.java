@@ -23,7 +23,10 @@ public final class Nesting {
   public enum Repair {
     /** It closes an open element first: `at` and what is inside it end before the new element starts. */
     CLOSES,
-    /** It goes into an element the parser makes for it under `at`: a tr's tbody, a td's tr, a col's colgroup. */
+    /**
+     * It goes into an element the parser makes for it under `at`, named by `wrapper`: a tr's tbody, a td's tr, a col's
+     * colgroup, and directly in an html element a head for a title and a body for a div or text.
+     */
     WRAPS,
     /** It goes before the table `at`, out of the table element it stood in. */
     FOSTERS,
@@ -37,10 +40,17 @@ public final class Nesting {
   public static final class Fix {
     public final Repair repair;
     public final Open at;
+    /** For WRAPS, the element the parser makes for it; null otherwise. */
+    public final String wrapper;
 
     Fix(Repair repair, Open at) {
+      this(repair, at, null);
+    }
+
+    Fix(Repair repair, Open at, String wrapper) {
       this.repair = repair;
       this.at = at;
+      this.wrapper = wrapper;
     }
 
     @Override public String toString() {
@@ -154,7 +164,7 @@ public final class Nesting {
         return new Fix(Repair.FOSTERS, open);
       }
       if (child.equals("tr") || child.equals("td") || child.equals("th") || child.equals("col")) {
-        return new Fix(Repair.WRAPS, open);
+        return new Fix(Repair.WRAPS, open, child.equals("col") ? "colgroup" : child.equals("tr") ? "tbody" : "tr");
       }
       if (child.equals("table")) {
         return new Fix(Repair.CLOSES, open);
@@ -173,7 +183,7 @@ public final class Nesting {
         return null;
       }
       if (child.equals("td") || child.equals("th")) {
-        return new Fix(Repair.WRAPS, open);
+        return new Fix(Repair.WRAPS, open, "tr");
       }
       return TABLE_PARTS.contains(child) || child.equals("table") ? new Fix(Repair.CLOSES, open)
         : child.equals("form") ? formInTable(open) : new Fix(Repair.FOSTERS, table(open));
@@ -191,6 +201,20 @@ public final class Nesting {
     }
     if (parent.equals("colgroup")) {
       return child != null && (child.equals("col") || child.equals("template")) ? null : new Fix(Repair.CLOSES, open);
+    }
+    if (parent.equals("html")) {
+      // The document's top, as a whole page's view has it, html(head(...), body(...)): the "before head" mode. A head
+      // and a body stay where they are; anything else gets the head or body the parser makes for it, what belongs in
+      // a head that head, and text or any other element a body. Which of the html element's children came before is
+      // not looked at: a second head or body, which the parser drops, counts as the first, and what follows a head or
+      // body, which the parser puts into it, counts as wrapped, which moves it out from where it stood all the same.
+      if (child != null && (child.equals("head") || child.equals("body") || child.equals("frameset"))) {
+        return null;
+      }
+      if (child != null && child.equals("html")) {
+        return new Fix(Repair.DROPS, open);
+      }
+      return new Fix(Repair.WRAPS, open, child != null && IN_HEAD.contains(child) ? "head" : "body");
     }
     if (parent.equals("head")) {
       return child != null && IN_HEAD.contains(child) ? null : new Fix(Repair.CLOSES, open);

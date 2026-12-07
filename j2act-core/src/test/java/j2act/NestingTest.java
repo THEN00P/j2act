@@ -30,7 +30,11 @@ class NestingTest {
   // which it counts among the special elements and the standard does not: the table goes by the standard, so an li
   // in a dialog in an li folds where it might not have to.
   private static final List<String> VOID = Arrays.asList("hr", "input", "img", "br", "col");
-  private static final Set<String> VOIDS = new java.util.HashSet<>(VOID);
+  /** What a whole page's view puts at its top and in its head, besides the elements above. */
+  private static final List<String> DOCUMENT = Arrays.asList("html", "head", "body", "title", "style", "script",
+    "noscript", "meta", "link", "base");
+  private static final Set<String> VOIDS = new java.util.HashSet<>(Arrays.asList("hr", "input", "img", "br", "col",
+    "meta", "link", "base"));
 
   @Test
   void theTableSaysWhereTheParserMovesWhatStandsBetweenTwoComments() {
@@ -52,12 +56,47 @@ class NestingTest {
       int pick = random.nextInt(ELEMENTS.size() + VOID.size() + 3);
       String child = pick < ELEMENTS.size() ? ELEMENTS.get(pick)
         : pick < ELEMENTS.size() + VOID.size() ? VOID.get(pick - ELEMENTS.size()) : null;
-      String problem = check(names, open, child);
+      StringBuilder before = new StringBuilder("<!DOCTYPE html><html><head></head><body>");
+      StringBuilder after = new StringBuilder();
+      for (String name : names) {
+        before.append('<').append(name).append('>');
+        after.insert(0, "</" + name + ">");
+      }
+      after.append("</body></html>");
+      String problem = check(before.toString(), after.toString(), names.isEmpty() ? "body" : names.get(names.size() - 1),
+        open, child);
       if (problem != null) {
         wrong.add(problem);
       }
     }
     assertTrue(wrong.isEmpty(), String.join("\n", wrong));
+  }
+
+  /** A whole page's view, html(head(...), body(...)): what stands directly in the html element and in its head. */
+  @Test
+  void theTableSaysWhatTheParserDoesAtTheTopOfADocumentAndInItsHead() {
+    Nesting.Open html = Nesting.Open.push(null, "html");
+    Nesting.Open head = Nesting.Open.push(html, "head");
+    List<String> children = new ArrayList<>(ELEMENTS);
+    children.addAll(VOID);
+    children.addAll(DOCUMENT);
+    children.add(null);
+    List<String> wrong = new ArrayList<>();
+    for (String child : children) {
+      String top = check("<!DOCTYPE html><html>", "</html>", "html", html, child);
+      if (top != null) {
+        wrong.add(top);
+      }
+      String inHead = check("<!DOCTYPE html><html><head>", "</head><body></body></html>", "head", head, child);
+      if (inHead != null) {
+        wrong.add(inHead);
+      }
+    }
+    assertTrue(wrong.isEmpty(), String.join("\n", wrong));
+    assertEquals(null, Nesting.repair("head", html));
+    assertEquals(null, Nesting.repair("body", html));
+    assertEquals("head", Nesting.repair("title", html).wrapper);
+    assertEquals("body", Nesting.repair("div", html).wrapper);
   }
 
   @Test
@@ -69,24 +108,20 @@ class NestingTest {
   }
 
   /** What is wrong with the table for `child` in these open elements, or null. */
-  private static String check(List<String> names, Nesting.Open open, String child) {
-    StringBuilder html = new StringBuilder("<!DOCTYPE html><html><head></head><body>");
-    for (String name : names) {
-      html.append('<').append(name).append('>');
-    }
+  private static String check(String before, String after, String innermost, Nesting.Open open, String child) {
+    StringBuilder html = new StringBuilder(before);
     html.append("<!--a-->");
     if (child == null) {
       html.append("text");
     } else if (VOIDS.contains(child)) {
       html.append('<').append(child).append('>');
+    } else if (child.equals("head")) {
+      // Text in a head would end it: a head holds what belongs there.
+      html.append("<head><meta></head>");
     } else {
       html.append('<').append(child).append(">x</").append(child).append('>');
     }
-    html.append("<!--b-->");
-    for (int i = names.size() - 1; i >= 0; i--) {
-      html.append("</").append(names.get(i)).append('>');
-    }
-    html.append("</body></html>");
+    html.append("<!--b-->").append(after);
     Document doc = BrowserParse.parse(html.toString());
     Node a = comment(doc, "a");
     Node b = comment(doc, "b");
@@ -94,7 +129,6 @@ class NestingTest {
     // What a dropped tag held stays only where its text would.
     boolean predicted = fix == null || fix.repair == Nesting.Repair.EMPTIES
       || fix.repair == Nesting.Repair.DROPS && (VOIDS.contains(child) || Nesting.repair(null, open) == null);
-    String innermost = names.isEmpty() ? "body" : names.get(names.size() - 1);
     // A repair can move what came before too, as the adoption agency does for an a in an a.
     if (predicted && (a == null || b == null || !innermost.equals(a.getParentNode().getLocalName()))) {
       return "the parser did not keep the open elements " + open + ": " + BrowserParse.canonical(doc);

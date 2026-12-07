@@ -496,7 +496,7 @@ final class Checks {
         what = "ends the " + fix.at.name + " before it";
         break;
       case WRAPS:
-        what = "puts it into a " + (name.equals("col") ? "colgroup" : name.equals("tr") ? "tbody" : "tr") + " of its own";
+        what = "puts it into a " + fix.wrapper + " of its own";
         break;
       case FOSTERS:
         what = "moves it out of the table, before it";
