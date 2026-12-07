@@ -465,7 +465,11 @@ public final class Reactive {
       }
     }
 
+    /** An interrupted caller hears of it at once, as from any get, and never starts the load. */
     @Override public R get() throws InterruptedException, java.util.concurrent.ExecutionException {
+      if (Thread.interrupted()) {
+        throw new InterruptedException();
+      }
       runIfWaiting();
       return super.get();
     }

@@ -389,6 +389,44 @@ class LoadIsolationTest {
     }
   }
 
+  /** A page whose action is interrupted before it waits for a load: the wait throws, and the load is not run there. */
+  static final class InterruptedPage extends LiveComponent {
+    static volatile String outcome;
+    static volatile boolean ranOnWaiter;
+
+    @Override protected View setup() {
+      var go = action(() -> {
+        Thread waiter = Thread.currentThread();
+        Thread.currentThread().interrupt();
+        try {
+          Reactive.async(() -> {
+            ranOnWaiter |= Thread.currentThread() == waiter;
+            return "loaded";
+          }).get();
+          outcome = "returned";
+        } catch (InterruptedException e) {
+          outcome = "interrupted";
+        }
+        return null;
+      });
+      return () -> T.page("i", T.div(T.button("go").onClick(e -> go.run())));
+    }
+  }
+
+  @Test
+  void anInterruptedWaitForALoadThrowsAndDoesNotRunIt() {
+    InterruptedPage.outcome = null;
+    InterruptedPage.ranOnWaiter = false;
+    try (Harness h = new Harness(InterruptedPage::new)) {
+      h.load();
+      h.connect();
+      h.click(Harness.clickOn(h.html, "go"));
+      Harness.eventually(() -> InterruptedPage.outcome != null, "the action ended");
+      assertEquals("interrupted", InterruptedPage.outcome);
+      assertTrue(!InterruptedPage.ranOnWaiter, "the load did not run on the interrupted thread");
+    }
+  }
+
   /** A pool that runs refused tasks on the caller, or discards them, is refused when it is handed over. */
   @Test
   void aPoolThatRunsOnItsCallerOrDiscardsIsNotTaken() {
