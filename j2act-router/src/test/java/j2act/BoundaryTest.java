@@ -178,13 +178,18 @@ class BoundaryTest {
     try (Harness h = harness(Duration.ofSeconds(2))) {
       h.load("/", Exchange.empty());
       h.connect();
-      List<Map<String, String>> nav = h.nav("/waits");
+      int from = h.conn.size();
+      h.nav("/waits");
+      // The new title follows the URL in the same job: wait for it too, or what the navigation sent is a race.
+      h.conn.await(from, m -> "head".equals(m.get("type")));
+      List<Map<String, String>> nav = h.conn.since(from, m -> true);
       List<String> order = new java.util.ArrayList<>();
       for (Map<String, String> m : nav) {
         order.add(m.get("type"));
       }
       assertTrue(Harness.last(nav, "patch").contains("slow data"), order.toString());
-      assertEquals("url", order.get(order.size() - 1), order.toString());
+      assertTrue(order.lastIndexOf("patch") < order.indexOf("url"), "the URL after the page: " + order);
+      assertEquals(1, java.util.Collections.frequency(order, "url"), order.toString());
     }
   }
 
