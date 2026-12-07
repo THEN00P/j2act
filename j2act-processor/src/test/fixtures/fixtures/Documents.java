@@ -16,6 +16,8 @@ public class Documents extends ComponentTag {
       head(
         title("Users"),
         meta().withCharset("utf-8"),
+        html( // expect: html in head(...): the browser's parser drops its tag
+          meta()),
         div("late")), // expect: div in head(...): the browser's parser ends the head before it
       body(
         div("content"),
@@ -36,7 +38,9 @@ public class Documents extends ComponentTag {
           p("one")),
         body(
           p("two")),
-        div("after"));
+        div("after"),
+        each(java.util.List.of("a"), x -> // expect: each(...) in html(...): the browser's parser puts its rows into a body
+          div(x)));
     }
   }
 

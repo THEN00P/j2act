@@ -34,7 +34,7 @@ class NestingTest {
   private static final List<String> DOCUMENT = Arrays.asList("html", "head", "body", "title", "style", "script",
     "noscript", "meta", "link", "base");
   private static final Set<String> VOIDS = new java.util.HashSet<>(Arrays.asList("hr", "input", "img", "br", "col",
-    "meta", "link", "base"));
+    "meta", "link", "base", "html", "head", "body"));
 
   @Test
   void theTableSaysWhereTheParserMovesWhatStandsBetweenTwoComments() {
@@ -88,6 +88,11 @@ class NestingTest {
       }
     }
     assertTrue(wrong.isEmpty(), String.join("\n", wrong));
+    // Between two comments a dropped start tag and an ended head look alike, as nothing stands there either way: "in
+    // head" ignores a head start tag and drops an html one, where anything else not of a head ends it.
+    assertEquals(Nesting.Repair.DROPS, Nesting.repair("html", head).repair);
+    assertEquals(Nesting.Repair.DROPS, Nesting.repair("head", head).repair);
+    assertEquals(Nesting.Repair.CLOSES, Nesting.repair("body", head).repair);
   }
 
   /** An html nested in a view is not a page's: the parser drops it, and with it a head or body inside it. */
@@ -118,9 +123,9 @@ class NestingTest {
       html.append("text");
     } else if (VOIDS.contains(child)) {
       html.append('<').append(child).append(" data-t>");
-    } else if (child.equals("head")) {
-      // Text in a head would end it: a head holds what belongs there.
-      html.append("<head data-t><meta></head>");
+    } else if (child.equals("html") || child.equals("head") || child.equals("body")) {
+      // Their end tags end more than themselves, and text in a head would end it: start tags alone, held as void.
+      html.append('<').append(child).append(" data-t>");
     } else {
       html.append('<').append(child).append(" data-t>x</").append(child).append('>');
     }
@@ -129,9 +134,9 @@ class NestingTest {
     Node a = comment(doc, "a");
     Node b = comment(doc, "b");
     Nesting.Fix fix = Nesting.repair(child, open);
-    // A dropped tag keeps what is around it together only where text would stay, and what it held goes there too.
+    // What a dropped tag held stays only where its text would; one that holds nothing keeps what is around it.
     boolean predicted = fix == null || fix.repair == Nesting.Repair.EMPTIES
-      || fix.repair == Nesting.Repair.DROPS && Nesting.repair(null, open) == null;
+      || fix.repair == Nesting.Repair.DROPS && (VOIDS.contains(child) || Nesting.repair(null, open) == null);
     // A repair can move what came before too, as the adoption agency does for an a in an a.
     if (predicted && (a == null || b == null || !innermost.equals(a.getParentNode().getLocalName()))) {
       return "the parser did not keep the open elements " + open + ": " + BrowserParse.canonical(doc);

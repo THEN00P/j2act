@@ -437,7 +437,10 @@ final class Checks {
    * An html(...) a view starts with is a page's, and the renderer places what it holds itself (ADR 0007): it takes
    * the head out into the head it writes, renders the rest after it with nothing open around it, and cuts nothing
    * there. So each child is looked at as the renderer has it, as a root of its own, and the parser's rules for the
-   * html element itself, which would only say how it fills in a head or a body, are not asked.
+   * html element itself, which would only say how it fills in a head or a body, are not asked. But for the rows of an
+   * each(...), which stand between markers of their own: what is not a body starts one, which its end marker goes into
+   * and its start marker does not. A helper's html(...) counts as a page's too, as a helper building the whole page
+   * is the common case; one placed inside an element is not told apart.
    */
   private void page(Node call, Scope scope) {
     Node root = chainRoot(call);
@@ -445,7 +448,17 @@ final class Checks {
       if (c == root || c.name.equals("with")) {
         nested.add(c);
         for (Node arg : c.args) {
-          for (Node tag : tags(arg, scope)) {
+          List<Node> tags = tags(arg, scope);
+          if (arg.is(Node.Kind.CALL, "each")) {
+            for (Node tag : tags) {
+              if (!chainRoot(tag).name.equals("body")) {
+                report(arg, scope, "each(...) in html(...): the browser's parser puts its rows into a body it makes and"
+                  + " the markers around each row apart, so their patches fail; put them in body(...) (ADR 0036)");
+                break;
+              }
+            }
+          }
+          for (Node tag : tags) {
             chain(tag, j2act.internal.html.Nesting.Open.push(null, chainRoot(tag).name), scope);
           }
         }

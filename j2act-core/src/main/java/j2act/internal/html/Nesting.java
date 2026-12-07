@@ -200,6 +200,10 @@ public final class Nesting {
       return child != null && (child.equals("col") || child.equals("template")) ? null : new Fix(Repair.CLOSES, open);
     }
     if (parent.equals("head")) {
+      if (child != null && (child.equals("html") || child.equals("head"))) {
+        // "In head" ignores a head start tag, and takes an html one by the "in body" rules, which drop it.
+        return new Fix(Repair.DROPS, open);
+      }
       return child != null && IN_HEAD.contains(child) ? null : new Fix(Repair.CLOSES, open);
     }
     Open select = null;
