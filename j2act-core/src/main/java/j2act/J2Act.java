@@ -683,36 +683,31 @@ public final class J2Act implements AutoCloseable {
     }
   }
 
-  private static final Object[] SHARED_LOCKS = new Object[64];
-
-  static {
-    for (int i = 0; i < SHARED_LOCKS.length; i++) {
-      SHARED_LOCKS[i] = new Object();
-    }
-  }
-
   /**
-   * The lock under which a store is made here, by its class and key: a page's first lookup, another server opening
-   * it, and a takeover all take the same one, so only one of them makes it.
+   * The store each key is being made into, by the thread making it: one maker per key, so the hub that consumes the
+   * snapshot is the one that stays, and a lookup of the same key meanwhile waits for it. A store whose constructor looks
+   * up another key makes that one on its own: keys never share a lock, so stores that look each other up in no cycle
+   * never wait for each other.
    */
-  private static Object sharedLock(SharedId id) {
-    return SHARED_LOCKS[Math.floorMod(id.hashCode(), SHARED_LOCKS.length)];
+  private final Map<SharedId, Making> making = new ConcurrentHashMap<>();
+
+  private static final class Making {
+    final Thread maker = Thread.currentThread();
+    final java.util.concurrent.CompletableFuture<SharedHub> made = new java.util.concurrent.CompletableFuture<>();
   }
 
   /** The live hub for the key, made or revived, with one more holder. */
   private SharedHub joinShared(Class<? extends Store> type, Object key) {
     SharedId id = new SharedId(type, key);
+    // Before the key's check: the first store class decides whether the checks are on.
+    noticeStoreClass(type);
     checkKey(type, key, shared.get(id));
     while (true) {
       SharedHub entry = shared.get(id);
       if (entry == null) {
-        // One maker per key, so the hub that consumes the snapshot is the one that stays.
-        synchronized (sharedLock(id)) {
-          entry = shared.get(id);
-          if (entry == null) {
-            entry = newShared(type, key);
-            shared.put(id, entry);
-          }
+        entry = makeOrAwait(id, type, key);
+        if (entry == null) {
+          continue; // The maker failed; this lookup makes it again.
         }
       }
       synchronized (entry) {
@@ -771,6 +766,36 @@ public final class J2Act implements AutoCloseable {
   }
 
 
+  /** The hub this thread made for id, or the one another thread made meanwhile; null when that one failed. */
+  private SharedHub makeOrAwait(SharedId id, Class<? extends Store> type, Object key) {
+    Making mine = new Making();
+    Making other = making.putIfAbsent(id, mine);
+    if (other != null) {
+      if (other.maker == Thread.currentThread()) {
+        throw new IllegalStateException(type.getName() + " looks up its own key while it is being made (ADR 0037)");
+      }
+      try {
+        return other.made.join();
+      } catch (java.util.concurrent.CompletionException | java.util.concurrent.CancellationException failed) {
+        return null;
+      }
+    }
+    try {
+      SharedHub entry = shared.get(id);
+      if (entry == null) {
+        entry = newShared(type, key);
+        shared.put(id, entry);
+      }
+      mine.made.complete(entry);
+      return entry;
+    } catch (RuntimeException | Error e) {
+      mine.made.completeExceptionally(e);
+      throw e;
+    } finally {
+      making.remove(id, mine);
+    }
+  }
+
   /** A hub for the key, with its Retained State back if it saved some, and its store made on its lane. */
   private SharedHub newShared(Class<? extends Store> type, Object key) {
     // No user's request: a shared store reads nobody's identity (ADR 0037).
@@ -779,10 +804,11 @@ public final class J2Act implements AutoCloseable {
     hub.sharedFor = entry;
     hub.host.unread = () -> idleShared(entry);
     String storageId = entry.storageId();
+    boolean restored = false;
     try {
       Optional<String> stored = snapshots.storage.load(storageId);
       if (stored.isPresent()) {
-        snapshots.storage.delete(storageId);
+        restored = true;
         Retained.Snapshot snapshot = Retained.decode(stored.get());
         if (snapshot.expiresAt > clock.millis()) {
           hub.snapshot.restore(new ConcurrentHashMap<>(snapshot.entries));
@@ -794,6 +820,14 @@ public final class J2Act implements AutoCloseable {
     // Its effects need no socket: they run for everyone.
     hub.goLive();
     makeStore(entry, type, key);
+    if (restored) {
+      // Only now: a store whose constructor or injection failed leaves its state for the next lookup to restore.
+      try {
+        snapshots.storage.delete(storageId);
+      } catch (RuntimeException e) {
+        log(System.Logger.Level.WARNING, "a shared store's restored retained state could not be deleted", e);
+      }
+    }
     return entry;
   }
 

@@ -123,6 +123,12 @@ final class SharedHub {
 
   /** A value as the app's JSON writes it, or as it prints. */
   private static String plain(J2Act engine, Object o) {
+    // Keys equal to each other are equal here, and keys that are not are not: JSON writes -0.0 as it writes 0.0, which
+    // Double's and Float's equals tell apart, so their own text is written for the negative zero.
+    if ((o instanceof Double || o instanceof Float) && ((Number) o).doubleValue() == 0
+      && 1 / ((Number) o).doubleValue() < 0) {
+      return "-0.0";
+    }
     try {
       return engine.json.write(o);
     } catch (RuntimeException e) {
