@@ -48,7 +48,13 @@ final class Lane implements Executor {
 
   private void schedule() {
     if (scheduled.compareAndSet(false, true)) {
-      pool.execute(this::drain);
+      try {
+        pool.execute(this::drain);
+      } catch (RuntimeException refused) {
+        // Nothing drains: the next task schedules again (the engine's pool, J2Act.submit, retries on its own).
+        scheduled.set(false);
+        throw refused;
+      }
     }
   }
 

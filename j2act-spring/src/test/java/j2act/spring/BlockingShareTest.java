@@ -61,7 +61,7 @@ class BlockingShareTest {
   @Test
   void aThreadPerTaskExecutorHasNoLimit() {
     SimpleAsyncTaskExecutor unlimited = new SimpleAsyncTaskExecutor();
-    assertFalse(J2ActAutoConfiguration.makesCallerWait(unlimited));
+    assertFalse(J2ActAutoConfiguration.cannotUse(unlimited));
     assertEquals(Integer.MAX_VALUE, J2ActAutoConfiguration.blockingShare(unlimited));
   }
 
@@ -71,24 +71,42 @@ class BlockingShareTest {
     for (int limit : new int[] {0, 2, 8}) {
       SimpleAsyncTaskExecutor limited = new SimpleAsyncTaskExecutor();
       limited.setConcurrencyLimit(limit);
-      assertTrue(J2ActAutoConfiguration.makesCallerWait(limited), "limit " + limit);
+      assertTrue(J2ActAutoConfiguration.cannotUse(limited), "limit " + limit);
     }
   }
 
-  /** A pool that runs a task on its caller when full makes the caller do it; one that refuses it is fine. */
+  /**
+   * A pool that runs a task on its caller when full makes the caller do it, and one that discards loses work nothing
+   * hears of: neither is used, as Spring's ThreadPoolTaskExecutor or as a plain ThreadPoolExecutor. One that refuses is.
+   */
   @Test
-  void aPoolRunningTasksOnItsCallerIsNotUsed() {
-    ThreadPoolTaskExecutor callerRuns = pool(2, 2, 0);
-    callerRuns.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+  void aPoolThatDoesNotRefuseIsNotUsed() {
+    java.util.concurrent.RejectedExecutionHandler[] bad = {new ThreadPoolExecutor.CallerRunsPolicy(),
+      new ThreadPoolExecutor.DiscardPolicy(), new ThreadPoolExecutor.DiscardOldestPolicy()};
+    for (java.util.concurrent.RejectedExecutionHandler policy : bad) {
+      ThreadPoolTaskExecutor spring = pool(2, 2, 0);
+      spring.setRejectedExecutionHandler(policy);
+      spring.initialize();
+      ThreadPoolExecutor plain = new ThreadPoolExecutor(2, 2, 1, java.util.concurrent.TimeUnit.SECONDS,
+        new java.util.concurrent.ArrayBlockingQueue<>(4), policy);
+      try {
+        assertTrue(J2ActAutoConfiguration.cannotUse(spring), policy.getClass().getSimpleName());
+        assertTrue(J2ActAutoConfiguration.cannotUse(plain), policy.getClass().getSimpleName());
+      } finally {
+        spring.shutdown();
+        plain.shutdownNow();
+      }
+    }
     ThreadPoolTaskExecutor aborts = pool(2, 2, 0);
-    callerRuns.initialize();
     aborts.initialize();
+    ThreadPoolExecutor plain = new ThreadPoolExecutor(2, 2, 1, java.util.concurrent.TimeUnit.SECONDS,
+      new java.util.concurrent.ArrayBlockingQueue<>(4));
     try {
-      assertTrue(J2ActAutoConfiguration.makesCallerWait(callerRuns));
-      assertFalse(J2ActAutoConfiguration.makesCallerWait(aborts));
+      assertFalse(J2ActAutoConfiguration.cannotUse(aborts));
+      assertFalse(J2ActAutoConfiguration.cannotUse(plain));
     } finally {
-      callerRuns.shutdown();
       aborts.shutdown();
+      plain.shutdownNow();
     }
   }
 

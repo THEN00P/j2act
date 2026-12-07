@@ -294,9 +294,9 @@ final class Snapshots {
   private void deleteOnceSaved(String id) {
     CompletableFuture<Void> saving = inFlight.get(id);
     if (saving != null) {
-      saving.whenComplete((v, e) -> engine.executor.execute(() -> delete(id)));
+      saving.whenComplete((v, e) -> engine.submit(() -> delete(id)));
     } else {
-      engine.executor.execute(() -> delete(id));
+      engine.submit(() -> delete(id));
     }
   }
 

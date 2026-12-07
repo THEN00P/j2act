@@ -426,12 +426,12 @@ public final class Reactive {
     if (tab == null) {
       throw new IllegalStateException("async(...) needs a tab: call it from a memo, a handler or an action");
     }
-    CompletableFuture<R> result = new CompletableFuture<>();
+    AsyncFuture<R> result = new AsyncFuture<>();
     LoadThread thread = new LoadThread();
     if (tab.lane.isCurrent()) {
       tab.rt.onSupersede(thread::interrupt);
     }
-    tab.engine.work.execute(tab, () -> {
+    result.task = tab.engine.work.execute(tab, () -> {
       if (!thread.begin()) {
         result.cancel(false);
         return;
@@ -449,6 +449,41 @@ public final class Reactive {
       }
     }, () -> result.completeExceptionally(new java.util.concurrent.RejectedExecutionException("the executor refused it")));
     return result;
+  }
+
+  /**
+   * The future of an async(...): a thread that waits for it before it started runs it itself, so a body waiting for a
+   * load, which waits for another, needs no more of the pool's threads than its own (ADR 0037).
+   */
+  private static final class AsyncFuture<R> extends CompletableFuture<R> {
+    volatile Work.Task task;
+
+    private void runIfWaiting() {
+      Work.Task t = task;
+      if (t != null && !isDone()) {
+        t.runHere();
+      }
+    }
+
+    @Override public R get() throws InterruptedException, java.util.concurrent.ExecutionException {
+      runIfWaiting();
+      return super.get();
+    }
+
+    @Override public R get(long timeout, java.util.concurrent.TimeUnit unit)
+      throws InterruptedException, java.util.concurrent.ExecutionException, java.util.concurrent.TimeoutException {
+      runIfWaiting();
+      return super.get(timeout, unit);
+    }
+
+    @Override public R join() {
+      runIfWaiting();
+      return super.join();
+    }
+
+    @Override public <U> CompletableFuture<U> newIncompleteFuture() {
+      return new CompletableFuture<>();
+    }
   }
 
   /** The thread one async(...) runs on, so a newer run can stop its blocking work. */

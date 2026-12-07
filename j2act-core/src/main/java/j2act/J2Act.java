@@ -1489,7 +1489,7 @@ public final class J2Act implements AutoCloseable {
     long now = clock.millis();
     if (now - lastStorageSweep >= 60_000) {
       lastStorageSweep = now;
-      executor.execute(() -> {
+      submit(() -> {
         try {
           snapshots.storage.sweep(Instant.ofEpochMilli(now));
         } catch (RuntimeException e) {
@@ -1765,6 +1765,24 @@ public final class J2Act implements AutoCloseable {
     }
   }
 
+  /** How long a task the executor refused waits before it is handed over again. */
+  static final long RETRY_MILLIS = 50;
+
+  /**
+   * Hands the engine's own task to the executor, which may refuse it when full (withExecutor): then it goes again a
+   * little later, from the sweeper, until it is taken or the engine closes. A lane's drain, a sweep or a deletion must
+   * run, and nothing would hand it over again.
+   */
+  void submit(Runnable task) {
+    try {
+      executor.execute(task);
+    } catch (RuntimeException refused) {
+      warnOnce("executor-refused", "the executor refused j2act's own work (" + refused + "); it goes again every "
+        + RETRY_MILLIS + " ms until it is taken. Give j2act an executor with room for its lanes (ADR 0037).");
+      afterMillis(RETRY_MILLIS, () -> submit(task));
+    }
+  }
+
   /** Runs task on the sweeper thread after a delay. */
   void afterMillis(long millis, Runnable task) {
     try {
@@ -1912,6 +1930,7 @@ public final class J2Act implements AutoCloseable {
      * another executor does not carry over to this one, and one given with this very executor stays.
      */
     public Builder withExecutor(Executor executor) {
+      requireUsable(executor);
       if (executor != this.executor) {
         this.executorShare = 0;
       }
@@ -1925,9 +1944,17 @@ public final class J2Act implements AutoCloseable {
      * executor: a later withExecutor of another one drops it, and {@link #withBlockingWork} overrides it.
      */
     public Builder withExecutor(Executor executor, int blockingShare) {
+      requireUsable(executor);
       this.executor = executor;
       this.executorShare = blockingShare;
       return this;
+    }
+
+    private static void requireUsable(Executor executor) {
+      String problem = executor == null ? null : Work.unusable(executor);
+      if (problem != null) {
+        throw new IllegalArgumentException("j2act cannot use this executor: " + problem + " (ADR 0037)");
+      }
     }
 
     private int blockingWork;
