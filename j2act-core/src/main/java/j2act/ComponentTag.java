@@ -54,15 +54,66 @@ public abstract class ComponentTag<T extends ComponentTag<T>> implements DomCont
   }
 
   /** Slot identity among repeated siblings; never rendered (ADR 0019). */
-  public final T withKey(Object key) {
+  public T withKey(Object key) {
     this.key = key;
     return self();
   }
 
   /** This component as its own class, for a builder of a base class shared by several components. */
   @SuppressWarnings("unchecked")
-  protected final T self() {
+  protected T self() {
     return (T) this;
+  }
+
+  /**
+   * Fails at once for a component whose type argument is a class it is not: a chain after withKey(...) would cast it
+   * to that class. The processor reports it at compile time, but for a class declared inside a method, which it does
+   * not see.
+   */
+  protected ComponentTag() {
+    String wrong = SELF_TYPE.get(getClass());
+    if (wrong != null) {
+      throw new IllegalStateException(wrong);
+    }
+  }
+
+  private static final ClassValue<String> SELF_TYPE = new ClassValue<String>() {
+    @Override protected String computeValue(Class<?> type) {
+      return selfTypeProblem(type);
+    }
+  };
+
+  /** What is wrong with the class a component passes to ComponentTag, or null; a raw one passes nothing to check. */
+  static String selfTypeProblem(Class<?> type) {
+    java.util.Map<java.lang.reflect.TypeVariable<?>, java.lang.reflect.Type> bound = new java.util.HashMap<>();
+    for (Class<?> c = type; c != ComponentTag.class; ) {
+      java.lang.reflect.Type parent = c.getGenericSuperclass();
+      if (!(parent instanceof java.lang.reflect.ParameterizedType)) {
+        if (!(parent instanceof Class) || ((Class<?>) parent).getTypeParameters().length > 0) {
+          return null;
+        }
+        c = (Class<?>) parent;
+        continue;
+      }
+      java.lang.reflect.ParameterizedType p = (java.lang.reflect.ParameterizedType) parent;
+      Class<?> raw = (Class<?>) p.getRawType();
+      java.lang.reflect.TypeVariable<?>[] vars = raw.getTypeParameters();
+      java.lang.reflect.Type[] args = p.getActualTypeArguments();
+      for (int i = 0; i < vars.length; i++) {
+        java.lang.reflect.Type arg = args[i];
+        bound.put(vars[i], arg instanceof java.lang.reflect.TypeVariable && bound.containsKey(arg) ? bound.get(arg) : arg);
+      }
+      c = raw;
+    }
+    java.lang.reflect.Type self = bound.get(ComponentTag.class.getTypeParameters()[0]);
+    Class<?> selfClass = self instanceof Class ? (Class<?>) self
+      : self instanceof java.lang.reflect.ParameterizedType
+        ? (Class<?>) ((java.lang.reflect.ParameterizedType) self).getRawType() : null;
+    if (selfClass == null || selfClass.isAssignableFrom(type)) {
+      return null;
+    }
+    return type.getName() + " passes " + selfClass.getName() + " as its own type to ComponentTag, so a chain after"
+      + " withKey(...) would cast it to that class; pass " + type.getSimpleName() + " itself (ADR 0031)";
   }
 
   /** A tracked input, written by a with* builder: the only field a parent's description hands over. */

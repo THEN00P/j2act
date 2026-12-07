@@ -146,8 +146,10 @@ final class Checks {
 
   /**
    * A component passes its own class to ComponentTag, as a tag does to Tag: withKey(...) returns that type, so a chain
-   * goes on with the component's own builders. Another class there compiles and fails at run time, where the chain
-   * casts this component to it; no class there gives withKey(...) back as a plain ComponentTag, which ends the chain.
+   * goes on with the component's own builders. A class it is not compiles and fails at run time, where the chain casts
+   * this component to it, and so does a class that passes its type parameter on but can be made: new Base<Other>().
+   * A subclass of a component inherits its argument, which it is. No class there gives withKey(...) back as a plain
+   * ComponentTag, which ends the chain. Local classes, which the processor does not see, fail when made.
    */
   private void componentSelfType(TypeElement type, Scope scope) {
     if (type.getKind() != ElementKind.CLASS || !scope.isType(type, COMPONENT)
@@ -176,16 +178,21 @@ final class Checks {
       }
       t = next;
     }
+    String name = type.getSimpleName().toString();
     if (argument != null && argument.getKind() == TypeKind.TYPEVAR) {
       // An abstract base passes its own parameter on; the class that fixes it is checked in turn.
+      if (!type.getModifiers().contains(javax.lang.model.element.Modifier.ABSTRACT)) {
+        source.report(Diagnostic.Kind.ERROR, "j2act: " + name + " passes its type parameter on to ComponentTag but"
+          + " can be made, so new " + name + "<Other>() would be cast to Other after withKey(...); make it abstract and"
+          + " give each component a class of its own", type);
+      }
       return;
     }
-    String name = type.getSimpleName().toString();
     if (raw) {
       source.report(Diagnostic.Kind.WARNING, "j2act: " + name + " extends a component class without a type argument,"
         + " so withKey(...) returns a plain ComponentTag and ends a chain of its builders; pass the class itself, as in"
         + " extends ComponentTag<" + name + ">", type);
-    } else if (argument != null && !types.isSameType(types.erasure(argument), types.erasure(type.asType()))) {
+    } else if (argument != null && !types.isSubtype(type.asType(), argument)) {
       source.report(Diagnostic.Kind.ERROR, "j2act: " + name + " passes " + argument + " as its own type, so a chain"
         + " after withKey(...) casts it to that class and fails at run time; pass " + name + " itself", type);
     }

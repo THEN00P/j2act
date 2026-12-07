@@ -142,7 +142,7 @@ class J2ActPluginTest {
       + "dependencies {\n  implementation 'io.github.then00p.j2act:j2act-html:" + J2ActPlugin.VERSION + "'\n}\n");
     write("src/main/java/demo/Home.java", "package demo;\n\n"
       + "import static j2act.Reactive.*;\nimport static j2act.html.TagCreator.*;\n\n"
-      + "public class Home extends j2act.LiveComponent {\n"
+      + "public class Home extends j2act.LiveComponent<Home> {\n"
       + "  @Override protected j2act.View setup() {\n"
       + "    var name = createSignal(\"Ada\");\n"
       + "    return () -> div(p(\"hello \" + name.get()), button(\"x\").onClick(e -> name.set(\"Grace\")));\n"

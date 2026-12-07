@@ -47,6 +47,24 @@ public class SelfTypes extends ComponentTag<SelfTypes> {
     }
   }
 
+  /** A subclass of a component inherits its argument, which it is. */
+  public static final class Special extends SelfTypes {
+  }
+
+  public static final class Row<T> extends ComponentTag<Row<String>> { // expect: Row passes fixtures.SelfTypes.Row<java.lang.String> as its own type
+
+    @Override protected View setup() {
+      return () -> p("row");
+    }
+  }
+
+  public static class Open<T extends Open<T>> extends ComponentTag<T> { // expect: Open passes its type parameter on to ComponentTag but can be made
+
+    @Override protected View setup() {
+      return () -> p("open");
+    }
+  }
+
   public static final class Borrowed extends ComponentTag<SelfTypes> { // expect: Borrowed passes fixtures.SelfTypes as its own type
 
     @Override protected View setup() {

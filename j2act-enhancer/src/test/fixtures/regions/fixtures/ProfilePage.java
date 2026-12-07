@@ -28,7 +28,7 @@ public final class ProfilePage extends LiveComponent<ProfilePage> {
   }
 
   /** Takes the profile once in its view and reads it in a region, as a row keeps its item. */
-  public static final class Kept extends j2act.ComponentTag {
+  public static final class Kept extends j2act.ComponentTag<Kept> {
     private final j2act.Prop<j2act.Stored<Profile>> profile = prop();
 
     Kept with(j2act.Stored<Profile> store) {

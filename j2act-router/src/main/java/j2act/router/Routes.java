@@ -47,7 +47,10 @@ public final class Routes {
     return new Router(Arrays.asList(children));
   }
 
-  public static Route page(String path, Class<? extends LiveComponent<?>> pageClass) {
+  // The class's bound is raw: a generic page's class literal, Report.class, is a Class<Report>, which no bound naming
+  // a type argument takes.
+  @SuppressWarnings("rawtypes")
+  public static Route page(String path, Class<? extends LiveComponent> pageClass) {
     return new Route(Kind.PAGE, path, pageClass, null, Collections.emptyList());
   }
 
@@ -57,11 +60,13 @@ public final class Routes {
   }
 
   /** Wraps the child routes in a layout that renders them via render(DomContent content). */
-  public static Route layout(Class<? extends Layout<?>> layoutClass, Route... children) {
+  @SuppressWarnings("rawtypes")
+  public static Route layout(Class<? extends Layout> layoutClass, Route... children) {
     return layout("/", layoutClass, children);
   }
 
-  public static Route layout(String path, Class<? extends Layout<?>> layoutClass, Route... children) {
+  @SuppressWarnings("rawtypes")
+  public static Route layout(String path, Class<? extends Layout> layoutClass, Route... children) {
     return new Route(Kind.LAYOUT, path, layoutClass, null, Arrays.asList(children));
   }
 
@@ -82,7 +87,8 @@ public final class Routes {
   }
 
   /** The page shown for notFound(), with a 404 status, inside the layouts around it. */
-  public static Route fallback(Class<? extends LiveComponent<?>> pageClass) {
+  @SuppressWarnings("rawtypes")
+  public static Route fallback(Class<? extends LiveComponent> pageClass) {
     return new Route(Kind.FALLBACK, "/", pageClass, null, Collections.emptyList());
   }
 
