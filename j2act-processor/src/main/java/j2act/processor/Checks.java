@@ -192,10 +192,38 @@ final class Checks {
       source.report(Diagnostic.Kind.WARNING, "j2act: " + name + " extends a component class without a type argument,"
         + " so withKey(...) returns a plain ComponentTag and ends a chain of its builders; pass the class itself, as in"
         + " extends ComponentTag<" + name + ">", type);
-    } else if (argument != null && !types.isSubtype(type.asType(), argument)) {
+    } else if (argument != null && !fitsSelf(type, argument)) {
       source.report(Diagnostic.Kind.ERROR, "j2act: " + name + " passes " + argument + " as its own type, so a chain"
         + " after withKey(...) casts it to that class and fails at run time; pass " + name + " itself", type);
     }
+  }
+
+  /**
+   * Whether a component is the class it passes, and passes its own class with its own type parameters: Row<T> passing
+   * Row<T>, not Row<String>. Compared class first, then argument by argument, since javac and ECJ do not agree on
+   * isSubtype for a member of a generic class (Outer<P>.Inner).
+   */
+  private boolean fitsSelf(TypeElement type, TypeMirror argument) {
+    Element named = types.asElement(argument);
+    if (!(named instanceof TypeElement)
+        || !types.isSubtype(types.erasure(type.asType()), types.erasure(argument))) {
+      return false;
+    }
+    if (!named.equals(type)) {
+      // A subclass of a component inherits its argument, which it is.
+      return true;
+    }
+    List<? extends TypeMirror> arguments = ((DeclaredType) argument).getTypeArguments();
+    List<? extends javax.lang.model.element.TypeParameterElement> parameters = type.getTypeParameters();
+    if (arguments.isEmpty()) {
+      return true;
+    }
+    for (int i = 0; i < parameters.size(); i++) {
+      if (i >= arguments.size() || !types.isSameType(arguments.get(i), parameters.get(i).asType())) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private void scan(Node node, Scope scope, boolean allowsUnsafe) {

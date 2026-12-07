@@ -47,6 +47,24 @@ public class SelfTypes extends ComponentTag<SelfTypes> {
     }
   }
 
+  /** A member of a generic class passes itself, which javac and ECJ both take. */
+  public static class Outer<P> {
+
+    public class Inner extends ComponentTag<Inner> {
+
+      @Override protected View setup() {
+        return () -> p("inner");
+      }
+    }
+
+    public class Rows<T> extends ComponentTag<Rows<T>> {
+
+      @Override protected View setup() {
+        return () -> p("rows");
+      }
+    }
+  }
+
   /** A subclass of a component inherits its argument, which it is. */
   public static final class Special extends SelfTypes {
   }

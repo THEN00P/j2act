@@ -54,9 +54,10 @@ public abstract class ComponentTag<T extends ComponentTag<T>> implements DomCont
   }
 
   /** Slot identity among repeated siblings; never rendered (ADR 0019). */
+  @SuppressWarnings("unchecked")
   public T withKey(Object key) {
     this.key = key;
-    return self();
+    return (T) this;
   }
 
   /** This component as its own class, for a builder of a base class shared by several components. */
@@ -71,20 +72,35 @@ public abstract class ComponentTag<T extends ComponentTag<T>> implements DomCont
    * not see.
    */
   protected ComponentTag() {
-    String wrong = SELF_TYPE.get(getClass());
-    if (wrong != null) {
-      throw new IllegalStateException(wrong);
+    if (!SELF_TYPE_FITS.get(getClass())) {
+      // Not kept: a class a debugger corrected checks again.
+      String wrong = selfTypeProblem(getClass());
+      if (wrong != null) {
+        throw new IllegalStateException(wrong);
+      }
     }
   }
 
-  private static final ClassValue<String> SELF_TYPE = new ClassValue<String>() {
-    @Override protected String computeValue(Class<?> type) {
-      return selfTypeProblem(type);
+  private static final ClassValue<Boolean> SELF_TYPE_FITS = new ClassValue<Boolean>() {
+    @Override protected Boolean computeValue(Class<?> type) {
+      return selfTypeProblem(type) == null;
     }
   };
 
-  /** What is wrong with the class a component passes to ComponentTag, or null; a raw one passes nothing to check. */
+  /**
+   * What is wrong with the class a component passes to ComponentTag, or null. A raw one passes nothing to check, and
+   * one whose signature names a class that is not there is not checked: its constructor ran before this did.
+   */
   static String selfTypeProblem(Class<?> type) {
+    try {
+      return selfTypeProblemOf(type);
+    } catch (TypeNotPresentException | java.lang.reflect.MalformedParameterizedTypeException
+        | java.lang.reflect.GenericSignatureFormatError e) {
+      return null;
+    }
+  }
+
+  private static String selfTypeProblemOf(Class<?> type) {
     java.util.Map<java.lang.reflect.TypeVariable<?>, java.lang.reflect.Type> bound = new java.util.HashMap<>();
     for (Class<?> c = type; c != ComponentTag.class; ) {
       java.lang.reflect.Type parent = c.getGenericSuperclass();
@@ -106,14 +122,32 @@ public abstract class ComponentTag<T extends ComponentTag<T>> implements DomCont
       c = raw;
     }
     java.lang.reflect.Type self = bound.get(ComponentTag.class.getTypeParameters()[0]);
+    if (self instanceof java.lang.reflect.TypeVariable) {
+      // Still a parameter where a component is made: new Base<Other>() would be cast to Other.
+      return type.getName() + " passes its type parameter " + self + " on to ComponentTag but is made, so a chain"
+        + " after withKey(...) would cast it to whatever that parameter was given; give it a class of its own that"
+        + " passes itself (ADR 0031)";
+    }
     Class<?> selfClass = self instanceof Class ? (Class<?>) self
       : self instanceof java.lang.reflect.ParameterizedType
         ? (Class<?>) ((java.lang.reflect.ParameterizedType) self).getRawType() : null;
-    if (selfClass == null || selfClass.isAssignableFrom(type)) {
+    if (selfClass == null) {
       return null;
     }
-    return type.getName() + " passes " + selfClass.getName() + " as its own type to ComponentTag, so a chain after"
-      + " withKey(...) would cast it to that class; pass " + type.getSimpleName() + " itself (ADR 0031)";
+    if (!selfClass.isAssignableFrom(type)) {
+      return type.getName() + " passes " + selfClass.getName() + " as its own type to ComponentTag, so a chain after"
+        + " withKey(...) would cast it to that class; pass " + type.getSimpleName() + " itself (ADR 0031)";
+    }
+    if (self instanceof java.lang.reflect.ParameterizedType
+        && !java.util.Arrays.equals(((java.lang.reflect.ParameterizedType) self).getActualTypeArguments(),
+          selfClass.getTypeParameters())) {
+      // Row<T> passes Row<String>: a Row<Integer> would hand out its Integers as Strings after withKey(...).
+      return type.getName() + " passes " + self.getTypeName() + " as its own type to ComponentTag; pass "
+        + selfClass.getSimpleName() + " with its own type parameters, as in " + selfClass.getSimpleName() + "<"
+        + java.util.Arrays.stream(selfClass.getTypeParameters()).map(java.lang.reflect.Type::getTypeName)
+          .collect(java.util.stream.Collectors.joining(", ")) + "> (ADR 0031)";
+    }
+    return null;
   }
 
   /** A tracked input, written by a with* builder: the only field a parent's description hands over. */

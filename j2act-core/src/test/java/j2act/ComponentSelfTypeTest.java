@@ -31,6 +31,22 @@ class ComponentSelfTypeTest {
   }
 
   @Test
+  void aLocalGenericComponentPassingItsParameterOnOrAnotherArgumentFailsWhenMade() {
+    class Open<T extends Open<T>> extends ComponentTag<T> {
+      @Override protected View setup() {
+        return () -> null;
+      }
+    }
+    class Row<T> extends ComponentTag<Row<String>> {
+      @Override protected View setup() {
+        return () -> null;
+      }
+    }
+    assertThrows(IllegalStateException.class, Open::new);
+    assertThrows(IllegalStateException.class, Row::new);
+  }
+
+  @Test
   void subclassesGenericComponentsAndRawOnesAreFine() {
     class Base extends ComponentTag<Base> {
       @Override protected View setup() {
@@ -51,7 +67,18 @@ class ComponentSelfTypeTest {
         return () -> null;
       }
     }
+    abstract class Based<B extends Based<B>> extends ComponentTag<B> {
+    }
+    class Line<X> extends Based<Line<X>> {
+      @Override protected View setup() {
+        return () -> null;
+      }
+    }
+    class Words extends Line<String> {
+    }
     assertDoesNotThrow(() -> new Special().withKey(1));
+    assertDoesNotThrow(() -> new Line<Integer>().withKey(1));
+    assertDoesNotThrow(() -> new Words().withKey(1));
     assertDoesNotThrow(() -> new Row<String>().withKey(1));
     assertDoesNotThrow(() -> new Card().withKey(1));
     assertDoesNotThrow(() -> new LiveComponent() {

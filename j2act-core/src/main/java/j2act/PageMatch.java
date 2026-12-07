@@ -18,9 +18,11 @@ public final class PageMatch {
     final String id;
     final Supplier<? extends ComponentTag<?>> factory;
 
-    public Frame(String id, Supplier<? extends ComponentTag<?>> factory) {
+    // The supplier's bound is raw, as Routes' class bounds are: one written as Supplier<ComponentTag> fits.
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public Frame(String id, Supplier<? extends ComponentTag> factory) {
       this.id = id;
-      this.factory = factory;
+      this.factory = (Supplier<? extends ComponentTag<?>>) (Supplier) factory;
     }
   }
 
@@ -39,7 +41,8 @@ public final class PageMatch {
   }
 
   /** A single page with no layouts or guards. */
-  public PageMatch(Supplier<? extends LiveComponent<?>> page, Map<String, String> params) {
+  @SuppressWarnings("rawtypes")
+  public PageMatch(Supplier<? extends LiveComponent> page, Map<String, String> params) {
     this(Collections.singletonList(new Frame("page", page)), params, Collections.emptyList(), null, 200);
   }
 
