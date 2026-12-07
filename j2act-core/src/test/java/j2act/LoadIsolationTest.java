@@ -482,6 +482,58 @@ class LoadIsolationTest {
     }
   }
 
+  /** A page whose action joins a load that ends once its thread is interrupted, and is interrupted while it waits. */
+  static final class JoinInterruptedPage extends LiveComponent {
+    static volatile Boolean stillInterrupted;
+    static volatile boolean ranOnWaiter;
+
+    @Override protected View setup() {
+      var go = action(() -> {
+        Thread waiter = Thread.currentThread();
+        java.util.concurrent.CompletableFuture<String> load = Reactive.async(() -> {
+          ranOnWaiter = Thread.currentThread() == waiter;
+          long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+          while (!Thread.currentThread().isInterrupted() && System.nanoTime() < until) {
+            Thread.onSpinWait();
+          }
+          return "ok";
+        });
+        new Thread(() -> {
+          try {
+            Thread.sleep(100);
+          } catch (InterruptedException ignored) {
+            // the test ends either way
+          }
+          waiter.interrupt();
+        }).start();
+        load.join();
+        stillInterrupted = Thread.interrupted();
+        return null;
+      });
+      return () -> T.page("j", T.div(T.button("go").onClick(e -> go.run())));
+    }
+  }
+
+  /** An interrupt that reaches a caller while join() runs its load on the caller's thread stays for the caller. */
+  @Test
+  void anInterruptWhileJoinRunsTheLoadStaysForTheCaller() {
+    JoinInterruptedPage.stillInterrupted = null;
+    JoinInterruptedPage.ranOnWaiter = false;
+    java.util.concurrent.ScheduledExecutorService later = Executors.newScheduledThreadPool(4);
+    // Every task waits a little before it runs, so the join claims the load before the pool does.
+    java.util.concurrent.Executor slow = task -> later.schedule(task, 50, TimeUnit.MILLISECONDS);
+    try (Harness h = new Harness(JoinInterruptedPage::new, b -> b.withExecutor(slow))) {
+      h.load();
+      h.connect();
+      h.click(Harness.clickOn(h.html, "go"));
+      Harness.eventually(() -> JoinInterruptedPage.stillInterrupted != null, "the action ended");
+      assertTrue(JoinInterruptedPage.ranOnWaiter, "the join ran the load");
+      assertTrue(JoinInterruptedPage.stillInterrupted, "the caller is still interrupted");
+    } finally {
+      later.shutdownNow();
+    }
+  }
+
   /** A pool that runs refused tasks on the caller, or discards them, is refused when it is handed over. */
   @Test
   void aPoolThatRunsOnItsCallerOrDiscardsIsNotTaken() {

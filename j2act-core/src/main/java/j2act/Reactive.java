@@ -488,10 +488,15 @@ public final class Reactive {
       return !interrupted;
     }
 
-    /** An interrupt meant for this run stops here. */
+    /**
+     * An interrupt meant for this run stops here; any other stays, as one for a caller that joined the load and runs it
+     * on its own thread (Work.Task.runHere).
+     */
     synchronized void end() {
       thread = null;
-      Thread.interrupted();
+      if (interrupted) {
+        Thread.interrupted();
+      }
     }
 
     synchronized void interrupt() {
