@@ -127,10 +127,18 @@ class ValueCell extends Cell {
 
   private enum Kind { MEMO, DERIVED, DEFERRED }
 
+  /** Lane-only. A reconnect makes a tab live again while a page it preloaded is still offscreen: that one waits on. */
   @Override void startParked() {
-    if (started != null && !disposed) {
-      started.write(true);
+    if (started == null || disposed) {
+      return;
     }
+    if (!tab.live() || creator != null && creator.preloading()) {
+      if (!tab.parked.contains(this)) {
+        tab.parked.add(this);
+      }
+      return;
+    }
+    started.write(true);
   }
 
   static ValueCell derived(Tab tab, String address, Supplier<?> source) {

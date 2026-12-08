@@ -157,6 +157,27 @@ class CreateFromTest {
     }
   }
 
+  @Test
+  void aReconnectLeavesAPreloadedPageParked() {
+    Consumer<J2Act.Builder> hold = b -> b.withPendingTimes(Duration.ofMinutes(5), Duration.ZERO);
+    try (Harness h = new Harness(ROUTES, hold)) {
+      h.load("/quick", Exchange.empty());
+      h.connect();
+      h.send("type", "preload", "url", "/saved");
+      settle(h);
+      settle(h);
+      assertEquals(1, mounts.get(), "the page is preloaded");
+      h.disconnect();
+      Harness.FakeConnection next = new Harness.FakeConnection();
+      h.engine.onMessage(next, Json.object("type", "hello", "tab", h.sid, "token", h.token));
+      next.await(0, m -> "ready".equals(m.get("type")));
+      settle(h);
+      settle(h);
+      assertEquals(1, mounts.get(), "the preload survived the reconnect");
+      assertEquals(0, saves.listeners.size(), "a page still offscreen does not subscribe when the tab goes live again");
+    }
+  }
+
   /** Everything given to the tab so far is done. */
   private static void settle(Harness h) {
     CompletableFuture<Void> done = new CompletableFuture<>();
