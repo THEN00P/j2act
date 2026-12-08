@@ -30,7 +30,7 @@ final class EffectCell extends Cell {
       return;
     }
     if (!tab.live() || owner != null && owner.preloading()) {
-      tab.parkedEffects.add(this);
+      tab.parked.add(this);
       return;
     }
     started = true;
@@ -57,6 +57,10 @@ final class EffectCell extends Cell {
         created -> node = created);
       return null;
     });
+  }
+
+  @Override void startParked() {
+    schedule();
   }
 
   @Override void dispose() {

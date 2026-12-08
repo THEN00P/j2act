@@ -239,6 +239,16 @@ onSettled(() -> {
 onSettled(() -> { notifications.markRead(id.get()); return null; });   // only once it was shown
 ```
 
+### createFrom: a listener kept as a value
+
+A value fed from outside the graph, such as a listener on a store or a device, is `createFrom` (Solid's `from`), never an effect with a constant to track: `createEffect(() -> 0, x -> store.onSaved(saved::set))` runs once at connect, and nothing in it says so. `createFrom(store::onSaved, store.saved())` takes a listener that returns what unsubscribes; `createFrom((next, error, complete) -> ...)` is Solid's full shape. Both unsubscribe when their owner unmounts. The processor warns about a `createEffect` whose first lambda only returns a literal.
+
+With an initial value it shows that value until the source sends one, and is not pending meanwhile (Solid's `loadingValue`). It subscribes when the page is live, as an effect starts: at connect, or when the navigation adopts a preloaded page. So a page that never connects holds no subscription, and a source that only calls on a change still has something to show. Without an initial value there is nothing to show, and the served page, or the stream behind a `loading(...)`, waits for its first value like any load, so it subscribes at once. Holding it to connect would leave that page waiting for a socket that comes only after the page arrives.
+
+```java
+var saved = createFrom(store::onSaved, store.saved());   // Runnable onSaved(Consumer<Integer>)
+```
+
 ### createRetained replaces onPersisting and onRestored
 
 ADR 0026 copied .NET's RegisterOnPersisting and RegisterOnRestoring: one hook copies live data into a retained field before a snapshot, the other runs after the first render when something came back. That splits one feature, "keep my draft", over two hooks and an extra field that only carries the value across, the class-lifecycle mistake setup-once avoids. Both hooks go. There is one primitive, createRetained, in two shapes:
@@ -495,6 +505,7 @@ Because the page's script waits for the end of the response, one load that hangs
 - Primitives need an owner; Solid lets a signal live without one.
 - Boundaries take a lambda for plain markup, since Java evaluates arguments first; JSX defers children for Solid.
 - `retry(fn, times, backoff)` and `withStaleOnError()`/`failed(x)` are extras Solid has no counterpart for.
+- `createFrom` with an initial value subscribes when the page is live, not when the memo is made; Solid's `from` has no initial value and subscribes as its memo first runs.
 - A component is a class with Prop fields and setup(), since Java has no props object or JSX; with* builders replace attributes.
 - The view re-runs as a whole instead of per expression, until compile-time regions (ADR 0036).
 - Retained signals, stores as container beans and the processor's name table have no Solid counterpart.

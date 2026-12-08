@@ -75,7 +75,7 @@ public final class Memo<T> extends Primitive implements Supplier<T> {
 
   @Override Cell createCell(Tab tab, String address) {
     if (source != null) {
-      return ValueCell.from(tab, address, source);
+      return ValueCell.from(tab, address, source, loading);
     }
     return asyncBody != null ? ValueCell.async(tab, address, asyncBody, staleOnError, deferred, loading)
       : ValueCell.memo(tab, address, body, loading);

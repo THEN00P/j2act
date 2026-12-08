@@ -40,12 +40,19 @@ class ValueCell extends Cell {
   /** A class swap's setup() brings the new code's lambda here too. */
   Reactive.From<Object> source;
   private final Scope creator = Tracking.scope();
+  /**
+   * createFrom with an initial value: true once its page went live, when the source subscribes (ADR 0031). Until then
+   * it shows the initial value and holds no subscription, so a page that never connects never subscribes. Null for a
+   * source without one: its first value is what the served page waits for, so that one subscribes at once.
+   */
+  private final ValueCell started;
 
   /** A plain value. */
   ValueCell(Tab tab, String address, Object initial, boolean ownedWrite) {
     super(tab, address);
     this.rt = tab.rt;
     this.source = null;
+    this.started = null;
     this.node = rt.signalNode(initial, ownedWrite);
   }
 
@@ -74,6 +81,7 @@ class ValueCell extends Cell {
     this.asyncBody = asyncBody;
     this.staleOnError = staleOnError;
     this.source = source;
+    this.started = source != null && loading != null ? new ValueCell(tab, address + ":started", false) : null;
     Node.Compute compute = this::compute;
     j2act.internal.signals.Runtime.Options<Object> options = null;
     if (loading != null) {
@@ -89,6 +97,7 @@ class ValueCell extends Cell {
     super(tab, address);
     this.rt = tab.rt;
     this.source = null;
+    this.started = null;
     Node.Compute body = compute.apply(this);
     this.node = rt.memoNode(body, options);
   }
@@ -110,13 +119,19 @@ class ValueCell extends Cell {
     return new ValueCell(tab, address, null, body, deferred ? Kind.DEFERRED : Kind.MEMO, staleOnError, null, loading);
   }
 
-  /** createFrom: subscribes under this node, so a dispose stops it. */
+  /** createFrom: subscribes under this node, so a dispose stops it; with an initial value, once the page is live. */
   @SuppressWarnings("unchecked")
-  static <T> ValueCell from(Tab tab, String address, Reactive.From<T> source) {
-    return new ValueCell(tab, address, null, null, Kind.MEMO, false, (Reactive.From<Object>) source, null);
+  static <T> ValueCell from(Tab tab, String address, Reactive.From<T> source, Object[] initial) {
+    return new ValueCell(tab, address, null, null, Kind.MEMO, false, (Reactive.From<Object>) source, initial);
   }
 
   private enum Kind { MEMO, DERIVED, DEFERRED }
+
+  @Override void startParked() {
+    if (started != null && !disposed) {
+      started.write(true);
+    }
+  }
 
   static ValueCell derived(Tab tab, String address, Supplier<?> source) {
     return derived(tab, address, source, null);
@@ -142,6 +157,13 @@ class ValueCell extends Cell {
     Tab previousTab = Tab.swapCurrent(tab);
     try {
       if (source != null) {
+        if (started != null && !(Boolean) started.read() && (!tab.live() || creator != null && creator.preloading())) {
+          // Not live yet: the initial value shows, and the page going live runs this again.
+          if (!tab.parked.contains(this)) {
+            tab.parked.add(this);
+          }
+          return new CompletableFuture<>();
+        }
         // A value may arrive on any thread, and belongs on the lane.
         return rt.from((next, error, complete) -> {
           Runnable stop = source.subscribe(
