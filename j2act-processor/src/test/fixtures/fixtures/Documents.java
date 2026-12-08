@@ -9,7 +9,7 @@ import j2act.View;
  * A page's view, html(head(...), body(...)): the renderer places what html(...) holds itself, its head into the head
  * it writes and the rest after it, so each of those is looked at as a root of its own.
  */
-public class Documents extends ComponentTag {
+public class Documents extends ComponentTag<Documents> {
 
   @Override protected View setup() {
     return () -> html(
@@ -28,7 +28,7 @@ public class Documents extends ComponentTag {
   }
 
   /** What stands directly in a page's html is rendered where it stands, and nothing there is cut. */
-  public static class Bare extends ComponentTag {
+  public static class Bare extends ComponentTag<Bare> {
 
     @Override protected View setup() {
       return () -> html(
@@ -45,7 +45,7 @@ public class Documents extends ComponentTag {
   }
 
   /** The same through with(...), whose arguments the enhancer cuts: what is below each is still looked at. */
-  public static class Built extends ComponentTag {
+  public static class Built extends ComponentTag<Built> {
 
     @Override protected View setup() {
       return () -> html()
