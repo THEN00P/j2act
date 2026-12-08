@@ -510,7 +510,76 @@ final class Checks {
     if (call.kind != Node.Kind.CALL || (call != root && !call.name.equals("with")) || !isTag(root, scope)) {
       return;
     }
+    if (root.name.equals("html")) {
+      page(call, scope);
+      return;
+    }
     nesting(call, j2act.internal.html.Nesting.Open.push(null, root.name), scope);
+  }
+
+  /**
+   * An html(...) a view starts with is a page's, and the renderer places what it holds itself (ADR 0007): it takes
+   * the head out into the head it writes, renders the rest after it with nothing open around it, and cuts nothing
+   * there. So each child is looked at as the renderer has it, as a root of its own, and the parser's rules for the
+   * html element itself, which would only say how it fills in a head or a body, are not asked. But for the rows of an
+   * each(...), which stand between markers of their own: what is not a body starts one, which its end marker goes into
+   * and its start marker does not. A helper's html(...) counts as a page's too, as a helper building the whole page
+   * is the common case; one placed inside an element is not told apart.
+   */
+  private void page(Node call, Scope scope) {
+    Node root = chainRoot(call);
+    for (Node c = call; c != null && c.kind == Node.Kind.CALL; c = c.receiver) {
+      if (c == root || c.name.equals("with")) {
+        nested.add(c);
+        for (Node arg : c.args) {
+          List<Node> tags = tags(arg, scope);
+          if (arg.is(Node.Kind.CALL, "each")) {
+            for (Node tag : tags) {
+              if (!chainRoot(tag).name.equals("body")) {
+                report(arg, scope, "each(...) in html(...): the browser's parser puts its rows into a body it makes and"
+                  + " the markers around each row apart, so their patches fail; put them in body(...) (ADR 0036)");
+                break;
+              }
+            }
+          }
+          for (Node tag : tags) {
+            chain(tag, j2act.internal.html.Nesting.Open.push(null, chainRoot(tag).name), scope);
+          }
+        }
+      }
+      if (c == root) {
+        break;
+      }
+    }
+  }
+
+  /** The tag calls an argument puts there: itself, or the rows an each(...) of it returns. */
+  private List<Node> tags(Node arg, Scope scope) {
+    List<Node> tags = new ArrayList<>();
+    if (isTag(chainRoot(arg), scope)) {
+      tags.add(arg);
+    } else if (arg.is(Node.Kind.CALL, "each") && arg.receiver == null && !arg.args.isEmpty()
+        && arg.args.get(arg.args.size() - 1).kind == Node.Kind.LAMBDA
+        && scope.isOwnedBy(scope.candidates(arg), TAG_HELPERS)) {
+      for (Node row : results(arg.args.get(arg.args.size() - 1))) {
+        if (isTag(chainRoot(row), scope)) {
+          tags.add(row);
+        }
+      }
+    }
+    return tags;
+  }
+
+  /** A tag call and the with(...) calls chained on it, whose arguments all go inside it. */
+  private void chain(Node tag, j2act.internal.html.Nesting.Open inside, Scope scope) {
+    for (Node c = tag; c != null && c.kind == Node.Kind.CALL; c = c.receiver) {
+      if (c == chainRoot(tag) || c.name.equals("with")) {
+        nesting(c, inside, scope);
+      }
+      if (c == chainRoot(tag)) {
+        break;
+      }
+    }
   }
 
   private void nesting(Node call, j2act.internal.html.Nesting.Open open, Scope scope) {
@@ -521,19 +590,7 @@ final class Checks {
       return;
     }
     for (Node arg : call.args) {
-      List<Node> tags = new ArrayList<>();
-      Node root = chainRoot(arg);
-      if (isTag(root, scope)) {
-        tags.add(arg);
-      } else if (arg.is(Node.Kind.CALL, "each") && arg.receiver == null && !arg.args.isEmpty()
-          && arg.args.get(arg.args.size() - 1).kind == Node.Kind.LAMBDA
-          && scope.isOwnedBy(scope.candidates(arg), TAG_HELPERS)) {
-        for (Node row : results(arg.args.get(arg.args.size() - 1))) {
-          if (isTag(chainRoot(row), scope)) {
-            tags.add(row);
-          }
-        }
-      }
+      List<Node> tags = tags(arg, scope);
       boolean reported = false;
       for (Node tag : tags) {
         String name = chainRoot(tag).name;
@@ -547,14 +604,7 @@ final class Checks {
             ? j2act.internal.html.Nesting.Open.push(fix.at.up, name)
           : fix.repair == j2act.internal.html.Nesting.Repair.WRAPS ? j2act.internal.html.Nesting.Open.push(open, name)
           : open;
-        for (Node c = tag; c != null && c.kind == Node.Kind.CALL; c = c.receiver) {
-          if (c == chainRoot(tag) || c.name.equals("with")) {
-            nesting(c, inside, scope);
-          }
-          if (c == chainRoot(tag)) {
-            break;
-          }
-        }
+        chain(tag, inside, scope);
       }
     }
   }
@@ -580,7 +630,7 @@ final class Checks {
         what = "ends the " + fix.at.name + " before it";
         break;
       case WRAPS:
-        what = "puts it into a " + (name.equals("col") ? "colgroup" : name.equals("tr") ? "tbody" : "tr") + " of its own";
+        what = "puts it into a " + fix.into + " of its own";
         break;
       case FOSTERS:
         what = "moves it out of the table, before it";
