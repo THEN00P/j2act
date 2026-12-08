@@ -238,6 +238,7 @@ final class Checks {
       transactionalSelfCall(node, scope);
       partGetters(node, scope);
       readerReadInShared(node, scope);
+      effectTrackingNothing(node, scope);
     } else if (node.kind == Node.Kind.REF) {
       transactionalSelfCall(node, scope);
     } else if (node.kind == Node.Kind.NEW && !allowsUnsafe && scope.isType(scope.typeNamed(node.type), UNSAFE_HTML)) {
@@ -660,6 +661,39 @@ final class Checks {
       node = node.receiver;
     }
     return node;
+  }
+
+  // ---- an effect that tracks nothing (ADR 0031)
+
+  /**
+   * createEffect(() -> 0, ...) runs its second half once, when the page is live: the constant stands in for a
+   * dependency, and nothing says what it means. A listener kept as a value is createFrom, and a one-off onSettled.
+   */
+  private void effectTrackingNothing(Node call, Scope scope) {
+    if (!call.name.equals("createEffect") || call.args.size() != 2 || call.args.get(0).kind != Node.Kind.LAMBDA
+        || !constant(call.args.get(0).body) || !scope.isOwnedBy(scope.candidates(call), REACTIVE)) {
+      return;
+    }
+    // A store has no moment its data is on screen, so onSettled is a component's alone.
+    report(call.args.get(0), scope, "createEffect's first lambda reads nothing reactive, so the effect runs once, when"
+      + " the page is live: keep a listener's latest value with createFrom(source::listen, initial), which subscribes"
+      + " then and stops with its owner" + (scope.isType(scope.type, COMPONENT) ? ", or run something once with"
+      + " onSettled(...)" : "") + " (ADR 0031)");
+  }
+
+  /** A literal, or a block that only returns one. */
+  private static boolean constant(Node body) {
+    if (body == null) {
+      return false;
+    }
+    if (body.kind == Node.Kind.LITERAL || body.kind == Node.Kind.STRING) {
+      return true;
+    }
+    if (body.kind == Node.Kind.OTHER && body.children.size() == 1 && body.children.get(0).kind == Node.Kind.RETURN) {
+      Node returned = body.children.get(0);
+      return returned.children.size() == 1 && constant(returned.children.get(0));
+    }
+    return false;
   }
 
   // ---- what a shared store's code cannot read (ADR 0037)

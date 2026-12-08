@@ -52,6 +52,10 @@ abstract class Cell {
     }
   }
 
+  /** Lane-only. Its tab went live, or the navigation adopted its preloaded subtree: what waited for that starts. */
+  void startParked() {
+  }
+
   /** Lane-only. Subclasses release what they hold, then call super. */
   void dispose() {
     disposed = true;

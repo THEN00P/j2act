@@ -36,7 +36,7 @@ public class SharedStores {
   /** Inherited: a subclass of a shared store is one too. */
   public static class Annex extends Room {
     public Annex() {
-      createEffect(() -> 1, value -> {
+      createEffect(createSignal(1)::get, value -> {
         useTab(); // expect: useTab() differs between the readers
         liveWhileHidden(); // expect: liveWhileHidden() differs between the readers
         return null;
@@ -97,7 +97,7 @@ public class SharedStores {
   @TabScoped
   public static class Mine extends Store {
     public Mine() {
-      createEffect(() -> 1, value -> {
+      createEffect(createSignal(1)::get, value -> {
         auth();
         pathParam("id");
         return null;

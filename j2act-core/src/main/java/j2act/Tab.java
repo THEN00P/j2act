@@ -45,8 +45,11 @@ public final class Tab {
   final Set<Scope> dirty = new LinkedHashSet<>();
   /** Scopes whose pass showed and whose patch has not gone yet: it waits for a socket, or a soft navigation's hold. */
   private final Set<Scope> unsent = new LinkedHashSet<>();
-  /** Effects waiting for this tab's socket, or for the navigation that adopts a preloaded subtree (ADR 0011). */
-  final List<EffectCell> parkedEffects = new ArrayList<>();
+  /**
+   * Effects, and createFrom sources with an initial value, waiting for this tab's socket, or for the navigation that
+   * adopts a preloaded subtree (ADR 0011).
+   */
+  final List<Cell> parked = new ArrayList<>();
   /** A notFound() or redirect() from inside a pass, where nothing may be written, for after the flush. */
   private RouteException deferredRoute;
   private int renderDepth;
@@ -2134,10 +2137,10 @@ public final class Tab {
       return;
     }
     live = true;
-    List<EffectCell> parked = new ArrayList<>(parkedEffects);
-    parkedEffects.clear();
-    for (EffectCell effect : parked) {
-      effect.schedule();
+    List<Cell> waiting = new ArrayList<>(parked);
+    parked.clear();
+    for (Cell cell : waiting) {
+      cell.startParked();
     }
     if (browser != null && browser.hub != this) {
       browser.hub.goLive();
@@ -2671,7 +2674,7 @@ public final class Tab {
     unsent.clear();
     heads.clear();
     discardPreload();
-    parkedEffects.clear();
+    parked.clear();
     engine.discardUploads(this);
     deleteOwnedFiles();
     Connection c = connection;
@@ -2829,13 +2832,13 @@ public final class Tab {
   private void adopt(PreloadedRoute p) {
     p.root.preload = null;
     p.route.follow();
-    List<EffectCell> parked = new ArrayList<>(parkedEffects);
-    parkedEffects.clear();
-    for (EffectCell effect : parked) {
-      if (effect.disposed) {
+    List<Cell> waiting = new ArrayList<>(parked);
+    parked.clear();
+    for (Cell cell : waiting) {
+      if (cell.disposed) {
         continue;
       }
-      effect.schedule();
+      cell.startParked();
     }
   }
 
@@ -2846,7 +2849,7 @@ public final class Tab {
     }
     preload = null;
     p.root.dispose();
-    parkedEffects.removeIf(effect -> effect.disposed);
+    parked.removeIf(cell -> cell.disposed);
   }
 
   // ---- framework-owned upload files (ADR 0006)

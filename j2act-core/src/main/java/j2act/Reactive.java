@@ -863,16 +863,50 @@ public final class Reactive {
   /**
    * A value kept up to date by a source outside the JVM's reactive graph, such as a Kafka consumer or a device
    * (Solid's from): subscribe gets what to call with each value, with a failure and at the end, and returns what
-   * stops it. Only the latest value between two reads counts.
+   * stops it, which runs when its owner unmounts. Only the latest value between two reads counts. Until the first
+   * value it is pending, and stops rendering at the nearest loading(...); the served page needs that value, so it
+   * subscribes at once. A source that only calls on a change wants {@link #createFrom(From, Object)}.
    */
   public static <T> Memo<T> createFrom(From<T> source) {
     return own(new Memo<T>(source));
+  }
+
+  /**
+   * createFrom with a value to show until the source sends one: reading it gives initial meanwhile, and it is not
+   * pending. It subscribes once the page is live, as an effect starts (ADR 0031), so a page that never connects
+   * holds no subscription. For a listener that calls only on a change: createFrom(store::onSaved, store.saved()).
+   */
+  public static <T> Memo<T> createFrom(From<T> source, T initial) {
+    return own(new Memo<T>(source).loadingValue(initial));
+  }
+
+  /** {@link #createFrom(From)} for a listener: listen gets what to call with each value, and returns what stops it. */
+  public static <T> Memo<T> createFrom(Listen<T> listen) {
+    return createFrom(listen.from());
+  }
+
+  /**
+   * {@link #createFrom(From, Object)} for a listener: var saved = createFrom(store::onSaved, store.saved()), where
+   * onSaved(Consumer) returns what unsubscribes.
+   */
+  public static <T> Memo<T> createFrom(Listen<T> listen, T initial) {
+    return createFrom(listen.from(), initial);
   }
 
   /** What createFrom subscribes to. */
   @FunctionalInterface
   public interface From<T> {
     Runnable subscribe(Consumer<T> next, Consumer<Throwable> error, Runnable complete);
+  }
+
+  /** A listener createFrom subscribes to: it calls the consumer with each value and returns what stops it. */
+  @FunctionalInterface
+  public interface Listen<T> {
+    Runnable listen(Consumer<T> next);
+
+    private From<T> from() {
+      return (next, error, complete) -> listen(next);
+    }
   }
 
   /** Shows the loading(...) boundaries it wraps in order rather than as each is ready; see {@link Reveal}. */

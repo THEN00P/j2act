@@ -92,7 +92,7 @@ class NewPrimitivesTest {
     static volatile int stopped;
 
     @Override protected View setup() {
-      var feed = createFrom((Reactive.From<String>) (next, error, complete) -> {
+      Memo<String> feed = createFrom((next, error, complete) -> {
         emit = next;
         return () -> stopped++;
       });
