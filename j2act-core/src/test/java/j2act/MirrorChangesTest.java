@@ -118,9 +118,10 @@ class MirrorChangesTest {
       int reconciled = c.reconciled;
       int applied = c.applied;
       h.engine.onMessage(h.conn, Json.object("type", "visibility", "hidden", true));
-      // The message is handled on the tab's lane: the page is hidden once the lane got past it, not when it was sent.
+      // The message posts the change to the tab's lane, and hop() takes the lane without waiting for what is queued
+      // there, so it can run first: the page is hidden once its mirrors say so.
       Tab tab = h.engine.liveTab(h.token);
-      tab.host.hop(() -> { });
+      Harness.eventually(() -> tab.host.mirrors.paused(), "the page is hidden");
       SharedHub hub = h.engine.shared.values().iterator().next();
       for (int i = 1; i <= 5; i++) {
         room.post("missed" + i);
