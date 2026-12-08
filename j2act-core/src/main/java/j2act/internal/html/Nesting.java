@@ -23,7 +23,7 @@ public final class Nesting {
   public enum Repair {
     /** It closes an open element first: `at` and what is inside it end before the new element starts. */
     CLOSES,
-    /** It goes into an element the parser makes for it under `at`: a tr's tbody, a td's tr, a col's colgroup. */
+    /** It goes into an element the parser makes for it under `at`, named by `into`: a tr's tbody, a td's tr, a col's colgroup. */
     WRAPS,
     /** It goes before the table `at`, out of the table element it stood in. */
     FOSTERS,
@@ -37,10 +37,17 @@ public final class Nesting {
   public static final class Fix {
     public final Repair repair;
     public final Open at;
+    /** For WRAPS, the element the parser makes for it; null otherwise. */
+    public final String into;
 
     Fix(Repair repair, Open at) {
+      this(repair, at, null);
+    }
+
+    Fix(Repair repair, Open at, String into) {
       this.repair = repair;
       this.at = at;
+      this.into = into;
     }
 
     @Override public String toString() {
@@ -154,7 +161,7 @@ public final class Nesting {
         return new Fix(Repair.FOSTERS, open);
       }
       if (child.equals("tr") || child.equals("td") || child.equals("th") || child.equals("col")) {
-        return new Fix(Repair.WRAPS, open);
+        return new Fix(Repair.WRAPS, open, child.equals("col") ? "colgroup" : child.equals("tr") ? "tbody" : "tr");
       }
       if (child.equals("table")) {
         return new Fix(Repair.CLOSES, open);
@@ -173,7 +180,7 @@ public final class Nesting {
         return null;
       }
       if (child.equals("td") || child.equals("th")) {
-        return new Fix(Repair.WRAPS, open);
+        return new Fix(Repair.WRAPS, open, "tr");
       }
       return TABLE_PARTS.contains(child) || child.equals("table") ? new Fix(Repair.CLOSES, open)
         : child.equals("form") ? formInTable(open) : new Fix(Repair.FOSTERS, table(open));
@@ -193,6 +200,10 @@ public final class Nesting {
       return child != null && (child.equals("col") || child.equals("template")) ? null : new Fix(Repair.CLOSES, open);
     }
     if (parent.equals("head")) {
+      if (child != null && (child.equals("html") || child.equals("head"))) {
+        // "In head" ignores a head start tag, and takes an html one by the "in body" rules, which drop it.
+        return new Fix(Repair.DROPS, open);
+      }
       return child != null && IN_HEAD.contains(child) ? null : new Fix(Repair.CLOSES, open);
     }
     Open select = null;
