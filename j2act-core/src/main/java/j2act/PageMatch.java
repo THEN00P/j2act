@@ -16,11 +16,13 @@ public final class PageMatch {
   /** One mount level. The id is the route node's identity: same id, same instance on navigation. */
   public static final class Frame {
     final String id;
-    final Supplier<? extends ComponentTag> factory;
+    final Supplier<? extends ComponentTag<?>> factory;
 
+    // The supplier's bound is raw, as Routes' class bounds are: one written as Supplier<ComponentTag> fits.
+    @SuppressWarnings({"rawtypes", "unchecked"})
     public Frame(String id, Supplier<? extends ComponentTag> factory) {
       this.id = id;
-      this.factory = factory;
+      this.factory = (Supplier<? extends ComponentTag<?>>) (Supplier) factory;
     }
   }
 
@@ -39,6 +41,7 @@ public final class PageMatch {
   }
 
   /** A single page with no layouts or guards. */
+  @SuppressWarnings("rawtypes")
   public PageMatch(Supplier<? extends LiveComponent> page, Map<String, String> params) {
     this(Collections.singletonList(new Frame("page", page)), params, Collections.emptyList(), null, 200);
   }

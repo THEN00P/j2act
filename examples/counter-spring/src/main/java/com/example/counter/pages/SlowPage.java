@@ -10,7 +10,7 @@ import j2act.View;
  * A slow page with no loading(...) around its read, so the page before it stays up until this one is ready, and keeps
  * working meanwhile (ADR 0011). tools/browser-check.mjs clicks around while it loads.
  */
-public class SlowPage extends LiveComponent {
+public class SlowPage extends LiveComponent<SlowPage> {
 
   @Override protected View setup() {
     var answer = createMemo(() -> async(() -> {

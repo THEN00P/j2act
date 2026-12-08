@@ -20,7 +20,7 @@ import j2act.LiveComponent;
 import j2act.html.tags.HtmlTag;
 
 /** The slice on WildFly: every section exercises one container integration. */
-public class HomePage extends LiveComponent {
+public class HomePage extends LiveComponent<HomePage> {
 
   @Override protected View setup() {
     return () -> html(

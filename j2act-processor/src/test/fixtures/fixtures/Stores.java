@@ -7,7 +7,7 @@ import j2act.ComponentTag;
 import j2act.Getter;
 import j2act.View;
 
-public class Stores extends ComponentTag {
+public class Stores extends ComponentTag<Stores> {
 
   @Override protected View setup() {
     var user = createStore(new User());

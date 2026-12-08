@@ -12,12 +12,12 @@ import j2act.View;
 import java.util.concurrent.CompletableFuture;
 
 /** A page as an app writes it: the enhancer cuts its child expressions into regions. */
-public final class Board extends LiveComponent {
+public final class Board extends LiveComponent<Board> {
 
   public static int views;
   public static CompletableFuture<String> late = new CompletableFuture<>();
 
-  public static final class Badge extends ComponentTag {
+  public static final class Badge extends ComponentTag<Badge> {
     private final Prop<String> text = prop("");
 
     public Badge withText(String t) {

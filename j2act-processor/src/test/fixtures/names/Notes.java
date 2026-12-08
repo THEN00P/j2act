@@ -9,7 +9,7 @@ import j2act.View;
 import j2act.internal.names.RetainedNames;
 
 /** ADR 0031: the variable names a createRetained call's key is built from, helper chains included. */
-public final class Notes extends ComponentTag {
+public final class Notes extends ComponentTag<Notes> {
 
   public static final List<String> KEYS = new ArrayList<>();
 

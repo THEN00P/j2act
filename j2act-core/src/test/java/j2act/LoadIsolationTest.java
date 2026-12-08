@@ -23,7 +23,7 @@ class LoadIsolationTest {
   /** One latch per started run, in the order they started. */
   static final List<CountDownLatch> runs = new CopyOnWriteArrayList<>();
 
-  static final class SlowPage extends LiveComponent {
+  static final class SlowPage extends LiveComponent<SlowPage> {
     @Override protected View setup() {
       var count = createSignal(0);
       String who = Reactive.queryParam("who");
@@ -363,7 +363,7 @@ class LoadIsolationTest {
   }
 
   /** An action waiting for a load that waits for another: on two threads, the waiting bodies run the loads. */
-  static final class NestedPage extends LiveComponent {
+  static final class NestedPage extends LiveComponent<NestedPage> {
     @Override protected View setup() {
       var result = createSignal("none");
       var go = action(() -> {
@@ -429,7 +429,7 @@ class LoadIsolationTest {
   }
 
   /** A page whose action waits for a load with get() and is interrupted while it waits. */
-  static final class InterruptedPage extends LiveComponent {
+  static final class InterruptedPage extends LiveComponent<InterruptedPage> {
     static volatile String outcome;
     static volatile boolean ranOnWaiter;
     static volatile CountDownLatch release;
@@ -483,7 +483,7 @@ class LoadIsolationTest {
   }
 
   /** A page whose action joins a load that ends once its thread is interrupted, and is interrupted while it waits. */
-  static final class JoinInterruptedPage extends LiveComponent {
+  static final class JoinInterruptedPage extends LiveComponent<JoinInterruptedPage> {
     static volatile Boolean stillInterrupted;
     static volatile boolean ranOnWaiter;
 

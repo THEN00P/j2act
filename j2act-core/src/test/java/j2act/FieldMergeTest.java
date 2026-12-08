@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 /** The server's half of merging into text fields (ADR 0034): what a patch says it had seen. */
 class FieldMergeTest {
 
-  static final class DigitsOnly extends LiveComponent {
+  static final class DigitsOnly extends LiveComponent<DigitsOnly> {
     static volatile boolean undo;
     static volatile CompletableFuture<String> landing;
     static volatile Signal<Integer> other;

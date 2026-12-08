@@ -29,7 +29,7 @@ class ValueEqualityTest {
     }
   }
 
-  static final class AsyncPage extends LiveComponent {
+  static final class AsyncPage extends LiveComponent<AsyncPage> {
     @Override protected View setup() {
       var loads = new AtomicInteger();
       var orders = createMemo(() -> async(() -> List.of(new Entity(1, "status" + loads.incrementAndGet()))));
@@ -39,7 +39,7 @@ class ValueEqualityTest {
     }
   }
 
-  static final class SignalPage extends LiveComponent {
+  static final class SignalPage extends LiveComponent<SignalPage> {
     @Override protected View setup() {
       var orders = createSignal(List.of(new Entity(1, "status1")));
       return () -> T.page("t", T.div(
@@ -48,7 +48,7 @@ class ValueEqualityTest {
     }
   }
 
-  static final class MemoPage extends LiveComponent {
+  static final class MemoPage extends LiveComponent<MemoPage> {
     @Override protected View setup() {
       var version = createSignal(1);
       var orders = createMemo(() -> List.of(new Entity(1, "status" + version.get())));
@@ -58,7 +58,7 @@ class ValueEqualityTest {
     }
   }
 
-  private void reload(java.util.function.Supplier<LiveComponent> page) {
+  private void reload(java.util.function.Supplier<LiveComponent<?>> page) {
     try (Harness h = new Harness(page)) {
       String html = h.load();
       assertTrue(html.contains("status1"), html);

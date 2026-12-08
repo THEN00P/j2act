@@ -24,7 +24,7 @@ import j2act.LiveComponent;
 import j2act.Signal;
 
 /** One page exercising every claim the first slice has to prove. */
-public class HomePage extends LiveComponent {
+public class HomePage extends LiveComponent<HomePage> {
 
   private final Counter pinned = counter().withLabel("Held instance");
 

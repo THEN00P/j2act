@@ -16,7 +16,7 @@ import java.util.function.Supplier;
  * before placing a new one. So a node goes when its scope takes a newer one or goes itself, and one that was never
  * placed goes when what made it runs again.
  */
-abstract class CutTag extends ComponentTag {
+abstract class CutTag extends ComponentTag<CutTag> {
 
   static final Runtime.Options<Object> ALWAYS_NEW = new Runtime.Options<>().equals((a, b) -> false);
 

@@ -10,7 +10,7 @@ import j2act.ComponentTag;
 import j2act.html.tags.DivTag;
 
 /** Reads and writes the browser's NowPlaying store; every tab of the browser shows the same track. */
-public final class PlayerBar extends ComponentTag {
+public final class PlayerBar extends ComponentTag<PlayerBar> {
 
   @Inject private NowPlaying nowPlaying;
 

@@ -19,7 +19,7 @@ class SetupTest {
   static final AtomicInteger SETUPS = new AtomicInteger();
   static final AtomicInteger INSTANCES = new AtomicInteger();
 
-  static final class Counter extends ComponentTag {
+  static final class Counter extends ComponentTag<Counter> {
     private final Prop<String> label = prop("C");
     /** A plain field: it lives as long as the slot, since the instance does. */
     private int clicks;
@@ -45,7 +45,7 @@ class SetupTest {
     }
   }
 
-  static final class Page extends LiveComponent {
+  static final class Page extends LiveComponent<Page> {
     @Override protected View setup() {
       var renders = createSignal(0);
       return () -> T.page("t", T.div(
@@ -83,7 +83,7 @@ class SetupTest {
     assertTrue(e.getMessage().contains("no owner"), e.getMessage());
   }
 
-  static final class CreatesInItsView extends LiveComponent {
+  static final class CreatesInItsView extends LiveComponent<CreatesInItsView> {
     static volatile Throwable thrown;
 
     @Override protected View setup() {
@@ -112,7 +112,7 @@ class SetupTest {
     return createMemo(() -> source.get().toUpperCase() + first.get().length());
   }
 
-  static final class UsesAHelper extends LiveComponent {
+  static final class UsesAHelper extends LiveComponent<UsesAHelper> {
     @Override protected View setup() {
       var word = createSignal("ada");
       var shout = createShout(word);
@@ -138,7 +138,7 @@ class SetupTest {
     final Supplier<String> shout = createShout(() -> "cart");
   }
 
-  static final class UsesAStore extends LiveComponent {
+  static final class UsesAStore extends LiveComponent<UsesAStore> {
     @Override protected View setup() {
       var cart = Reactive.useTabStore(Cart.class);
       return () -> T.page("t", T.button(cart.items.get() + ":" + cart.twice.get() + ":" + cart.shout.get())
@@ -168,14 +168,14 @@ class SetupTest {
     }
   }
 
-  static final class FirstUser extends ComponentTag {
+  static final class FirstUser extends ComponentTag<FirstUser> {
     @Override protected View setup() {
       var shared = Reactive.useTabStore(Shared.class);
       return () -> T.span("first:" + shared.n.get() + ";");
     }
   }
 
-  static final class Shares extends LiveComponent {
+  static final class Shares extends LiveComponent<Shares> {
     @Override protected View setup() {
       var shown = createSignal(true);
       var seen = createSignal(0);
@@ -205,7 +205,7 @@ class SetupTest {
     }
   }
 
-  static final class ReadsARoute extends LiveComponent {
+  static final class ReadsARoute extends LiveComponent<ReadsARoute> {
     @Override protected View setup() {
       return () -> T.page("t", T.span(String.valueOf(pathParam("nope"))));
     }

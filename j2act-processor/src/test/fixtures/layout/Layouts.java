@@ -12,7 +12,7 @@ import j2act.Tag;
 /** A non-Layout class in layout() position: the generic bound makes it a compile error. */
 public class Layouts {
 
-  static final class NotALayout extends LiveComponent {
+  static final class NotALayout extends LiveComponent<NotALayout> {
 
   @Override protected View setup() {
     return () -> div();

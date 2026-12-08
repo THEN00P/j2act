@@ -26,7 +26,7 @@ class RoutingTest {
   static final Map<String, AuthCtx> LOGGED_IN = new ConcurrentHashMap<>();
   static final AtomicInteger userLoads = new AtomicInteger();
 
-  public static final class AdminLayout extends Layout {
+  public static final class AdminLayout extends Layout<AdminLayout> {
 
   @Override protected LayoutView setup() {
     var clicks = createSignal(0);
@@ -48,7 +48,7 @@ class RoutingTest {
   }
   }
 
-  public static final class UsersPage extends LiveComponent {
+  public static final class UsersPage extends LiveComponent<UsersPage> {
 
   @Override protected View setup() {
     return () -> html(
@@ -58,7 +58,7 @@ class RoutingTest {
   }
   }
 
-  public static final class SettingsPage extends LiveComponent {
+  public static final class SettingsPage extends LiveComponent<SettingsPage> {
 
   @Override protected View setup() {
     return () -> html(
@@ -68,7 +68,7 @@ class RoutingTest {
   }
   }
 
-  public static final class UserPage extends LiveComponent {
+  public static final class UserPage extends LiveComponent<UserPage> {
 
   @Override protected View setup() {
     var visits = createSignal(0);
@@ -92,28 +92,28 @@ class RoutingTest {
   }
   }
 
-  public static final class SearchPage extends LiveComponent {
+  public static final class SearchPage extends LiveComponent<SearchPage> {
 
   @Override protected View setup() {
     return () -> html(head(title("Search")), body(p("q=" + queryParam("q"))));
   }
   }
 
-  public static final class HomePage extends LiveComponent {
+  public static final class HomePage extends LiveComponent<HomePage> {
 
   @Override protected View setup() {
     return () -> html(head(title("Home")), body(h1("Home")));
   }
   }
 
-  public static final class LoginPage extends LiveComponent {
+  public static final class LoginPage extends LiveComponent<LoginPage> {
 
   @Override protected View setup() {
     return () -> html(head(title("Login")), body(h1("Please log in")));
   }
   }
 
-  public static final class NotFoundPage extends LiveComponent {
+  public static final class NotFoundPage extends LiveComponent<NotFoundPage> {
 
   @Override protected View setup() {
     return () -> html(head(title("Nope")), body(h1("Nothing here")));

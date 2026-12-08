@@ -19,7 +19,7 @@ import j2act.html.tags.DivTag;
  * from an explicit script tag, while the legend is server-rendered and lives inside the
  * chart's own box as a slot. New data reaches the chart through update(), not a remount.
  */
-public final class SalesChart extends ComponentTag {
+public final class SalesChart extends ComponentTag<SalesChart> {
   private Signal<List<Integer>> sales;
 
 

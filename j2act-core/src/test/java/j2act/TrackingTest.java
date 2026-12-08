@@ -17,7 +17,7 @@ class TrackingTest {
   static final AtomicInteger parentRenders = new AtomicInteger();
   static final AtomicInteger childRenders = new AtomicInteger();
 
-  static final class Child extends ComponentTag {
+  static final class Child extends ComponentTag<Child> {
     private final Prop<String> label = prop("");
 
     Child withLabel(String l) {
@@ -34,7 +34,7 @@ class TrackingTest {
   }
   }
 
-  static final class Parent extends LiveComponent {
+  static final class Parent extends LiveComponent<Parent> {
 
   @Override protected View setup() {
     var name = createSignal("first");

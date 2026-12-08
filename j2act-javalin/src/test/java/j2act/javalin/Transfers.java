@@ -16,7 +16,7 @@ import j2act.View;
 import j2act.html.tags.DivTag;
 
 /** What a page asks of the mount besides its socket: a download, an upload, the browser cookie, a client module. */
-public final class Transfers extends LiveComponent {
+public final class Transfers extends LiveComponent<Transfers> {
 
   /** The browser half is Transfers.client.js, served under /_j2act/m/ (ADR 0022). */
   interface Box extends Client {

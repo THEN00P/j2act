@@ -14,7 +14,7 @@ import j2act.Signal;
 import j2act.html.tags.DivTag;
 
 /** Chart.js from npm in a TypeScript client module, styled by a CSS module. */
-public final class SalesChart extends ComponentTag {
+public final class SalesChart extends ComponentTag<SalesChart> {
   private Signal<List<Integer>> sales;
 
 

@@ -375,7 +375,7 @@ class RandomAppTest {
     });
   }
 
-  static final class AppLayout extends Layout {
+  static final class AppLayout extends Layout<AppLayout> {
     private final String url;
 
     AppLayout(String url) {
@@ -401,7 +401,7 @@ class RandomAppTest {
     }
   }
 
-  static final class Child extends ComponentTag {
+  static final class Child extends ComponentTag<Child> {
     private final String url;
 
     Child(String url) {
@@ -432,14 +432,14 @@ class RandomAppTest {
     }
   }
 
-  static final class NotFoundPage extends LiveComponent {
+  static final class NotFoundPage extends LiveComponent<NotFoundPage> {
     @Override protected View setup() {
       Component me = world.register("notfound", "");
       return () -> T.page("nf", T.span("[page" + me.id + "=notfound]"), T.button("ping" + me.id).onClick(e -> { }));
     }
   }
 
-  static final class AppPage extends LiveComponent {
+  static final class AppPage extends LiveComponent<AppPage> {
     private final String kind;
     private final String url;
 
@@ -649,7 +649,7 @@ class RandomAppTest {
     }
   }
 
-  private static PageMatch.Frame frame(String id, java.util.function.Supplier<? extends ComponentTag> make) {
+  private static PageMatch.Frame frame(String id, java.util.function.Supplier<? extends ComponentTag<?>> make) {
     return new PageMatch.Frame(id, make);
   }
 

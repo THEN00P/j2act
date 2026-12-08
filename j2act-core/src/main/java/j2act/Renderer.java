@@ -970,19 +970,19 @@ final class Renderer {
         renderNode(scope, path, content, rawText);
       }
     } else if (node instanceof ComponentTag) {
-      place(scope, path, (ComponentTag) node);
+      place(scope, path, (ComponentTag<?>) node);
     } else {
       throw new IllegalArgumentException("unknown node " + node.getClass().getName());
     }
   }
 
   /** Finds or creates the child's scope: a route's frame is its own, anything else matches by slot (ADR 0031). */
-  private void place(Scope parent, String path, ComponentTag component) {
+  private void place(Scope parent, String path, ComponentTag<?> component) {
     place(parent, path, component, true);
   }
 
   /** emit: what it renders goes into this pass's HTML; an attribute region's goes only into its own patches. */
-  private Scope place(Scope parent, String path, ComponentTag component, boolean emit) {
+  private Scope place(Scope parent, String path, ComponentTag<?> component, boolean emit) {
     Scope child;
     String local = path + "@" + component.getClass().getName();
     if (component instanceof RegionTag && ((RegionTag) component).again != null) {
@@ -1047,7 +1047,7 @@ final class Renderer {
     return placed(parent, child, component, emit);
   }
 
-  private Scope placed(Scope parent, Scope child, ComponentTag component, boolean emit) {
+  private Scope placed(Scope parent, Scope child, ComponentTag<?> component, boolean emit) {
     parent.placeChild(child.address, child);
     child.placedOpen = open;
     child.placedInert = inert;
@@ -1063,7 +1063,7 @@ final class Renderer {
    * when it rendered in this very pass, or when what its node holds is the very content it last rendered, what it
    * rendered is what it renders, and it is not rendered again. A region inside it that changed patches itself.
    */
-  private boolean kept(Scope child, ComponentTag component) {
+  private boolean kept(Scope child, ComponentTag<?> component) {
     if (!(component instanceof RegionTag) || !(child.instance instanceof RegionTag) || child.rendered == null
         || child.effect == null || child.dirty || child.renderFailure != null
         || ((CutTag) child.instance).node != ((CutTag) component).node) {
@@ -1090,7 +1090,7 @@ final class Renderer {
       return ((Tag<?>) node).key;
     }
     if (node instanceof ComponentTag) {
-      return ((ComponentTag) node).key;
+      return ((ComponentTag<?>) node).key;
     }
     if (node instanceof Hoisted) {
       return ((Hoisted) node).key();

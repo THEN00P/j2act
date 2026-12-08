@@ -56,7 +56,7 @@ class SharedStateTest {
   static volatile boolean fails;
 
   /** Reads only the first note. */
-  static final class FirstNote extends LiveComponent {
+  static final class FirstNote extends LiveComponent<FirstNote> {
     @Override protected View setup() {
       Board board = useBrowserStore(Board.class);
       return () -> {
@@ -67,7 +67,7 @@ class SharedStateTest {
   }
 
   /** Reads the rest of the notes, the count and whether the count is pending. */
-  static final class Rest extends LiveComponent {
+  static final class Rest extends LiveComponent<Rest> {
     @Override protected View setup() {
       Board board = useBrowserStore(Board.class);
       return () -> T.span("rest:" + board.notes.get().stream().skip(1).map(Note::getText).reduce("", String::concat)
@@ -77,7 +77,7 @@ class SharedStateTest {
   }
 
   /** Reads nothing itself, so what runs again is what read what changed. */
-  static final class BoardPage extends LiveComponent {
+  static final class BoardPage extends LiveComponent<BoardPage> {
     @Override protected View setup() {
       Board board = useBrowserStore(Board.class);
       var save = action((Integer n) -> {
@@ -110,7 +110,7 @@ class SharedStateTest {
 
   static volatile CompletableFuture<Void> likeGate = new CompletableFuture<>();
 
-  static final class LikePage extends LiveComponent {
+  static final class LikePage extends LiveComponent<LikePage> {
     @Override protected View setup() {
       Likes store = useBrowserStore(Likes.class);
       var shown = createSignal(true);
@@ -158,7 +158,7 @@ class SharedStateTest {
   static final java.util.concurrent.atomic.AtomicReference<String> SEEN_IN_ACTION = new java.util.concurrent.atomic.AtomicReference<>();
 
   /** A page that shows neither: what an action guesses, it reads back itself. */
-  static final class BlindPage extends LiveComponent {
+  static final class BlindPage extends LiveComponent<BlindPage> {
     @Override protected View setup() {
       Guesses store = useBrowserStore(Guesses.class);
       var guess = action(() -> {
@@ -202,7 +202,7 @@ class SharedStateTest {
       new java.util.LinkedHashMap<>(java.util.Map.of("k", new ArrayList<>(List.of("x")))));
   }
 
-  static final class ShelfPage extends LiveComponent {
+  static final class ShelfPage extends LiveComponent<ShelfPage> {
     @Override protected View setup() {
       Shelf shelf = useBrowserStore(Shelf.class);
       return () -> {
@@ -360,7 +360,7 @@ class SharedStateTest {
   static volatile boolean keepLive;
 
   /** Shows the count; its button's region read it, so a click on it waits until the page has the latest. */
-  static final class Watch extends LiveComponent {
+  static final class Watch extends LiveComponent<Watch> {
     @Override protected View setup() {
       Board board = useBrowserStore(Board.class);
       if (keepLive) {

@@ -246,7 +246,7 @@ final class Clients {
    * its own State under the calling component, which owns it until it unmounts or the
    * next call of the same action replaces it (ADR 0022).
    */
-  private String live(ClientCell cell, String key, ComponentTag component) {
+  private String live(ClientCell cell, String key, ComponentTag<?> component) {
     Scope owner = cell.owner;
     if (component.scope != null) {
       throw new IllegalArgumentException(component.getClass().getSimpleName()
@@ -430,7 +430,7 @@ final class Clients {
 
   /** Callbacks and upload targets become ids the browser calls back with; the rest is the host's JSON. */
   private String encode(Object value, Class<?> declared, Type generic, Function<Handlers.RawHandler, String> register,
-                        Function<ComponentTag, String> live, String where) {
+                        Function<ComponentTag<?>, String> live, String where) {
     if (value == null) {
       return "null";
     }

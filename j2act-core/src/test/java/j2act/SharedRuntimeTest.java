@@ -40,7 +40,7 @@ class SharedRuntimeTest {
     final Memo<String> value = createMemo((AsyncSupplier<String>) () -> CompletableFuture.completedFuture("OK")).withStaleOnError();
   }
 
-  static final class StaleStorePage extends LiveComponent {
+  static final class StaleStorePage extends LiveComponent<StaleStorePage> {
     @Override protected View setup() {
       return () -> T.page("t", T.span("value:" + useTabStore(StaleStore.class).value.get() + ";"));
     }
@@ -53,7 +53,7 @@ class SharedRuntimeTest {
     }
   }
 
-  static final class NeverLoads extends LiveComponent {
+  static final class NeverLoads extends LiveComponent<NeverLoads> {
     static volatile CompletableFuture<String> again;
 
     @Override protected View setup() {
@@ -77,7 +77,7 @@ class SharedRuntimeTest {
     }
   }
 
-  static final class ThrowsOnItsSecondRun extends LiveComponent {
+  static final class ThrowsOnItsSecondRun extends LiveComponent<ThrowsOnItsSecondRun> {
     static volatile Signal<Integer> input;
 
     @Override protected View setup() {
@@ -106,14 +106,14 @@ class SharedRuntimeTest {
 
   // ---- a boundary's fallback
 
-  static final class ClicksInAFallback extends ComponentTag {
+  static final class ClicksInAFallback extends ComponentTag<ClicksInAFallback> {
     @Override protected View setup() {
       var clicks = createSignal(0);
       return () -> T.button("clicks:" + clicks.get() + ";").onClick(e -> clicks.set(clicks.get() + 1));
     }
   }
 
-  static final class HasAFallback extends LiveComponent {
+  static final class HasAFallback extends LiveComponent<HasAFallback> {
     static volatile CompletableFuture<String> landing;
     static volatile Signal<Integer> shown;
 
@@ -127,13 +127,13 @@ class SharedRuntimeTest {
     }
   }
 
-  static final class GoesFromAFallback extends ComponentTag {
+  static final class GoesFromAFallback extends ComponentTag<GoesFromAFallback> {
     @Override protected View setup() {
       return () -> T.button("goes").onClick(e -> { });
     }
   }
 
-  static final class InAFallback extends ComponentTag {
+  static final class InAFallback extends ComponentTag<InAFallback> {
     private final Signal<Integer> word;
 
     InAFallback(Signal<Integer> word) {
@@ -145,7 +145,7 @@ class SharedRuntimeTest {
     }
   }
 
-  static final class RemovesFromAFallback extends LiveComponent {
+  static final class RemovesFromAFallback extends LiveComponent<RemovesFromAFallback> {
     static volatile Signal<Integer> shown;
 
     @Override protected View setup() {
@@ -211,7 +211,7 @@ class SharedRuntimeTest {
     final Signal<String> name = createSignal("one");
   }
 
-  static final class ReadsAheadPage extends LiveComponent {
+  static final class ReadsAheadPage extends LiveComponent<ReadsAheadPage> {
     @Override protected View setup() {
       var store = useTabStore(ReadsAhead.class);
       return () -> T.page("t", T.span("upper:" + store.upper.get() + ";"),
@@ -232,7 +232,7 @@ class SharedRuntimeTest {
 
   // ---- a boundary's on follows its description
 
-  static final class SwitchesOn extends LiveComponent {
+  static final class SwitchesOn extends LiveComponent<SwitchesOn> {
     static final Map<Integer, CompletableFuture<String>> LOADS = new java.util.concurrent.ConcurrentHashMap<>();
     static volatile Signal<Integer> which;
     static volatile Signal<Integer> subject;
@@ -273,7 +273,7 @@ class SharedRuntimeTest {
     }
   }
 
-  static final class LosesAndGainsOn extends LiveComponent {
+  static final class LosesAndGainsOn extends LiveComponent<LosesAndGainsOn> {
     static final Map<Integer, CompletableFuture<String>> LOADS = new java.util.concurrent.ConcurrentHashMap<>();
     static volatile Signal<Integer> mode;
     static volatile Signal<Integer> subject;
@@ -332,7 +332,7 @@ class SharedRuntimeTest {
     }
   }
 
-  static final class ReadsItsOn extends LiveComponent {
+  static final class ReadsItsOn extends LiveComponent<ReadsItsOn> {
     static final Map<Integer, CompletableFuture<String>> LOADS = new java.util.concurrent.ConcurrentHashMap<>();
     static volatile Signal<Integer> filter;
 
@@ -362,7 +362,7 @@ class SharedRuntimeTest {
 
   // ---- what runs after an action knows its tab
 
-  static final class AfterAnAction extends LiveComponent {
+  static final class AfterAnAction extends LiveComponent<AfterAnAction> {
     static volatile CompletableFuture<Tab> seen;
 
     @Override protected View setup() {
@@ -393,7 +393,7 @@ class SharedRuntimeTest {
 
   // ---- failed(x) says whether, not when
 
-  static final class ShowsFailedOutside extends LiveComponent {
+  static final class ShowsFailedOutside extends LiveComponent<ShowsFailedOutside> {
     @Override protected View setup() {
       var value = createMemo((AsyncSupplier<String>) () -> new CompletableFuture<>());
       return () -> T.page("t", loading(() -> T.span("value:" + value.get() + ";")).withFallback(T.span("waiting;")),
@@ -416,14 +416,14 @@ class SharedRuntimeTest {
   }
 
   /** Shows only whether the status failed to load, as a warning badge would. */
-  static final class FailedBadge extends ComponentTag {
+  static final class FailedBadge extends ComponentTag<FailedBadge> {
     @Override protected View setup() {
       Health health = useSharedStore(Health.class, "h");
       return () -> T.span("failed:" + failed(health.status) + ";");
     }
   }
 
-  static final class TogglesBadge extends LiveComponent {
+  static final class TogglesBadge extends LiveComponent<TogglesBadge> {
     @Override protected View setup() {
       var shown = createSignal(true);
       return () -> T.page("t", T.div(shown.get() ? new FailedBadge() : T.span("hidden;"),
@@ -447,7 +447,7 @@ class SharedRuntimeTest {
   }
 
   /** Reads whether the status failed in a click only, outside anything reactive, as a handler deciding what to do. */
-  static final class ChecksHealth extends ComponentTag {
+  static final class ChecksHealth extends ComponentTag<ChecksHealth> {
     static volatile String checked;
 
     @Override protected View setup() {
@@ -456,7 +456,7 @@ class SharedRuntimeTest {
     }
   }
 
-  static final class TogglesCheck extends LiveComponent {
+  static final class TogglesCheck extends LiveComponent<TogglesCheck> {
     @Override protected View setup() {
       var shown = createSignal(true);
       return () -> T.page("t", T.div(shown.get() ? new ChecksHealth() : T.span("hidden;"),
@@ -486,7 +486,7 @@ class SharedRuntimeTest {
 
   // ---- until(...) takes any value but null and false
 
-  static final class WaitsForZero extends LiveComponent {
+  static final class WaitsForZero extends LiveComponent<WaitsForZero> {
     static volatile CompletableFuture<Object> zero;
     static volatile CompletableFuture<Object> empty;
 
@@ -509,7 +509,7 @@ class SharedRuntimeTest {
     }
   }
 
-  static final class WaitsTooLong extends LiveComponent {
+  static final class WaitsTooLong extends LiveComponent<WaitsTooLong> {
     static volatile CompletableFuture<Object> waiting;
 
     @Override protected View setup() {
@@ -533,7 +533,7 @@ class SharedRuntimeTest {
 
   // ---- what is around code that runs again later
 
-  static final class WaitsPage extends LiveComponent {
+  static final class WaitsPage extends LiveComponent<WaitsPage> {
     static volatile CompletableFuture<String> landing;
     static final AtomicReference<CompletableFuture<String>> result = new AtomicReference<>();
 
@@ -561,7 +561,7 @@ class SharedRuntimeTest {
     final String name = "marker";
   }
 
-  static final class AroundPage extends LiveComponent {
+  static final class AroundPage extends LiveComponent<AroundPage> {
     static volatile CompletableFuture<String> landing;
     static final List<String> seen = new CopyOnWriteArrayList<>();
 
@@ -600,7 +600,7 @@ class SharedRuntimeTest {
 
   // ---- a wait ends with its future
 
-  static final class CancelsPage extends LiveComponent {
+  static final class CancelsPage extends LiveComponent<CancelsPage> {
     static final AtomicInteger runs = new AtomicInteger();
     static final AtomicReference<CompletableFuture<Boolean>> result = new AtomicReference<>();
 
@@ -636,7 +636,7 @@ class SharedRuntimeTest {
 
   // ---- an old load says nothing
 
-  static final class OldLoadsPage extends LiveComponent {
+  static final class OldLoadsPage extends LiveComponent<OldLoadsPage> {
     static final Map<String, CompletableFuture<String>> LOADS = new java.util.concurrent.ConcurrentHashMap<>();
 
     @Override protected View setup() {
@@ -702,7 +702,7 @@ class SharedRuntimeTest {
     final Signal<Integer> count = createSignal(0);
   }
 
-  static final class ReadsShared extends ComponentTag {
+  static final class ReadsShared extends ComponentTag<ReadsShared> {
     static final AtomicInteger memoRuns = new AtomicInteger();
     static final AtomicInteger effectRuns = new AtomicInteger();
 
@@ -720,7 +720,7 @@ class SharedRuntimeTest {
     }
   }
 
-  static final class TogglesReader extends LiveComponent {
+  static final class TogglesReader extends LiveComponent<TogglesReader> {
     @Override protected View setup() {
       var shown = createSignal(true);
       return () -> T.page("t", T.div(
@@ -763,7 +763,7 @@ class SharedRuntimeTest {
     final Signal<String> id = createSignal("a");
   }
 
-  static final class HoldsTogether extends LiveComponent {
+  static final class HoldsTogether extends LiveComponent<HoldsTogether> {
     static final Map<String, CompletableFuture<String>> LOADS = new java.util.concurrent.ConcurrentHashMap<>();
     static final AtomicInteger tabs = new AtomicInteger();
 
@@ -811,7 +811,7 @@ class SharedRuntimeTest {
 
   // ---- an action whose tab ended still sends its writes to the browser (ADR 0037)
 
-  static final class WritesAfterItsTabEnds extends LiveComponent {
+  static final class WritesAfterItsTabEnds extends LiveComponent<WritesAfterItsTabEnds> {
     static volatile CompletableFuture<Void> gate;
     static volatile CompletableFuture<String> result;
 
@@ -852,7 +852,7 @@ class SharedRuntimeTest {
 
   // ---- a burst from another thread is one job
 
-  static final class Burst extends LiveComponent {
+  static final class Burst extends LiveComponent<Burst> {
     static volatile Signal<Integer> value;
 
     @Override protected View setup() {
@@ -891,7 +891,7 @@ class SharedRuntimeTest {
 
   // ---- one tab's failure stays its own
 
-  static final class FailsAfterAFlush extends LiveComponent {
+  static final class FailsAfterAFlush extends LiveComponent<FailsAfterAFlush> {
     @Override protected View setup() {
       Selection selection = useBrowserStore(Selection.class);
       return () -> T.page("h", T.div(

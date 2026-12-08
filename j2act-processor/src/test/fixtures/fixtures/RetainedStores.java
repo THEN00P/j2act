@@ -13,7 +13,7 @@ import j2act.Store;
 import j2act.TabScoped;
 import j2act.View;
 
-public class RetainedStores extends ComponentTag {
+public class RetainedStores extends ComponentTag<RetainedStores> {
 
   static final Supplier<String> LATER = () -> "";
 

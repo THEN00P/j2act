@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 /** ADR 0036: a list of rows changes by operations, not by a patch carrying every row. */
 class ListTest {
 
-  static final class Names extends LiveComponent {
+  static final class Names extends LiveComponent<Names> {
     @Override protected View setup() {
       var names = createSignal(Arrays.asList("ann", "bob", "cid", "dan"));
       var marked = createSignal("");
@@ -94,7 +94,7 @@ class ListTest {
   }
 
   /** Rows of plain data, reading nothing, as most tables have them. */
-  static final class Plain extends LiveComponent {
+  static final class Plain extends LiveComponent<Plain> {
     @Override protected View setup() {
       var names = createSignal(Arrays.asList("ann", "bob", "cid"));
       return () -> T.page("t", T.div(

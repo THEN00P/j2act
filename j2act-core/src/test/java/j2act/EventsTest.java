@@ -16,7 +16,7 @@ class EventsTest {
 
   static final List<String> log = new CopyOnWriteArrayList<>();
 
-  static final class Form extends LiveComponent {
+  static final class Form extends LiveComponent<Form> {
 
   @Override protected View setup() {
     var lastKey = createSignal("none");

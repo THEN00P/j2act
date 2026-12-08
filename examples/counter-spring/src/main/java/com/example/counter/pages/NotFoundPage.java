@@ -8,7 +8,7 @@ import j2act.LiveComponent;
 import j2act.html.tags.HtmlTag;
 
 /** Rendered for notFound(), inside the app layout, with a 404 status. */
-public class NotFoundPage extends LiveComponent {
+public class NotFoundPage extends LiveComponent<NotFoundPage> {
 
   @Override protected View setup() {
     return () -> html(

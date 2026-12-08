@@ -27,21 +27,21 @@ class PreloadTest {
   static final AtomicInteger secretLoads = new AtomicInteger();
   static volatile CountDownLatch release = new CountDownLatch(0);
 
-  public static final class Shell extends Layout {
+  public static final class Shell extends Layout<Shell> {
 
   @Override protected LayoutView setup() {
     return content -> html(head(title("app")), body(nav(a("Item 7").withHref("/items/7").withPreload(Preload.INTENT)), content));
   }
   }
 
-  public static final class Home extends LiveComponent {
+  public static final class Home extends LiveComponent<Home> {
 
   @Override protected View setup() {
     return () -> html(head(title("Home")), body(h1("Home")));
   }
   }
 
-  public static final class ItemPage extends LiveComponent {
+  public static final class ItemPage extends LiveComponent<ItemPage> {
 
   @Override protected View setup() {
     createEffect(() -> 1, once -> {
@@ -60,7 +60,7 @@ class PreloadTest {
   }
   }
 
-  public static final class Secret extends LiveComponent {
+  public static final class Secret extends LiveComponent<Secret> {
 
   @Override protected View setup() {
     var secret = createMemo(() -> async(() -> {

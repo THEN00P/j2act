@@ -14,7 +14,7 @@ import j2act.html.tags.DivTag;
  * Form events (ADR 0013): submit arrives as decoded fields with the browser's submit
  * prevented, only Enter and Escape keydowns travel, and focus/blur report the value.
  */
-public final class GreetingForm extends ComponentTag {
+public final class GreetingForm extends ComponentTag<GreetingForm> {
 
   public static GreetingForm greetingForm() {
     return new GreetingForm();

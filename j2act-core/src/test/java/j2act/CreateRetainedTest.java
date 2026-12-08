@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test;
 /** ADR 0031: createRetained in setup(), its keys without a name table, and save with restore. */
 class CreateRetainedTest {
 
-  static final class Named extends LiveComponent {
+  static final class Named extends LiveComponent<Named> {
     @Override protected View setup() {
       var note = createRetained("note", "");
       return () -> T.page("n", T.div(
@@ -41,7 +41,7 @@ class CreateRetainedTest {
     }
   }
 
-  static final class UnnamedDifferentTypes extends LiveComponent {
+  static final class UnnamedDifferentTypes extends LiveComponent<UnnamedDifferentTypes> {
     @Override protected View setup() {
       var text = createRetained("");
       var count = createRetained(0);
@@ -67,7 +67,7 @@ class CreateRetainedTest {
     }
   }
 
-  static final class UnnamedSameType extends LiveComponent {
+  static final class UnnamedSameType extends LiveComponent<UnnamedSameType> {
     @Override protected View setup() {
       var first = createRetained("");
       var second = createRetained("");
@@ -94,7 +94,7 @@ class CreateRetainedTest {
   static final AtomicInteger RESTORES = new AtomicInteger();
   static final AtomicInteger SAVES = new AtomicInteger();
 
-  static final class SavesTwoSignals extends LiveComponent {
+  static final class SavesTwoSignals extends LiveComponent<SavesTwoSignals> {
     @Override protected View setup() {
       var title = createSignal("");
       var body = createSignal("");
@@ -142,7 +142,7 @@ class CreateRetainedTest {
   }
 
   /** It asks for the store in its view, so the store is made and restored while that view runs. */
-  static final class AsksForItInItsView extends LiveComponent {
+  static final class AsksForItInItsView extends LiveComponent<AsksForItInItsView> {
     @Override protected View setup() {
       return () -> {
         KeptInAStore store = Reactive.useTabStore(KeptInAStore.class);
@@ -168,7 +168,7 @@ class CreateRetainedTest {
     }
   }
 
-  static final class SavesUnchanged extends LiveComponent {
+  static final class SavesUnchanged extends LiveComponent<SavesUnchanged> {
     @Override protected View setup() {
       var value = createSignal("x");
       var other = createSignal(0);

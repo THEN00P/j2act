@@ -29,7 +29,7 @@ class TransitionTest {
     return PROFILES.computeIfAbsent(id, k -> new CompletableFuture<>());
   }
 
-  static final class Profiles extends LiveComponent {
+  static final class Profiles extends LiveComponent<Profiles> {
     @Override protected View setup() {
       var selected = createSignal("A");
       var profile = createMemo(() -> profile(selected.get()));
@@ -90,7 +90,7 @@ class TransitionTest {
     }
   }
 
-  static final class Shows extends ComponentTag {
+  static final class Shows extends ComponentTag<Shows> {
     private final Prop<Signal<String>> selected = prop();
 
     Shows withSelected(Signal<String> s) {
@@ -104,7 +104,7 @@ class TransitionTest {
     }
   }
 
-  static final class Unmounts extends LiveComponent {
+  static final class Unmounts extends LiveComponent<Unmounts> {
     @Override protected View setup() {
       var selected = createSignal("A");
       var shown = createSignal(true);
@@ -132,7 +132,7 @@ class TransitionTest {
     }
   }
 
-  static final class ThroughADerivedSignal extends LiveComponent {
+  static final class ThroughADerivedSignal extends LiveComponent<ThroughADerivedSignal> {
     @Override protected View setup() {
       var selected = createSignal("A");
       var copy = createSignal(() -> selected.get());
@@ -160,7 +160,7 @@ class TransitionTest {
     }
   }
 
-  static final class ChainedLoads extends LiveComponent {
+  static final class ChainedLoads extends LiveComponent<ChainedLoads> {
     @Override protected View setup() {
       var selected = createSignal("A");
       var first = createMemo(() -> profile(selected.get()));
@@ -200,7 +200,7 @@ class TransitionTest {
     }
   }
 
-  static final class DerivedKeepsEdit extends LiveComponent {
+  static final class DerivedKeepsEdit extends LiveComponent<DerivedKeepsEdit> {
     @Override protected View setup() {
       var source = createSignal(0);
       var parity = createSignal(() -> source.get() % 2);
@@ -224,7 +224,7 @@ class TransitionTest {
     }
   }
 
-  static final class StaleInAChain extends LiveComponent {
+  static final class StaleInAChain extends LiveComponent<StaleInAChain> {
     static final java.util.concurrent.atomic.AtomicInteger ATTEMPT = new java.util.concurrent.atomic.AtomicInteger();
 
     @Override protected View setup() {
@@ -266,7 +266,7 @@ class TransitionTest {
     }
   }
 
-  static final class Batches extends LiveComponent {
+  static final class Batches extends LiveComponent<Batches> {
     static volatile int seenAfterSet;
 
     @Override protected View setup() {
@@ -295,7 +295,7 @@ class TransitionTest {
     }
   }
 
-  static final class WritesInAMemo extends LiveComponent {
+  static final class WritesInAMemo extends LiveComponent<WritesInAMemo> {
     static volatile Throwable thrown;
 
     @Override protected View setup() {
@@ -320,7 +320,7 @@ class TransitionTest {
     }
   }
 
-  static final class FirstLoad extends LiveComponent {
+  static final class FirstLoad extends LiveComponent<FirstLoad> {
     @Override protected View setup() {
       var never = createMemo(() -> new CompletableFuture<String>());
       return () -> T.page("t", T.div(
@@ -335,7 +335,7 @@ class TransitionTest {
     }
   }
 
-  static final class QuietRefresh extends LiveComponent {
+  static final class QuietRefresh extends LiveComponent<QuietRefresh> {
     static volatile CompletableFuture<String> next = CompletableFuture.completedFuture("one");
 
     @Override protected View setup() {
@@ -375,7 +375,7 @@ class TransitionTest {
     }
   }
 
-  static final class WritableDerived extends LiveComponent {
+  static final class WritableDerived extends LiveComponent<WritableDerived> {
     @Override protected View setup() {
       var selected = createSignal("ada");
       var draft = createSignal(() -> selected.get().toUpperCase());
@@ -397,7 +397,7 @@ class TransitionTest {
     }
   }
 
-  static final class NullSignal extends LiveComponent {
+  static final class NullSignal extends LiveComponent<NullSignal> {
     @Override protected View setup() {
       Signal<String> empty = createSignal(null);
       return () -> T.page("t", T.span("v:" + empty.get()));

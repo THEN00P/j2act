@@ -10,7 +10,7 @@ import j2act.Prop;
 import j2act.Signal;
 
 /** Stateful counter; two counter() siblings get separate tree slots and State (ADR 0019). */
-public final class Counter extends ComponentTag {
+public final class Counter extends ComponentTag<Counter> {
 
   private final Prop<String> label = prop("Clicked");
 

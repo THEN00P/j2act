@@ -21,7 +21,7 @@ import j2act.html.tags.TrTag;
  * withKey(...) it or a reorder would move "confirm?" onto the wrong user.
  * Delete branch is a plain ternary over AuthCtx, re-checked per event.
  */
-public final class UserRow extends ComponentTag {
+public final class UserRow extends ComponentTag<UserRow> {
   private State<Boolean> confirming;
 
 

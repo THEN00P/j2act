@@ -17,7 +17,7 @@ import j2act.html.tags.DivTag;
  * Temp assembly, resume, server-enforced limits and failure cleanup are
  * framework-owned; the DB commit is a one-shot onSuccess, not an effect.
  */
-public final class AvatarUploader extends ComponentTag {
+public final class AvatarUploader extends ComponentTag<AvatarUploader> {
 
   @Inject private Users users;
   @Inject private CurrentUser currentUser;

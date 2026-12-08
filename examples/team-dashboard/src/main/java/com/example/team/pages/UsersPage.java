@@ -27,7 +27,7 @@ import j2act.html.tags.HtmlTag;
  * rows. CSV export streams through download(), and the button spins until
  * the last byte.
  */
-public class UsersPage extends LiveComponent {
+public class UsersPage extends LiveComponent<UsersPage> {
 
   @Inject private Users users;
 

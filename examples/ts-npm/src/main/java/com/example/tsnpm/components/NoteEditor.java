@@ -20,7 +20,7 @@ import j2act.html.tags.DivTag;
  * stylesheet imported from node_modules and a CSS module, and the server's validation
  * messages live inside Quill's container as a slot.
  */
-public final class NoteEditor extends ComponentTag {
+public final class NoteEditor extends ComponentTag<NoteEditor> {
 
   private Editor editor;
   private Signal<String> text;

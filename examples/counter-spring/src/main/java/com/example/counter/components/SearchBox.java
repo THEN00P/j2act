@@ -19,7 +19,7 @@ import j2act.Signal;
  * supersedes loads in flight; a stale result never reaches the page. The field reads ahead of the
  * held write with latest, since what is typed must show at once.
  */
-public final class SearchBox extends ComponentTag {
+public final class SearchBox extends ComponentTag<SearchBox> {
 
   @Inject private Directory directory;
 

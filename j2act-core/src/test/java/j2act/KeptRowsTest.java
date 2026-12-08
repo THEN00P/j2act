@@ -13,7 +13,7 @@ class KeptRowsTest {
 
   static final AtomicInteger rowRuns = new AtomicInteger();
 
-  static final class Rows extends LiveComponent {
+  static final class Rows extends LiveComponent<Rows> {
     @Override protected View setup() {
       var n = createSignal(3);
       return () -> T.page("rows", T.div(j2act.internal.regions.Regions.of(() -> {
@@ -44,7 +44,7 @@ class KeptRowsTest {
   }
 
   /** The whole view runs again for each change: the list's region is made anew, and takes the rows of the one before. */
-  static final class Rerun extends LiveComponent {
+  static final class Rerun extends LiveComponent<Rerun> {
     @Override protected View setup() {
       var n = createSignal(3);
       return () -> {
@@ -78,7 +78,7 @@ class KeptRowsTest {
   }
 
   /** Each row reads what the list does: it runs again for that, and stays the row it was. */
-  static final class Reading extends LiveComponent {
+  static final class Reading extends LiveComponent<Reading> {
     @Override protected View setup() {
       var n = createSignal(3);
       return () -> T.page("rows", T.div(j2act.internal.regions.Regions.of(() -> {
@@ -109,7 +109,7 @@ class KeptRowsTest {
   }
 
   /** Unkeyed rows are placed by position: one that moved is made anew where it lands, never shown in another's place. */
-  static final class Shifting extends LiveComponent {
+  static final class Shifting extends LiveComponent<Shifting> {
     @Override protected View setup() {
       var items = createSignal(new ArrayList<>(java.util.Arrays.asList("a", "b", "c")));
       return () -> T.page("rows", T.div(j2act.internal.regions.Regions.of(() -> T.each(items.get(),

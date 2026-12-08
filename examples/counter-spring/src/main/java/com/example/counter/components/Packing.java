@@ -16,7 +16,7 @@ import j2act.View;
  * draft of the same class, the destination field is bound to one property, and each item is a row that reads
  * only itself, so ticking one renders that row and nothing else.
  */
-public final class Packing extends ComponentTag {
+public final class Packing extends ComponentTag<Packing> {
 
   public static Packing packing() {
     return new Packing();
@@ -38,7 +38,7 @@ public final class Packing extends ComponentTag {
   }
 
   /** The destination, bound to one property of the store: typing here renders this and no row. */
-  static final class Destination extends ComponentTag {
+  static final class Destination extends ComponentTag<Destination> {
     private final Prop<Stored<Trip>> trip = prop();
 
     Destination with(Stored<Trip> store) {
@@ -61,7 +61,7 @@ public final class Packing extends ComponentTag {
   }
 
   /** One item, reading its own row of the store. */
-  static final class PackingRow extends ComponentTag {
+  static final class PackingRow extends ComponentTag<PackingRow> {
     private final Prop<Stored<Trip>> trip = prop();
     private final Prop<Integer> index = prop();
     private int renders;

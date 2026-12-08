@@ -69,7 +69,7 @@ class SharedPermissionsTest {
   }
 
   /** A message's buttons: delete for an admin, edit for its owner, each a component of its own. */
-  static final class MessageRow extends LiveComponent {
+  static final class MessageRow extends LiveComponent<MessageRow> {
     private final long id;
 
     MessageRow(long id) {
@@ -99,7 +99,7 @@ class SharedPermissionsTest {
   }
 
   /** What decides the delete button is read here: whether this page's user is an admin. */
-  static final class AdminButton extends LiveComponent {
+  static final class AdminButton extends LiveComponent<AdminButton> {
     private final long id;
 
     AdminButton(long id) {
@@ -114,7 +114,7 @@ class SharedPermissionsTest {
     }
   }
 
-  static final class ChatPage extends LiveComponent {
+  static final class ChatPage extends LiveComponent<ChatPage> {
     @Override protected View setup() {
       Chat chat = useSharedStore(Chat.class, "room");
       return () -> T.page("c", T.div(
@@ -128,7 +128,7 @@ class SharedPermissionsTest {
    * How many messages, in a region of its own, as an enhanced build cuts a text child: a size read where the rows are
    * would make a click in one wait for any post, as how many there are may decide what shows.
    */
-  static final class Count extends LiveComponent {
+  static final class Count extends LiveComponent<Count> {
     @Override protected View setup() {
       Chat chat = useSharedStore(Chat.class, "room");
       return () -> T.span("count:" + chat.messages.get().size() + ";");
@@ -194,7 +194,7 @@ class SharedPermissionsTest {
   static final java.util.concurrent.atomic.AtomicInteger SAW_OFF = new java.util.concurrent.atomic.AtomicInteger();
 
   /** A button shown while the switch is on, under a large text, so a patch can fill what the client may be behind by. */
-  static final class SwitchPage extends LiveComponent {
+  static final class SwitchPage extends LiveComponent<SwitchPage> {
     @Override protected View setup() {
       Switch sw = useSharedStore(Switch.class, "s");
       return () -> T.page("s", T.span(sw.version.get() + ";" + "x".repeat(40_000)),
@@ -311,7 +311,7 @@ class SharedPermissionsTest {
     }
   }
 
-  static final class CallbackPage extends LiveComponent {
+  static final class CallbackPage extends LiveComponent<CallbackPage> {
     @Override protected View setup() {
       Switch sw = useSharedStore(Switch.class, "s");
       var meter = Reactive.createClient(ClientTest.Meter.class);
@@ -332,7 +332,7 @@ class SharedPermissionsTest {
     final Stored<List<String>> words = createStore(new ArrayList<>());
   }
 
-  static final class RatioPage extends LiveComponent {
+  static final class RatioPage extends LiveComponent<RatioPage> {
     @Override protected View setup() {
       Ratio r = useSharedStore(Ratio.class, "r");
       return () -> T.page("r", T.span("n:" + r.n.get() + ";words:" + String.join(",", r.words.get()) + ";"),
@@ -442,7 +442,7 @@ class SharedPermissionsTest {
   }
 
   /** The button shows while the page's user has a key in the map: asking whether it is there decides it. */
-  static final class GrantsPage extends LiveComponent {
+  static final class GrantsPage extends LiveComponent<GrantsPage> {
     @Override protected View setup() {
       Grants grants = useSharedStore(Grants.class, "room");
       String user = Reactive.auth().name();
@@ -530,7 +530,7 @@ class SharedPermissionsTest {
   static final java.util.concurrent.atomic.AtomicInteger GATED = new java.util.concurrent.atomic.AtomicInteger();
 
   /** A button the store's flag allows, beside a label whose load the revocation starts. */
-  static final class HeldPage extends LiveComponent {
+  static final class HeldPage extends LiveComponent<HeldPage> {
     @Override protected View setup() {
       Gate gate = useSharedStore(Gate.class, "g");
       var label = Reactive.createMemo(() -> {
@@ -646,7 +646,7 @@ class SharedPermissionsTest {
   static volatile CountDownLatch SLOW_RELEASE;
 
   /** A handler that runs until the test lets it go, and one beside it. */
-  static final class SlowPage extends LiveComponent {
+  static final class SlowPage extends LiveComponent<SlowPage> {
     @Override protected View setup() {
       return () -> T.page("h", T.div(
         T.button("slow").onClick(e -> {
@@ -798,7 +798,7 @@ class SharedPermissionsTest {
   static final java.util.concurrent.atomic.AtomicInteger ACTS = new java.util.concurrent.atomic.AtomicInteger();
 
   /** A page that reads the room, with a button that hides another. */
-  static final class HidingPage extends LiveComponent {
+  static final class HidingPage extends LiveComponent<HidingPage> {
     @Override protected View setup() {
       Chat chat = useSharedStore(Chat.class, "room");
       var shown = Reactive.createSignal(true);
@@ -835,7 +835,7 @@ class SharedPermissionsTest {
   static final java.util.concurrent.atomic.AtomicInteger HIGHLIGHTS = new java.util.concurrent.atomic.AtomicInteger();
 
   /** A button everyone sees, whose handler checks the user's rights itself before it acts. */
-  static final class CheckingPage extends LiveComponent {
+  static final class CheckingPage extends LiveComponent<CheckingPage> {
     @Override protected View setup() {
       Chat chat = useSharedStore(Chat.class, "room");
       String user = Reactive.auth().name();
@@ -936,7 +936,7 @@ class SharedPermissionsTest {
   }
 
   /** Reads the admins while it shows them, and stops when told to. */
-  static final class TogglePage extends LiveComponent {
+  static final class TogglePage extends LiveComponent<TogglePage> {
     @Override protected View setup() {
       Chat chat = useSharedStore(Chat.class, "room");
       var show = Reactive.createSignal(true);
@@ -1023,7 +1023,7 @@ class SharedPermissionsTest {
   }
 
   /** The messages as a keyed list, each row reading its message's fields and a signal of the page's own. */
-  static final class KeyedChatPage extends LiveComponent {
+  static final class KeyedChatPage extends LiveComponent<KeyedChatPage> {
     @Override protected View setup() {
       TChat chat = useSharedStore(TChat.class, "room");
       String user = Reactive.auth().name();

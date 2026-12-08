@@ -7,7 +7,7 @@ import j2act.ComponentTag;
 import j2act.Prop;
 import j2act.View;
 
-public class SetupOnce extends ComponentTag {
+public class SetupOnce extends ComponentTag<SetupOnce> {
 
   private final Prop<String> label = prop("");
   private String plain;
@@ -69,7 +69,7 @@ public class SetupOnce extends ComponentTag {
     }
   }
 
-  static final class CatchesInView extends ComponentTag {
+  static final class CatchesInView extends ComponentTag<CatchesInView> {
     @Override protected View setup() {
       var value = createSignal("v");
       return () -> {
@@ -82,7 +82,7 @@ public class SetupOnce extends ComponentTag {
     }
   }
 
-  static final class CatchesTooMuch extends ComponentTag {
+  static final class CatchesTooMuch extends ComponentTag<CatchesTooMuch> {
     @Override protected View setup() { // expect: catch (Error e) in a view also catches what stops rendering
       var value = createSignal("v");
       return () -> {

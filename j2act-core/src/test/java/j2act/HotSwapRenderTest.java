@@ -30,7 +30,7 @@ class HotSwapRenderTest {
   /** The "new code" creates one more primitive in render(). */
   static volatile boolean extraPrimitive;
 
-  static final class Child extends ComponentTag {
+  static final class Child extends ComponentTag<Child> {
 
   @Override protected View setup() {
     var count = createSignal(0);
@@ -42,7 +42,7 @@ class HotSwapRenderTest {
   }
   }
 
-  static final class Page extends LiveComponent {
+  static final class Page extends LiveComponent<Page> {
 
   @Override protected View setup() {
     var count = createSignal(0);

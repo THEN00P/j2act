@@ -18,7 +18,7 @@ import j2act.html.tags.DivTag;
  * Chart.js from npm in a TypeScript client module (SalesChart.client.ts), styled by a CSS
  * module, with a server-rendered legend inside the chart's box as a slot.
  */
-public final class SalesChart extends ComponentTag {
+public final class SalesChart extends ComponentTag<SalesChart> {
   private Signal<List<Integer>> sales;
 
 

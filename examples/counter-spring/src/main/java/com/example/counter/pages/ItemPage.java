@@ -14,7 +14,7 @@ import j2act.html.tags.HtmlTag;
  * and its state, and holds the new id until the item arrived (ADR 0031). It is read outside every
  * loading(...), so the page waits for it and item 404 throws a real notFound() (ADR 0015).
  */
-public class ItemPage extends LiveComponent {
+public class ItemPage extends LiveComponent<ItemPage> {
 
   @Override protected View setup() {
     var likes = createSignal(0);

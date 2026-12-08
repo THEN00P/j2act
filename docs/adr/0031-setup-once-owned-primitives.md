@@ -2,6 +2,8 @@
 
 The component model here stands. Its engine does not: ADR 0033 replaced it with a port of Solid's, which changes a few things this ADR says, listed there under "What the swap changed for app code".
 
+A component passes its own class to the class it extends, `Counter extends ComponentTag<Counter>`, as a tag does to `Tag<T>` (#31). `withKey(...)` returns that class, so it stands anywhere in a chain of the component's own builders; it used to return `ComponentTag`, which ended the chain. `LiveComponent`, `Layout` and the boundaries pass the parameter on, and an abstract base shared by several components does the same, its builders returning `self()`; a subclass of a component inherits its argument. The processor reports a component that passes a class it is not, or a class that passes the parameter on and is not abstract (errors: a chain after `withKey(...)` would cast it to that class at run time), and one that passes nothing (a warning). A class declared inside a method, which the processor does not see, fails when it is made. Route registration takes raw class bounds, so a generic page's class literal still fits.
+
 ADR 0019 gave a component two identities. A held object, kept in a field and rendered again, was matched by reference: its props stayed as last set, its plain fields persisted, rendering it twice was an error, and dev mode needed its own path for it. A fresh object, built by a factory call in render(), was matched by its slot: its plain fields reset every render and its primitives rebound by creation order, React's rules of hooks. Pages, layouts and adopted preloads (ADR 0011) went through the first path, everything else through the second. Two sets of rules for one concept, and neither let anyone reuse stateful logic: state() and query() were protected methods, so a helper could not create them.
 
 This ADR replaces both with Solid's model, adapted to the j2html style. It follows Solid 2.0 for every reactive choice and lists where it differs.
@@ -19,7 +21,7 @@ Only Props cross from description to instance. A with* setter that writes a plai
 The framework calls `setup()` once per slot, after injecting the instance, and setup returns the view: a lambda the framework calls again whenever something it read changes. Everything reactive is a local of setup.
 
 ```java
-public final class Counter extends ComponentTag {
+public final class Counter extends ComponentTag<Counter> {
   private final Prop<String> label = prop("");
 
   public static Counter counter() { return new Counter(); }

@@ -46,7 +46,7 @@ class StoreTest {
 
   static final AtomicInteger themeRenders = new AtomicInteger();
 
-  static final class ThemeView extends ComponentTag {
+  static final class ThemeView extends ComponentTag<ThemeView> {
 
   @Override protected View setup() {
     return () -> {
@@ -56,14 +56,14 @@ class StoreTest {
   }
   }
 
-  static final class SizeView extends ComponentTag {
+  static final class SizeView extends ComponentTag<SizeView> {
 
   @Override protected View setup() {
     return () -> T.span("size " + useTabStore(Prefs.class).size());
   }
   }
 
-  static final class PrefsPage extends LiveComponent {
+  static final class PrefsPage extends LiveComponent<PrefsPage> {
 
   @Override protected View setup() {
     return () -> T.page("t", T.div(
@@ -102,7 +102,7 @@ class StoreTest {
     final Signal<String> plain = createSignal("none");
   }
 
-  static final class Branch extends LiveComponent {
+  static final class Branch extends LiveComponent<Branch> {
 
   @Override protected View setup() {
     return () -> {
@@ -119,7 +119,7 @@ class StoreTest {
   }
 
   /** A page that never uses the store. */
-  static final class Home extends LiveComponent {
+  static final class Home extends LiveComponent<Home> {
 
   @Override protected View setup() {
     return () -> T.page("home", T.div(T.span("home")));
@@ -131,7 +131,7 @@ class StoreTest {
       b -> b.withReconnectGrace(Duration.ofMillis(100)).withRetainedStateStorage(storage));
   }
 
-  private static PageMatch page(String id, java.util.function.Supplier<? extends LiveComponent> factory) {
+  private static PageMatch page(String id, java.util.function.Supplier<? extends LiveComponent<?>> factory) {
     return PageMatch.of(Collections.singletonList(new PageMatch.Frame(id, factory)), Collections.emptyMap(), Collections.emptyList());
   }
 
@@ -195,7 +195,7 @@ class StoreTest {
     }
   }
 
-  static final class FeedPage extends LiveComponent {
+  static final class FeedPage extends LiveComponent<FeedPage> {
 
   @Override protected View setup() {
     var loaded = createMemo(() -> async(() -> useTabStore(Feed.class).source + " via loader"));

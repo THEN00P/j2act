@@ -18,7 +18,7 @@ import j2act.html.tags.DivTag;
  * flag keeps the button pending for as long as it takes, past the ack, undoing itself when the
  * action ends. The download is pending until the browser has the last byte.
  */
-public final class Publisher extends ComponentTag {
+public final class Publisher extends ComponentTag<Publisher> {
 
   public static Publisher publisher() {
     return new Publisher();

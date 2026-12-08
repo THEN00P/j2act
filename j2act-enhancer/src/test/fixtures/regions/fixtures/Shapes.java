@@ -18,7 +18,7 @@ public final class Shapes {
   }
 
   /** An attribute inside a template, read by nothing else. */
-  public static final class TemplateAttr extends LiveComponent {
+  public static final class TemplateAttr extends LiveComponent<TemplateAttr> {
     @Override protected View setup() {
       var n = createSignal(0);
       return () -> html(head(title("t")), body(button("more").onClick(e -> n.set(n.get() + 1)),
@@ -27,7 +27,7 @@ public final class Shapes {
   }
 
   /** html().with(...) rather than html(...). */
-  public static final class HtmlWith extends LiveComponent {
+  public static final class HtmlWith extends LiveComponent<HtmlWith> {
     @Override protected View setup() {
       var n = createSignal(0);
       return () -> html().with(head(title("t" + n.get())), body(button("more").onClick(e -> n.set(n.get() + 1)),
@@ -36,7 +36,7 @@ public final class Shapes {
   }
 
   /** What the parser reads as text, below an element of it or spelled in capitals. */
-  public static final class RawText extends LiveComponent {
+  public static final class RawText extends LiveComponent<RawText> {
     @Override protected View setup() {
       var n = createSignal(0);
       return () -> html(head(title("t")), body(button("more").onClick(e -> n.set(n.get() + 1)),
@@ -49,7 +49,7 @@ public final class Shapes {
   public static CompletableFuture<String> second;
 
   /** A sequential reveal: the second boundary waits for the first. */
-  public static final class Revealed extends LiveComponent {
+  public static final class Revealed extends LiveComponent<Revealed> {
     @Override protected View setup() {
       AsyncSupplier<String> a = () -> first;
       AsyncSupplier<String> b = () -> second;

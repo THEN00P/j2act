@@ -57,7 +57,7 @@ class ActionTest {
     return next;
   }
 
-  static final class TodoPage extends LiveComponent {
+  static final class TodoPage extends LiveComponent<TodoPage> {
     @Override protected View setup() {
       var service = todosService;
       var todos = createOptimistic(() -> async(service::list));
@@ -153,7 +153,7 @@ class ActionTest {
     }
   }
 
-  static final class TwoRefreshes extends LiveComponent {
+  static final class TwoRefreshes extends LiveComponent<TwoRefreshes> {
     static final java.util.concurrent.CompletableFuture<Void> GATE_A = new CompletableFuture<>();
     static final java.util.concurrent.CompletableFuture<Void> GATE_B = new CompletableFuture<>();
     static final List<String> ENDED = new CopyOnWriteArrayList<>();
@@ -205,7 +205,7 @@ class ActionTest {
     }
   }
 
-  static final class RefreshChain extends LiveComponent {
+  static final class RefreshChain extends LiveComponent<RefreshChain> {
     static final Map<String, CompletableFuture<String>> LOADS = new ConcurrentHashMap<>();
     static final AtomicInteger RUN = new AtomicInteger();
 
@@ -253,7 +253,7 @@ class ActionTest {
     }
   }
 
-  static final class LoadReadsOptimistic extends LiveComponent {
+  static final class LoadReadsOptimistic extends LiveComponent<LoadReadsOptimistic> {
     static final AtomicInteger LOADS = new AtomicInteger();
     static volatile java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(0);
 
@@ -293,7 +293,7 @@ class ActionTest {
     }
   }
 
-  static final class TwoAffect extends LiveComponent {
+  static final class TwoAffect extends LiveComponent<TwoAffect> {
     static final CompletableFuture<Void> FIRST = new CompletableFuture<>();
     static final CompletableFuture<Void> SECOND = new CompletableFuture<>();
     static final java.util.concurrent.CountDownLatch SECOND_AFFECTS = new java.util.concurrent.CountDownLatch(1);
@@ -341,7 +341,7 @@ class ActionTest {
     }
   }
 
-  static final class WritesOutsideAnAction extends LiveComponent {
+  static final class WritesOutsideAnAction extends LiveComponent<WritesOutsideAnAction> {
     static volatile Throwable thrown;
 
     @Override protected View setup() {
@@ -386,7 +386,7 @@ class ActionTest {
     assertEquals(3, attempts.get(), "the first try and two more");
   }
 
-  static final class Debounced extends LiveComponent {
+  static final class Debounced extends LiveComponent<Debounced> {
     @Override protected View setup() {
       var typed = createSignal("");
       var settled = createSignal("");

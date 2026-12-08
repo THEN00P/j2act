@@ -5,7 +5,7 @@ One mini-app exercising every locked shape. Static factories, children-only para
 ## Counter (stateful component, own state, twice on a page)
 
 ```java
-public final class Counter extends ComponentTag {
+public final class Counter extends ComponentTag<Counter> {
   private final Prop<String> label = prop("Clicked"); // tracked prop, ADR 0020
 
   public static Counter counter() { return new Counter(); } // children only
@@ -31,7 +31,7 @@ div(counter().withLabel("A"), counter().withLabel("B"))
 ## User table page (filter, async memo, head, boundaries)
 
 ```java
-public class UsersPage extends LiveComponent {
+public class UsersPage extends LiveComponent<UsersPage> {
   @Inject private Users repo; // host bean via the members-injector seam; no em()
 
   @Override protected View setup() {

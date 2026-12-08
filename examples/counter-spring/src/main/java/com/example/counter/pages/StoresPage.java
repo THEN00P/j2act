@@ -26,7 +26,7 @@ import j2act.View;
  * reaches is visible: a change to one row renders that row and nothing else. A view renders the components it
  * places whenever it runs, so each section is a component of its own, and a list's view reads only its size.
  */
-public class StoresPage extends LiveComponent {
+public class StoresPage extends LiveComponent<StoresPage> {
 
   @Override protected View setup() {
     var board = createStore(new Board("Launch", new Person("Ada"), List.of(
@@ -81,7 +81,7 @@ public class StoresPage extends LiveComponent {
    * the rows the page has, and runs none of them; editing one entry runs that row alone. Each row counts its runs, and
    * carries a plain field whose text stays with the row wherever it moves.
    */
-  static final class Queue extends ComponentTag {
+  static final class Queue extends ComponentTag<Queue> {
     @Override protected View setup() {
       var entries = createStore(new ArrayList<>(List.of(new Entry(1, "Alpha"), new Entry(2, "Bravo"),
         new Entry(3, "Charlie"), new Entry(4, "Delta"))));
@@ -132,7 +132,7 @@ public class StoresPage extends LiveComponent {
 
   // ---- 1: beans
 
-  static final class OwnerField extends ComponentTag {
+  static final class OwnerField extends ComponentTag<OwnerField> {
     private final Prop<Stored<Board>> board = prop();
 
     OwnerField with(Stored<Board> store) {
@@ -153,7 +153,7 @@ public class StoresPage extends LiveComponent {
   }
 
   /** Reads only how many tasks there are: adding one renders the list, ticking one does not. */
-  static final class TaskList extends ComponentTag {
+  static final class TaskList extends ComponentTag<TaskList> {
     private final Prop<Stored<Board>> board = prop();
 
     TaskList with(Stored<Board> store) {
@@ -167,7 +167,7 @@ public class StoresPage extends LiveComponent {
     }
   }
 
-  static final class TotalsLine extends ComponentTag {
+  static final class TotalsLine extends ComponentTag<TotalsLine> {
     private final Prop<Stored<Totals>> totals = prop();
 
     TotalsLine with(Stored<Totals> store) {
@@ -181,7 +181,7 @@ public class StoresPage extends LiveComponent {
     }
   }
 
-  static final class TaskRow extends ComponentTag {
+  static final class TaskRow extends ComponentTag<TaskRow> {
     private final Prop<Stored<Board>> board = prop();
     private final Prop<Integer> index = prop();
     private int renders;
@@ -209,7 +209,7 @@ public class StoresPage extends LiveComponent {
 
   // ---- 3: sets and maps
 
-  static final class SetsAndMaps extends ComponentTag {
+  static final class SetsAndMaps extends ComponentTag<SetsAndMaps> {
     private static final List<String> LABELS = List.of("urgent", "backend", "frontend", "docs");
 
     @Override protected View setup() {
@@ -230,7 +230,7 @@ public class StoresPage extends LiveComponent {
   }
 
   /** A line of text worked out from a store, as a component of its own, so only it renders when that changes. */
-  static final class Line<T> extends ComponentTag {
+  static final class Line<T> extends ComponentTag<Line<T>> {
     private final java.util.function.Supplier<String> text;
 
     Line(java.util.function.Supplier<String> text) {
@@ -242,7 +242,7 @@ public class StoresPage extends LiveComponent {
     }
   }
 
-  static final class Chip extends ComponentTag {
+  static final class Chip extends ComponentTag<Chip> {
     private final Prop<Stored<Set<String>>> picked = prop();
     private final Prop<String> label = prop();
     private int renders;
@@ -286,7 +286,7 @@ public class StoresPage extends LiveComponent {
     return fresh;
   }
 
-  static final class Quotes extends ComponentTag {
+  static final class Quotes extends ComponentTag<Quotes> {
     @Override protected View setup() {
       var quotes = createProjection(() -> async(StoresPage::load), Quote::getSymbol,
         List.of(new Quote("loading…", 0), new Quote("loading…", 0)));
@@ -301,7 +301,7 @@ public class StoresPage extends LiveComponent {
     }
   }
 
-  static final class QuoteList extends ComponentTag {
+  static final class QuoteList extends ComponentTag<QuoteList> {
     private final Prop<Projection<Quote>> quotes = prop();
 
     QuoteList with(Projection<Quote> p) {
@@ -315,7 +315,7 @@ public class StoresPage extends LiveComponent {
     }
   }
 
-  static final class QuoteRow extends ComponentTag {
+  static final class QuoteRow extends ComponentTag<QuoteRow> {
     private final Prop<Projection<Quote>> quotes = prop();
     private final Prop<Integer> index = prop();
     private int renders;
@@ -339,7 +339,7 @@ public class StoresPage extends LiveComponent {
 
   static final List<Comment> SAVED = new CopyOnWriteArrayList<>(List.of(new Comment(1, "First!")));
 
-  static final class Comments extends ComponentTag {
+  static final class Comments extends ComponentTag<Comments> {
     @Override protected View setup() {
       var comments = createOptimisticStore(() -> async(() -> {
         Thread.sleep(300);
@@ -383,7 +383,7 @@ public class StoresPage extends LiveComponent {
   public record Price(String symbol, int cents) {
   }
 
-  static final class Ticker extends ComponentTag {
+  static final class Ticker extends ComponentTag<Ticker> {
     @Override protected View setup() {
       List<Price> given = List.of(new Price("EUR", 108), new Price("GBP", 127), new Price("JPY", 1));
       var prices = createShallowStore(new ArrayList<>(given));
@@ -398,7 +398,7 @@ public class StoresPage extends LiveComponent {
     }
   }
 
-  static final class PriceList extends ComponentTag {
+  static final class PriceList extends ComponentTag<PriceList> {
     private final Prop<Stored<List<Price>>> prices = prop();
     private final Prop<List<Price>> given = prop();
 
@@ -414,7 +414,7 @@ public class StoresPage extends LiveComponent {
     }
   }
 
-  static final class PriceRow extends ComponentTag {
+  static final class PriceRow extends ComponentTag<PriceRow> {
     private final Prop<Stored<List<Price>>> prices = prop();
     private final Prop<List<Price>> given = prop();
     private final Prop<Integer> index = prop();
@@ -440,7 +440,7 @@ public class StoresPage extends LiveComponent {
 
   // ---- 7: loading values
 
-  static final class Forecast extends ComponentTag {
+  static final class Forecast extends ComponentTag<Forecast> {
     @Override protected View setup() {
       var sky = createMemo(() -> async(() -> {
         Thread.sleep(2500);
@@ -464,7 +464,7 @@ public class StoresPage extends LiveComponent {
 
   // ---- 8: a retained store
 
-  static final class Profile extends ComponentTag {
+  static final class Profile extends ComponentTag<Profile> {
     @Override protected View setup() {
       Stored<Card> card = createRetainedStore(new Card());
       return () -> {

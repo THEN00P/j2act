@@ -47,6 +47,9 @@ public final class Routes {
     return new Router(Arrays.asList(children));
   }
 
+  // The class's bound is raw: a generic page's class literal, Report.class, is a Class<Report>, which no bound naming
+  // a type argument takes.
+  @SuppressWarnings("rawtypes")
   public static Route page(String path, Class<? extends LiveComponent> pageClass) {
     return new Route(Kind.PAGE, path, pageClass, null, Collections.emptyList());
   }
@@ -57,10 +60,12 @@ public final class Routes {
   }
 
   /** Wraps the child routes in a layout that renders them via render(DomContent content). */
+  @SuppressWarnings("rawtypes")
   public static Route layout(Class<? extends Layout> layoutClass, Route... children) {
     return layout("/", layoutClass, children);
   }
 
+  @SuppressWarnings("rawtypes")
   public static Route layout(String path, Class<? extends Layout> layoutClass, Route... children) {
     return new Route(Kind.LAYOUT, path, layoutClass, null, Arrays.asList(children));
   }
@@ -82,6 +87,7 @@ public final class Routes {
   }
 
   /** The page shown for notFound(), with a 404 status, inside the layouts around it. */
+  @SuppressWarnings("rawtypes")
   public static Route fallback(Class<? extends LiveComponent> pageClass) {
     return new Route(Kind.FALLBACK, "/", pageClass, null, Collections.emptyList());
   }
@@ -222,7 +228,7 @@ public final class Routes {
 
   // ---- helpers
 
-  private static Supplier<ComponentTag> supplier(Class<?> type) {
+  private static Supplier<ComponentTag<?>> supplier(Class<?> type) {
     Constructor<?> constructor;
     try {
       constructor = type.getDeclaredConstructor();
@@ -232,7 +238,7 @@ public final class Routes {
     }
     return () -> {
       try {
-        return (ComponentTag) constructor.newInstance();
+        return (ComponentTag<?>) constructor.newInstance();
       } catch (ReflectiveOperationException e) {
         throw new IllegalStateException("cannot create " + type.getName(), e);
       }

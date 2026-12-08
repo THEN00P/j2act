@@ -9,7 +9,7 @@ import j2act.Signal;
 import j2act.html.tags.DivTag;
 
 /** Form submit with an uncontrolled field and pending on the submit button (ADR 0013). */
-public final class GreetingForm extends ComponentTag {
+public final class GreetingForm extends ComponentTag<GreetingForm> {
 
   public static GreetingForm greetingForm() {
     return new GreetingForm();

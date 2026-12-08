@@ -7,7 +7,7 @@ import j2act.LiveComponent;
 import j2act.View;
 
 /** The chat demo's page with its lines kept by id: each(items, key, row) (ADR 0036). */
-public final class KeyedRoomPage extends LiveComponent {
+public final class KeyedRoomPage extends LiveComponent<KeyedRoomPage> {
   public static int views;
   public static int rows;
 

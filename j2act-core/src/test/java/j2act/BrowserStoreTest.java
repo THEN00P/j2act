@@ -64,7 +64,7 @@ class BrowserStoreTest {
   }
 
   /** Reads the player while rendering, so the page response sets the cookie. */
-  static final class PlayerPage extends LiveComponent {
+  static final class PlayerPage extends LiveComponent<PlayerPage> {
 
   @Override protected View setup() {
     return () -> {
@@ -79,7 +79,7 @@ class BrowserStoreTest {
   }
 
   /** Never reads the player while rendering; a click is its first use. */
-  static final class LazyPage extends LiveComponent {
+  static final class LazyPage extends LiveComponent<LazyPage> {
 
   @Override protected View setup() {
     var shown = createSignal("-");
@@ -89,7 +89,7 @@ class BrowserStoreTest {
   }
   }
 
-  static final class ReachingPage extends LiveComponent {
+  static final class ReachingPage extends LiveComponent<ReachingPage> {
 
   @Override protected View setup() {
     return () -> T.page("r", T.div(T.span("seen=" + useBrowserStore(Reaching.class).seen.get() + ";")));
@@ -167,7 +167,7 @@ class BrowserStoreTest {
     return Exchange.of(cookies, Collections.emptyMap());
   }
 
-  static Harness harness(java.util.function.Supplier<? extends LiveComponent> page) {
+  static Harness harness(java.util.function.Supplier<? extends LiveComponent<?>> page) {
     return new Harness(page, b -> b
       .withReconnectGrace(Duration.ofMillis(150))
       .withIdentity(ex -> ex.cookie("user").map(u -> AuthCtx.of(u, Collections.emptySet())).orElse(AuthCtx.anonymous())));
@@ -407,7 +407,7 @@ class BrowserStoreTest {
 
   static final java.util.concurrent.atomic.AtomicReference<String> signedIn = new java.util.concurrent.atomic.AtomicReference<>();
 
-  static final class TrackPage extends LiveComponent {
+  static final class TrackPage extends LiveComponent<TrackPage> {
 
   @Override protected View setup() {
     return () -> {
@@ -556,7 +556,7 @@ class BrowserStoreTest {
     }
   }
 
-  static final class OnceBrowser extends LiveComponent {
+  static final class OnceBrowser extends LiveComponent<OnceBrowser> {
 
   @Override protected View setup() {
     var used = createSignal(false);
@@ -614,7 +614,7 @@ class BrowserStoreTest {
     }
   }
 
-  static final class RedirectingPage extends LiveComponent {
+  static final class RedirectingPage extends LiveComponent<RedirectingPage> {
 
   @Override protected View setup() {
     return () -> {
@@ -680,7 +680,7 @@ class BrowserStoreTest {
     final Signal<String> id = createSignal("a");
   }
 
-  static final class HoldsPerTab extends LiveComponent {
+  static final class HoldsPerTab extends LiveComponent<HoldsPerTab> {
     /** Each tab's load of "b", by the tab's id. */
     static final Map<String, java.util.concurrent.CompletableFuture<String>> LOADS =
       new java.util.concurrent.ConcurrentHashMap<>();
@@ -748,7 +748,7 @@ class BrowserStoreTest {
     final Memo<String> value = createMemo(LOAD);
   }
 
-  static final class ReadsRemote extends LiveComponent {
+  static final class ReadsRemote extends LiveComponent<ReadsRemote> {
     @Override protected View setup() {
       Remote remote = useBrowserStore(Remote.class);
       return () -> T.page("r", T.div(T.span("value:" + remote.value.get() + ";")));
@@ -778,7 +778,7 @@ class BrowserStoreTest {
     }
   }
 
-  static final class RetriesRemote extends LiveComponent {
+  static final class RetriesRemote extends LiveComponent<RetriesRemote> {
     @Override protected View setup() {
       Remote remote = useBrowserStore(Remote.class);
       return () -> T.page("r", T.div(
@@ -803,7 +803,7 @@ class BrowserStoreTest {
     }
   }
 
-  static final class ShowsRemoteFailure extends LiveComponent {
+  static final class ShowsRemoteFailure extends LiveComponent<ShowsRemoteFailure> {
     @Override protected View setup() {
       Remote remote = useBrowserStore(Remote.class);
       remote.value.withStaleOnError();

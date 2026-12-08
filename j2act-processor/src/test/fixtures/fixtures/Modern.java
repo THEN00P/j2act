@@ -9,7 +9,7 @@ import j2act.DomContent;
 import j2act.Tag;
 
 /** Java 17 syntax around the checks: records, patterns, switch expressions, text blocks. */
-public class Modern extends ComponentTag {
+public class Modern extends ComponentTag<Modern> {
 
   record Link(String label, String url) {
     DomContent render() {

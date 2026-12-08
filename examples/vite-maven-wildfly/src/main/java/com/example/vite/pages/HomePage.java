@@ -11,7 +11,7 @@ import j2act.Signal;
 import j2act.html.tags.HtmlTag;
 
 /** Tailwind from Java class names, a JS client module, and a counter whose state must survive a re-import. */
-public class HomePage extends LiveComponent {
+public class HomePage extends LiveComponent<HomePage> {
 
   @Override protected View setup() {
     var count = createSignal(0);

@@ -41,7 +41,7 @@ class RetainedCheckpointTest {
     }
   }
 
-  static final class KeepsDraft extends LiveComponent {
+  static final class KeepsDraft extends LiveComponent<KeepsDraft> {
     static volatile RetainedSignal<String> draft;
 
     @Override protected View setup() {
@@ -109,7 +109,7 @@ class RetainedCheckpointTest {
   }
 
   /** A retained value whose initial value differs from run to run, and which nobody writes. */
-  static final class Rolled extends LiveComponent {
+  static final class Rolled extends LiveComponent<Rolled> {
     @Override protected View setup() {
       var pick = createRetained("pick", "r" + java.util.UUID.randomUUID());
       return () -> T.page("r", T.span("pick=" + pick.get() + ";"));
@@ -166,7 +166,7 @@ class RetainedCheckpointTest {
     }
   }
 
-  static final class Clearable extends LiveComponent {
+  static final class Clearable extends LiveComponent<Clearable> {
 
   @Override protected View setup() {
     var note = createRetained("note", "");

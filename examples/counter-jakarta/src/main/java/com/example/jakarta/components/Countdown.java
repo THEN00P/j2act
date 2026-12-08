@@ -21,7 +21,7 @@ import j2act.html.tags.DivTag;
  * tells the server each tick, and shows a caption the server keeps rendering inside the
  * client's own DOM.
  */
-public final class Countdown extends ComponentTag {
+public final class Countdown extends ComponentTag<Countdown> {
   private Signal<Integer> ticks;
 
 
@@ -49,7 +49,7 @@ public final class Countdown extends ComponentTag {
   }
 
   /** Handed to note(): it keeps re-rendering on its own State inside the client's DOM. */
-  static final class NoteBadge extends ComponentTag {
+  static final class NoteBadge extends ComponentTag<NoteBadge> {
 
   @Override protected View setup() {
     var clicks = createSignal(0);

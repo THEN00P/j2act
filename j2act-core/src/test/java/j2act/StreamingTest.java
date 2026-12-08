@@ -42,7 +42,7 @@ class StreamingTest {
     }
   }
 
-  static final class Product extends LiveComponent {
+  static final class Product extends LiveComponent<Product> {
     @Override protected View setup() {
       var product = createMemo(() -> load("product"));
       var reviews = createMemo(() -> load("reviews"));
@@ -148,7 +148,7 @@ class StreamingTest {
     }
   }
 
-  static final class BoundaryInATable extends LiveComponent {
+  static final class BoundaryInATable extends LiveComponent<BoundaryInATable> {
     @Override protected View setup() {
       return () -> T.page("t", new CustomTag("table", Reactive.loading(T.span("x")).withFallback(T.span("..."))));
     }
@@ -162,21 +162,21 @@ class StreamingTest {
     }
   }
 
-  static final class FailsOutside extends LiveComponent {
+  static final class FailsOutside extends LiveComponent<FailsOutside> {
     @Override protected View setup() {
       var value = createMemo(() -> load("outside"));
       return () -> T.page("t", T.span("value:" + value.get()));
     }
   }
 
-  static final class FailingChild extends ComponentTag {
+  static final class FailingChild extends ComponentTag<FailingChild> {
     @Override protected View setup() {
       var value = createMemo(() -> load("child"));
       return () -> T.span("value:" + value.get());
     }
   }
 
-  static final class FailsInAChild extends LiveComponent {
+  static final class FailsInAChild extends LiveComponent<FailsInAChild> {
     @Override protected View setup() {
       return () -> T.page("t", T.div(new FailingChild()));
     }
@@ -226,7 +226,7 @@ class StreamingTest {
     }
   }
 
-  static final class FailsInside extends LiveComponent {
+  static final class FailsInside extends LiveComponent<FailsInside> {
     @Override protected View setup() {
       var failing = createMemo(() -> load("failing"));
       var landing = createMemo(() -> load("landing"));
@@ -277,7 +277,7 @@ class StreamingTest {
     }
   }
 
-  static final class RecoversInItsFallback extends LiveComponent {
+  static final class RecoversInItsFallback extends LiveComponent<RecoversInItsFallback> {
     @Override protected View setup() {
       var failing = createMemo(() -> load("failing"));
       var recovery = createMemo(() -> load("recovery"));
@@ -305,7 +305,7 @@ class StreamingTest {
     }
   }
 
-  static final class MissingInside extends LiveComponent {
+  static final class MissingInside extends LiveComponent<MissingInside> {
     @Override protected View setup() {
       var value = createMemo(() -> load("missing"));
       return () -> T.page("t", T.div(
@@ -328,7 +328,7 @@ class StreamingTest {
     }
   }
 
-  static final class TwoParts extends LiveComponent {
+  static final class TwoParts extends LiveComponent<TwoParts> {
     static final java.util.concurrent.atomic.AtomicReference<String> RENDERED = new java.util.concurrent.atomic.AtomicReference<>();
 
     @Override protected View setup() {

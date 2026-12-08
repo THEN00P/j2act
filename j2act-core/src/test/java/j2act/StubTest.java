@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 /** ADR 0036: a patch sends a stub for a child the page already has as it renders now. */
 class StubTest {
 
-  static final class Big extends ComponentTag {
+  static final class Big extends ComponentTag<Big> {
     private final Prop<String> label = prop("big");
 
     Big withLabel(String l) {
@@ -29,14 +29,14 @@ class StubTest {
     }
   }
 
-  static final class Field extends ComponentTag {
+  static final class Field extends ComponentTag<Field> {
     @Override protected View setup() {
       var text = createSignal("t");
       return () -> T.div(T.input().attr("value", text.get()).onInput(e -> text.set(e.value())));
     }
   }
 
-  static final class Parent extends LiveComponent {
+  static final class Parent extends LiveComponent<Parent> {
     @Override protected View setup() {
       var count = createSignal(0);
       var label = createSignal("big");

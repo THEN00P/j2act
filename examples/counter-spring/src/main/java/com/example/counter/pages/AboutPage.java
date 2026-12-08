@@ -11,7 +11,7 @@ import j2act.LiveComponent;
 import j2act.html.tags.HtmlTag;
 
 /** A second page to navigate to; its title wins over the layout's in the merged head (ADR 0007). */
-public class AboutPage extends LiveComponent {
+public class AboutPage extends LiveComponent<AboutPage> {
 
   @Override protected View setup() {
     return () -> html(

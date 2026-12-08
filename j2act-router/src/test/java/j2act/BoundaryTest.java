@@ -23,7 +23,7 @@ class BoundaryTest {
   static final AtomicInteger attempts = new AtomicInteger();
   static volatile long slowMillis = 0;
 
-  public static final class StreamedPage extends LiveComponent {
+  public static final class StreamedPage extends LiveComponent<StreamedPage> {
     @Override protected View setup() {
       var data = createMemo(() -> async(() -> {
         gate.await(5, TimeUnit.SECONDS);
@@ -35,7 +35,7 @@ class BoundaryTest {
     }
   }
 
-  public static final class FlakyPage extends LiveComponent {
+  public static final class FlakyPage extends LiveComponent<FlakyPage> {
     @Override protected View setup() {
       var data = createMemo(() -> async(() -> {
         gate.await(5, TimeUnit.SECONDS);
@@ -54,7 +54,7 @@ class BoundaryTest {
     }
   }
 
-  public static final class Widget extends ComponentTag {
+  public static final class Widget extends ComponentTag<Widget> {
     @Override protected View setup() {
       var data = createMemo(() -> async(() -> {
         gate.await(5, TimeUnit.SECONDS);
@@ -64,7 +64,7 @@ class BoundaryTest {
     }
   }
 
-  public static final class NestedPage extends LiveComponent {
+  public static final class NestedPage extends LiveComponent<NestedPage> {
     @Override protected View setup() {
       return () -> html(
         head(title("Nested")),
@@ -74,14 +74,14 @@ class BoundaryTest {
     }
   }
 
-  public static final class HomePage extends LiveComponent {
+  public static final class HomePage extends LiveComponent<HomePage> {
     @Override protected View setup() {
       return () -> html(head(title("Home")), body(h1("Home")));
     }
   }
 
   /** A read outside every boundary: the page waits for it. */
-  public static final class WaitsPage extends LiveComponent {
+  public static final class WaitsPage extends LiveComponent<WaitsPage> {
     @Override protected View setup() {
       var data = createMemo(() -> async(() -> {
         Thread.sleep(slowMillis);
@@ -92,7 +92,7 @@ class BoundaryTest {
   }
 
   /** The same read inside loading(...): the page shows at once. */
-  public static final class ShowsPage extends LiveComponent {
+  public static final class ShowsPage extends LiveComponent<ShowsPage> {
     @Override protected View setup() {
       var data = createMemo(() -> async(() -> {
         Thread.sleep(slowMillis);

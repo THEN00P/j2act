@@ -21,7 +21,7 @@ class RegionTest {
   static final AtomicInteger views = new AtomicInteger();
 
   /** A page whose name shows in a region, and whose count is read by the view itself. */
-  static final class Greeting extends LiveComponent {
+  static final class Greeting extends LiveComponent<Greeting> {
     @Override protected View setup() {
       var name = createSignal("Ada");
       var count = createSignal(0);
@@ -77,7 +77,7 @@ class RegionTest {
     }
   }
 
-  static final class Counter extends ComponentTag {
+  static final class Counter extends ComponentTag<Counter> {
     @Override protected View setup() {
       var count = createRetained(0);
       return () -> T.button("inner " + count.get()).onClick(e -> count.set(count.get() + 1));
@@ -85,7 +85,7 @@ class RegionTest {
   }
 
   /** Regions around a component and a handler, one inside another. */
-  static final class Nested extends LiveComponent {
+  static final class Nested extends LiveComponent<Nested> {
     @Override protected View setup() {
       var outer = createSignal("a");
       var inner = createSignal(0);
@@ -116,7 +116,7 @@ class RegionTest {
   }
 
   /** Nested, as the plain build has it. */
-  static final class NestedPlain extends LiveComponent {
+  static final class NestedPlain extends LiveComponent<NestedPlain> {
     @Override protected View setup() {
       var outer = createSignal("a");
       var inner = createSignal(0);
@@ -160,7 +160,7 @@ class RegionTest {
   static CompletableFuture<String> late;
 
   /** A region passed into a boundary stops where the plain expression would have: before the boundary existed. */
-  static final class Crossing extends ComponentTag {
+  static final class Crossing extends ComponentTag<Crossing> {
     private final boolean enhanced;
 
     Crossing(boolean enhanced) {
@@ -175,7 +175,7 @@ class RegionTest {
     }
   }
 
-  static final class CrossingPage extends LiveComponent {
+  static final class CrossingPage extends LiveComponent<CrossingPage> {
     static boolean enhanced;
 
     @Override protected View setup() {
@@ -204,7 +204,7 @@ class RegionTest {
   static final java.util.Map<Integer, CompletableFuture<String>> loads = new java.util.concurrent.ConcurrentHashMap<>();
 
   /** A click writes what a region's load reads and what the view reads itself: the view runs again during the hold. */
-  static final class Held extends LiveComponent {
+  static final class Held extends LiveComponent<Held> {
     @Override protected View setup() {
       var id = createSignal(1);
       var count = createSignal(0);
@@ -246,7 +246,7 @@ class RegionTest {
     return set;
   }
 
-  static final class Classes extends LiveComponent {
+  static final class Classes extends LiveComponent<Classes> {
     @Override protected View setup() {
       var on = createSignal(false);
       var typed = createSignal(false);
@@ -294,7 +294,7 @@ class RegionTest {
     }
   }
 
-  static final class Overridden extends LiveComponent {
+  static final class Overridden extends LiveComponent<Overridden> {
     @Override protected View setup() {
       var on = createSignal(true);
       return () -> {
@@ -327,7 +327,7 @@ class RegionTest {
     }
   }
 
-  static final class Lang extends LiveComponent {
+  static final class Lang extends LiveComponent<Lang> {
     @Override protected View setup() {
       var lang = createSignal("en");
       return () -> attr(T.page("t", T.button("lang " + "de").onClick(e -> lang.set("de"))), lang::get, "lang");
@@ -346,7 +346,7 @@ class RegionTest {
     }
   }
 
-  static final class Rows extends LiveComponent {
+  static final class Rows extends LiveComponent<Rows> {
     @Override protected View setup() {
       var n = createSignal(0);
       return () -> T.page("t", T.button("more " + n.get()).onClick(e -> n.set(n.get() + 1)),
@@ -368,7 +368,7 @@ class RegionTest {
     }
   }
 
-  static final class Inert extends LiveComponent {
+  static final class Inert extends LiveComponent<Inert> {
     @Override protected View setup() {
       var n = createSignal(0);
       return () -> T.page("t", T.button("more").onClick(e -> n.set(n.get() + 1))
@@ -395,7 +395,7 @@ class RegionTest {
     }
   }
 
-  static final class InertAttr extends LiveComponent {
+  static final class InertAttr extends LiveComponent<InertAttr> {
     @Override protected View setup() {
       var n = createSignal(0);
       // As the enhancer leaves template(span().withClass("c" + n.get())): nothing but the attribute reads n.
@@ -417,7 +417,7 @@ class RegionTest {
     }
   }
 
-  static final class Reshaped extends LiveComponent {
+  static final class Reshaped extends LiveComponent<Reshaped> {
     @Override protected View setup() {
       var block = createSignal(false);
       var n = createSignal(0);
@@ -448,14 +448,14 @@ class RegionTest {
     }
   }
 
-  static final class Count extends ComponentTag {
+  static final class Count extends ComponentTag<Count> {
     @Override protected View setup() {
       var n = createSignal(0);
       return () -> T.button("n " + n.get()).onClick(e -> n.set(n.get() + 1));
     }
   }
 
-  static final class Rekeyed extends LiveComponent {
+  static final class Rekeyed extends LiveComponent<Rekeyed> {
     @Override protected View setup() {
       var id = createSignal(1);
       return () -> T.page("t", T.button("id").onClick(e -> id.set(id.get() + 1)),
@@ -475,7 +475,7 @@ class RegionTest {
     }
   }
 
-  static final class InlineNested extends LiveComponent {
+  static final class InlineNested extends LiveComponent<InlineNested> {
     @Override protected View setup() {
       var n = createSignal(0);
       var label = createSignal("notes");
@@ -501,7 +501,7 @@ class RegionTest {
     }
   }
 
-  static final class TemplateNested extends LiveComponent {
+  static final class TemplateNested extends LiveComponent<TemplateNested> {
     @Override protected View setup() {
       var n = createSignal(0);
       var label = createSignal("x");
@@ -530,7 +530,7 @@ class RegionTest {
   static CompletableFuture<String> revealSecond;
 
   /** Boundaries in regions under a reveal, as the enhancer leaves reveal(loading(...), loading(...)). */
-  static final class Revealed extends LiveComponent {
+  static final class Revealed extends LiveComponent<Revealed> {
     @Override protected View setup() {
       AsyncSupplier<String> a = () -> revealFirst;
       AsyncSupplier<String> b = () -> revealSecond;
@@ -559,7 +559,7 @@ class RegionTest {
     }
   }
 
-  static final class Toggled extends LiveComponent {
+  static final class Toggled extends LiveComponent<Toggled> {
     @Override protected View setup() {
       var flag = createSignal(true);
       var other = createSignal(0);
@@ -591,7 +591,7 @@ class RegionTest {
     }
   }
 
-  static final class ReadAsText extends LiveComponent {
+  static final class ReadAsText extends LiveComponent<ReadAsText> {
     @Override protected View setup() {
       var n = createSignal(0);
       return () -> T.page("t", T.button("more " + n.get()).onClick(e -> n.set(n.get() + 1)),
@@ -616,7 +616,7 @@ class RegionTest {
   static CompletableFuture<Void> gate;
 
   /** The demo's Publisher, as the enhancer leaves it: a region of the button, and in it its disabled attribute. */
-  static final class Publishing extends LiveComponent {
+  static final class Publishing extends LiveComponent<Publishing> {
     @Override protected View setup() {
       var publishing = createOptimistic(false);
       var done = createSignal("no");
@@ -657,7 +657,7 @@ class RegionTest {
 
   static final DomContent CONSTANT = Regions.hoist(T.div(T.span("built once"), T.tag("b", "<&>")).withKey("k"));
 
-  static final class Constant extends LiveComponent {
+  static final class Constant extends LiveComponent<Constant> {
     @Override protected View setup() {
       var count = createSignal(0);
       return () -> T.page("t", T.div(
@@ -682,7 +682,7 @@ class RegionTest {
     assertEquals("k", ((Hoisted) CONSTANT).key());
   }
 
-  static final class RawText extends LiveComponent {
+  static final class RawText extends LiveComponent<RawText> {
     @Override protected View setup() {
       var title = createSignal("one");
       return () -> T.page("t", T.div(

@@ -15,7 +15,7 @@ import j2act.web.ShareData;
 /** The window() facade on the server side (ADR 0022); the tests answer as runtime.js would. */
 class WindowTest {
 
-  static final class Page extends LiveComponent {
+  static final class Page extends LiveComponent<Page> {
 
   @Override protected View setup() {
     var out = createSignal("none");
@@ -112,7 +112,7 @@ class WindowTest {
     }
   }
 
-  static final class CallsInRender extends LiveComponent {
+  static final class CallsInRender extends LiveComponent<CallsInRender> {
 
   @Override protected View setup() {
     return () -> {

@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 /** The head's children in a new order reach the page in that order: which stylesheet comes last decides. */
 class HeadOrderTest {
 
-  static final class Swapping extends LiveComponent {
+  static final class Swapping extends LiveComponent<Swapping> {
     @Override protected View setup() {
       var swapped = createSignal(false);
       return () -> {

@@ -7,7 +7,7 @@ import java.util.List;
 import j2act.ComponentTag;
 import j2act.View;
 
-public class Tables extends ComponentTag {
+public class Tables extends ComponentTag<Tables> {
 
   private final List<String> names = List.of("Ada", "Grace");
 

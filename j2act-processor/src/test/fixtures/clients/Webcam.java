@@ -20,7 +20,7 @@ import j2act.Tag;
 import j2act.Upload;
 import j2act.html.tags.VideoTag;
 
-public class Webcam extends ComponentTag {
+public class Webcam extends ComponentTag<Webcam> {
 
   @interface Nullable {
   }

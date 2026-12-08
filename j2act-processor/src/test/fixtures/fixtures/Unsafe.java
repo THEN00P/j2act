@@ -10,7 +10,7 @@ import j2act.Tag;
 import j2act.UnsafeHtml;
 import j2act.html.TagHelpers;
 
-public class Unsafe extends ComponentTag {
+public class Unsafe extends ComponentTag<Unsafe> {
 
   private final String markdown = "<b>hi</b>";
 
@@ -39,14 +39,14 @@ public class Unsafe extends ComponentTag {
   }
 
   @AllowUnsafe("fixed markup")
-  static final class Trusted extends ComponentTag {
+  static final class Trusted extends ComponentTag<Trusted> {
 
   @Override protected View setup() {
     return () -> a("run").withHref("javascript:void(0)");
   }
   }
 
-  static final class Nested extends ComponentTag {
+  static final class Nested extends ComponentTag<Nested> {
     private final Runnable later = () -> unsafeHtml("<i>"); // expect: unsafeHtml() renders raw HTML
 
   @Override protected View setup() {
