@@ -873,7 +873,6 @@ public final class Tab {
     }
   }
 
-  /** The left page, unless what replaces it has come. */
   /** Whether the router has this frame: on the route, on the page being left, or preloaded. */
   boolean holdsFrame(ComponentTag<?> frame) {
     LeftPage left = leftPage();
@@ -890,6 +889,7 @@ public final class Tab {
     return false;
   }
 
+  /** The left page, unless what replaces it has come. */
   private LeftPage leftPage() {
     if (leftPage != null && leftPage.top() == null) {
       leftPage = null;
@@ -2715,19 +2715,18 @@ public final class Tab {
   static final class PreloadedRoute {
     final String url;
     final int common;
-    /** The scope of the layout it goes under. */
-    final Scope layout;
+    final Scope parent;
     final List<String> frameIds;
     final List<ComponentTag<?>> instances;
     final Scope root;
     final FrameRouteCell route;
     boolean dirty;
 
-    PreloadedRoute(String url, int common, Scope layout, List<String> frameIds, List<ComponentTag<?>> instances,
+    PreloadedRoute(String url, int common, Scope parent, List<String> frameIds, List<ComponentTag<?>> instances,
       Scope root, FrameRouteCell route) {
       this.url = url;
       this.common = common;
-      this.layout = layout;
+      this.parent = parent;
       this.frameIds = frameIds;
       this.instances = instances;
       this.root = root;
@@ -2782,15 +2781,12 @@ public final class Tab {
     if (instances.get(instances.size() - 1) instanceof Layout) {
       ((Layout<?>) instances.get(instances.size() - 1)).content = null;
     }
-    Scope layout = frames.get(common - 1).scope;
-    // Under the scope that places the layout's child now: the layout's, or a component of its own it hands the child
-    // to, which places the page that replaces it there too.
-    Scope shown = common < frames.size() ? frames.get(common).scope : null;
-    Scope parent = shown != null && !shown.disposed && shown.parent != null ? shown.parent : layout;
+    // Under its layout, which owns it; adopted, it moves to whatever scope the layout places its child in.
+    Scope parent = frames.get(common - 1).scope;
     FrameRouteCell route = new FrameRouteCell(this, parent.routeCell(), new RouteInfo(resolution.url, resolution.match.params));
     // An adopted page keeps this address, and may still be on the page when its route is preloaded again.
     Scope root = new Scope(this, parent, parent.address + "/preload" + ++preloadSeq + ":" + ids.get(0));
-    PreloadedRoute p = new PreloadedRoute(resolution.url, common, layout, ids, instances, root, route);
+    PreloadedRoute p = new PreloadedRoute(resolution.url, common, parent, ids, instances, root, route);
     root.preload = p;
     root.frameRoute = route;
     preload = p;
@@ -2841,7 +2837,7 @@ public final class Tab {
       ids.add(resolution.match.frames.get(i).id);
     }
     boolean fits = p.url.equals(resolution.url) && p.common == common && common > 0
-      && frames.get(common - 1).scope == p.layout && !p.root.disposed && p.frameIds.equals(ids);
+      && frames.get(common - 1).scope == p.parent && !p.root.disposed && p.frameIds.equals(ids);
     if (!fits) {
       discardPreload();
       return null;

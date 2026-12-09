@@ -78,6 +78,15 @@ class LayoutChildTest {
     }
   }
 
+  /** A layout that starts and stops wrapping its child in its frame component, showing it all along. */
+  static final class Rewraps extends Layout<Rewraps> {
+    @Override protected LayoutView setup() {
+      var wrapped = createSignal(false);
+      return child -> T.page("t", T.button("rewrap").onClick(e -> wrapped.set(!wrapped.get())),
+        wrapped.get() ? new Frame().withChild(child) : child);
+    }
+  }
+
   /** A page whose first load records the id it read. */
   static final class Item extends LiveComponent<Item> {
     final String kind;
@@ -194,8 +203,27 @@ class LayoutChildTest {
     }
   }
 
+  /** The page is its layout's, not the frame component's: it keeps its state wherever the layout places it. */
   @Test
-  void aPreloadedPageThatLandsElsewhereIsBuiltWhereItLands() {
+  void aPageKeepsItsStateWhenItsLayoutStartsOrStopsWrappingIt() {
+    try (Harness h = new Harness(routes(Rewraps::new), b -> { })) {
+      h.load("/b/2", Exchange.empty());
+      h.connect();
+      assertTrue(h.page().contains("[b 2 2]") && !h.page().contains("frame;"), h.page());
+      h.click(Harness.clickOn(h.page(), "rewrap"));
+      Harness.eventually(() -> h.page().contains("frame;") && h.page().contains("[b 2 2]"), "wrapped: " + h.page());
+      h.click(Harness.clickOn(h.page(), "rewrap"));
+      Harness.eventually(() -> !h.page().contains("frame;") && h.page().contains("[b 2 2]"), "unwrapped: " + h.page());
+      h.click(Harness.clickOn(h.page(), "rewrap"));
+      Harness.eventually(() -> h.page().contains("frame;") && h.page().contains("[b 2 2]"), "again: " + h.page());
+      assertEquals(Collections.singletonList("b=2"), firstReads, "moved, never set up again");
+      go(h, "/a/3");
+      Harness.eventually(() -> h.page().contains("[a 3 3]") && !h.page().contains("[b "), "and it routes: " + h.page());
+    }
+  }
+
+  @Test
+  void aPreloadedPageThatLandsElsewhereMovesThere() {
     try (Harness h = new Harness(routes(WrapsA::new), b -> { })) {
       h.load("/a/1", Exchange.empty());
       h.connect();
@@ -205,6 +233,7 @@ class LayoutChildTest {
       go(h, "/b/4");
       Harness.eventually(() -> h.page().contains("[b 4 4]"), "the preloaded page shows: " + h.page());
       assertTrue(!h.page().contains("frame;") && !h.page().contains("[a "), h.page());
+      assertEquals(Arrays.asList("a=1", "b=4"), firstReads, "adopted, not set up again");
     }
   }
 

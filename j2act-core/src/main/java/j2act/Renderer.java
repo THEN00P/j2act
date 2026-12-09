@@ -1042,14 +1042,13 @@ final class Renderer {
         return placed(parent, was, component, emit);
       }
     }
-    Scope preloaded = component.scope;
-    if (preloaded != null && preloaded.parent != parent && preloaded.localPath == null && component.routeFrame) {
-      // A preloaded page, adopted, placed under another scope than the one it was built under (Tab.preload guesses
-      // the scope that places the current page): a scope keeps its parent, so it is built anew here (ADR 0011).
-      preloaded.dispose();
-    }
     if (component.scope != null) {
       child = component.scope;
+      if (child.parent != parent && component.routeFrame && child.renderedEpoch != epoch) {
+        // A route frame is the router's, owned by its layout (Scope.frame): whatever scope places it holds it, as a
+        // preloaded page adopted where the layout puts its child, or a child a layout wraps one time and not the next.
+        child.moveTo(parent);
+      }
       if (child.parent != parent) {
         throw new IllegalStateException("one " + component.getClass().getName() + " was rendered in two places;"
           + " call its factory for each (ADR 0031)");
@@ -1082,7 +1081,7 @@ final class Renderer {
       }
       if (child == null || child.disposed) {
         child = component instanceof CutTag ? new Scope(tab, parent, address, (CutTag) component)
-          : new Scope(tab, parent, address);
+          : component.routeFrame ? Scope.frame(tab, parent, address) : new Scope(tab, parent, address);
       }
       child.localPath = local;
       child.bind(component);
