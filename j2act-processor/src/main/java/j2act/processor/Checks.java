@@ -376,8 +376,8 @@ final class Checks {
       } else if (target.kind == Node.Kind.IDENT && !parameters.contains(target.name) && local(target, target.name) == null) {
         field = target.name;
       }
-      if (field == null) {
-        continue;
+      if (field == null || isPrimitiveField(constructor, field, scope)) {
+        continue; // this.label = prop(label): a Prop's value crosses (ADR 0031)
       }
       Node value = assign.children.get(1);
       boolean fromArgument = value.kind == Node.Kind.IDENT && parameters.contains(value.name);
@@ -391,6 +391,17 @@ final class Checks {
         return;
       }
     }
+  }
+
+  private static boolean isPrimitiveField(ExecutableElement constructor, String name, Scope scope) {
+    for (Element member : constructor.getEnclosingElement().getEnclosedElements()) {
+      if (member.getKind() == ElementKind.FIELD && member.getSimpleName().contentEquals(name)) {
+        Element type = member.asType().getKind() == javax.lang.model.type.TypeKind.DECLARED
+          ? ((javax.lang.model.type.DeclaredType) member.asType()).asElement() : null;
+        return type instanceof TypeElement && scope.isType((TypeElement) type, PRIMITIVE);
+      }
+    }
+    return false;
   }
 
   /** A read directly in setup, outside any lambda, happens once and never updates. */

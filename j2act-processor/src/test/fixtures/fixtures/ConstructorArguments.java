@@ -52,6 +52,18 @@ public class ConstructorArguments {
     }
   }
 
+  public static final class PropFromArgument extends ComponentTag<PropFromArgument> {
+    private final Prop<String> label;
+
+    public PropFromArgument(String l) {
+      this.label = prop(l);
+    }
+
+    @Override protected View setup() {
+      return () -> span(label.get());
+    }
+  }
+
   /** The router makes pages and layouts, so their constructor arguments are theirs for good. */
   public static final class Page extends LiveComponent<Page> {
     private final String kind;
