@@ -1335,8 +1335,9 @@ public final class Tab {
    * A patch's HTML with each scope below that the page already has, exactly as it renders now, sent as a stub the
    * client keeps (ADR 0036); never inside a template's content or an element the parser reads as text, nor where the
    * parser would not keep the scope's element where it stands (Nesting), as a tr directly in a table, which a stub
-   * would move out of the tbody the page's parser made for it. A controlled field's patch is always sent, since the client merges the user's typing
-   * with every answer the server gives it (ADR 0034).
+   * would move out of the tbody the page's parser made for it, or directly in the page's html, where the parser puts a
+   * comment under html and the client finds no stub. A controlled field's patch is always sent, since the client
+   * merges the user's typing with every answer the server gives it (ADR 0034).
    */
   /** Whether the parser keeps the element a scope's HTML starts with where the scope is placed. */
   private static boolean keptWhereItStands(Scope scope) {
@@ -1363,7 +1364,7 @@ public final class Tab {
         return html;
       }
       String rows;
-      if (scope.rowsOnPage() && !scope.holdsControlled() && !scope.placedInert) {
+      if (scope.rowsOnPage() && !scope.holdsControlled() && !scope.placedInert && !scope.placedInDocument) {
         scope.notCarriedIn = scope.tab.patchStamp;
         rows = "<!--j2=" + scope.anchor + "-->";
       } else {
@@ -1372,7 +1373,7 @@ public final class Tab {
       return html.substring(0, at) + rows + html.substring(at + scope.html.length());
     }
     if (scope.html.equals(scope.onPage()) && !scope.holdsControlled()
-      && !scope.placedInert && keptWhereItStands(scope) && (at = html.indexOf(scope.html)) >= 0) {
+      && !scope.placedInert && !scope.placedInDocument && keptWhereItStands(scope) && (at = html.indexOf(scope.html)) >= 0) {
       scope.notCarriedIn = scope.tab.patchStamp;
       return html.substring(0, at) + "<!--j2=" + scope.anchor + "-->" + html.substring(at + scope.html.length());
     }

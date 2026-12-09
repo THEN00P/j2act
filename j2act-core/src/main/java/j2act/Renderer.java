@@ -67,6 +67,11 @@ final class Renderer {
    * stub (ADR 0036). What is cut out there stays part of the view around it.
    */
   boolean inert;
+  /**
+   * Directly in the page's html, outside its head and body elements: the parser puts a comment there under html, not
+   * in the body the client looks for stubs in, so a scope placed here is never a stub (Tab.stubbed).
+   */
+  boolean inDocument;
 
   private void renderBoundary(Scope scope) {
     // Its wrapper is a div, which the parser must keep where it stands, or the boundary parts from what it wraps.
@@ -126,6 +131,7 @@ final class Renderer {
     Renderer inner = new Renderer(tab, tab.renderEpoch());
     inner.open = open;
     inner.inert = inert;
+    inner.inDocument = inDocument;
     tab.handlers.begin(scope);
     scope.previousChildren = scope.children;
     scope.children = Scope.NO_CHILDREN;
@@ -194,6 +200,7 @@ final class Renderer {
     Renderer inner = new Renderer(tab, tab.renderEpoch());
     inner.open = open;
     inner.inert = inert;
+    inner.inDocument = inDocument;
     tab.handlers.begin(own);
     Scope previousScope = Tracking.swapScope(own);
     try {
@@ -630,6 +637,7 @@ final class Renderer {
     s.rowMark = mark;
     s.placedOpen = open;
     s.placedInert = inert;
+    s.placedInDocument = inDocument;
     if (!kept(s, row)) {
       s.renderInParent();
     }
@@ -670,6 +678,7 @@ final class Renderer {
     at.rowMark = mark;
     at.placedOpen = open;
     at.placedInert = inert;
+    at.placedInDocument = inDocument;
     if (!kept(at, row)) {
       at.renderInParent();
     }
@@ -750,13 +759,19 @@ final class Renderer {
     out = new StringBuilder(1024);
     ContainerTag<?> head = null;
     List<DomContent> children = html.children;
-    for (int i = 0; i < children.size(); i++) {
-      DomContent child = documentChild(children.get(i));
-      if (child instanceof ContainerTag && "head".equals(((ContainerTag<?>) child).name)) {
-        head = (ContainerTag<?>) child;
-      } else if (child != null) {
-        renderNode(scope, "/" + i, child, false);
+    boolean outerInDocument = inDocument;
+    inDocument = true;
+    try {
+      for (int i = 0; i < children.size(); i++) {
+        DomContent child = documentChild(children.get(i));
+        if (child instanceof ContainerTag && "head".equals(((ContainerTag<?>) child).name)) {
+          head = (ContainerTag<?>) child;
+        } else if (child != null) {
+          renderNode(scope, "/" + i, child, false);
+        }
       }
+    } finally {
+      inDocument = outerInDocument;
     }
     String body = out.toString();
     out = document;
@@ -781,15 +796,22 @@ final class Renderer {
     out.append('>');
     ContainerTag<?> head = null;
     List<DomContent> children = html.children;
-    for (int i = 0; i < children.size(); i++) {
-      DomContent child = documentChild(children.get(i));
-      if (child instanceof ContainerTag && "head".equals(((ContainerTag<?>) child).name)) {
-        head = (ContainerTag<?>) child;
-      } else if (child instanceof ContainerTag && "body".equals(((ContainerTag<?>) child).name)) {
-        renderChildren(scope, "/" + i, ((ContainerTag<?>) child).children, false);
-      } else if (child != null) {
-        renderNode(scope, "/" + i, child, false);
+    // Inside the outlet's wrapper, where a stub stays.
+    boolean outerInDocument = inDocument;
+    inDocument = false;
+    try {
+      for (int i = 0; i < children.size(); i++) {
+        DomContent child = documentChild(children.get(i));
+        if (child instanceof ContainerTag && "head".equals(((ContainerTag<?>) child).name)) {
+          head = (ContainerTag<?>) child;
+        } else if (child instanceof ContainerTag && "body".equals(((ContainerTag<?>) child).name)) {
+          renderChildren(scope, "/" + i, ((ContainerTag<?>) child).children, false);
+        } else if (child != null) {
+          renderNode(scope, "/" + i, child, false);
+        }
       }
+    } finally {
+      inDocument = outerInDocument;
     }
     tab.heads.record(scope, head);
     out.append("</div>");
@@ -896,6 +918,8 @@ final class Renderer {
     }
     Nesting.Open outer = open;
     boolean outerInert = inert;
+    boolean outerInDocument = inDocument;
+    inDocument = false;
     // As the parser has it: any case, and below an element it reads as text, all of what is there is text.
     open = Nesting.Open.push(open, tag.name);
     inert |= open.name.equals("template") || Nesting.TEXT.contains(open.name);
@@ -910,6 +934,7 @@ final class Renderer {
     } finally {
       open = outer;
       inert = outerInert;
+      inDocument = outerInDocument;
     }
     if (Html.dropsFirstNewline(tag.name) && out.length() > contentStart && out.charAt(contentStart) == '\n') {
       out.insert(contentStart, '\n');
@@ -1051,6 +1076,7 @@ final class Renderer {
     parent.placeChild(child.address, child);
     child.placedOpen = open;
     child.placedInert = inert;
+    child.placedInDocument = inDocument;
     String rendered = kept(child, component) ? child.rendered : child.renderInParent();
     if (emit) {
       out.append(rendered);

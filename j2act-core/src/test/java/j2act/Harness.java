@@ -158,7 +158,7 @@ final class Harness implements AutoCloseable {
         String next = applyList(pageDoc, m.get("anchor"), m.get("ops"));
         assertTrue(next != null, "a list's operations do not fit the page: " + m + "\non\n" + pageDoc);
         pageDoc = next;
-        browserParses(m.get("anchor"), null, false);
+        browserParses(m.get("anchor"), null);
         continue;
       }
       if ("attrs".equals(m.get("type"))) {
@@ -166,7 +166,7 @@ final class Harness implements AutoCloseable {
         String next = applyAttrs(pageDoc, m.get("anchor"), m.get("values"));
         if (next != null) {
           pageDoc = next;
-          browserParses(m.get("anchor"), null, false);
+          browserParses(m.get("anchor"), null);
         }
         continue;
       }
@@ -180,13 +180,15 @@ final class Harness implements AutoCloseable {
       String patch = expandStubs(pageDoc, m.get("html"));
       assertTrue(patch != null, "a patch stands for something the page does not have: " + m.get("html"));
       if (root) {
+        String stubs = BrowserParse.rootPatchProblem(m.get("html"));
+        assertTrue(stubs == null, stubs);
         pageDoc = patch;
-        browserParses(m.get("anchor"), null, false);
+        browserParses(m.get("anchor"), null);
       } else {
         String next = replaceScope(pageDoc, m.get("anchor"), patch);
         if (next != null) {
           pageDoc = next;
-          browserParses(m.get("anchor"), patch, m.get("html").contains("<!--j2="));
+          browserParses(m.get("anchor"), patch);
         }
       }
     }
@@ -197,11 +199,11 @@ final class Harness implements AutoCloseable {
    * What the page model reads as, a browser builds too (BrowserParse, ADR 0036): every region's markers under one
    * parent and reachable, and a patch's HTML, parsed where the client puts it, the nodes a fresh load gives there.
    */
-  private void browserParses(String anchor, String patch, boolean stubbed) {
+  private void browserParses(String anchor, String patch) {
     String problems = BrowserParse.problems(pageDoc);
     assertTrue(problems == null, problems + "\non\n" + pageDoc);
     if (patch != null) {
-      String problem = BrowserParse.patchProblem(pageDoc, anchor, patch, stubbed);
+      String problem = BrowserParse.patchProblem(pageDoc, anchor, patch);
       assertTrue(problem == null, problem + "\non\n" + pageDoc);
     }
   }
