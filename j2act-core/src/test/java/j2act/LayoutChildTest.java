@@ -59,6 +59,17 @@ class LayoutChildTest {
     }
   }
 
+  /** A layout that hides its child and shows it again, directly or through its frame component. */
+  static final class Toggling extends Layout<Toggling> {
+    static volatile boolean throughFrame;
+
+    @Override protected LayoutView setup() {
+      var visible = createSignal(true);
+      return child -> T.page("t", T.button("toggle").onClick(e -> visible.set(!visible.get())),
+        visible.get() ? (throughFrame ? new Frame().withChild(child) : child) : T.span("hidden;"));
+    }
+  }
+
   /** A page whose first load records the id it read. */
   static final class Item extends LiveComponent<Item> {
     private final String kind;
@@ -146,6 +157,33 @@ class LayoutChildTest {
   @Test
   void aPreloadedPageInTheLayoutsBodyComponentIsAdopted() {
     preloads(routes(InBody::new), "body;");
+  }
+
+  @Test
+  void aHiddenChildShowsAgain() {
+    Toggling.throughFrame = false;
+    togglesBack();
+  }
+
+  @Test
+  void aHiddenChildInAComponentShowsAgain() {
+    Toggling.throughFrame = true;
+    togglesBack();
+  }
+
+  /** The router still has the page while its layout hides it, so it is set up anew when shown again. */
+  private static void togglesBack() {
+    try (Harness h = new Harness(routes(Toggling::new), b -> { })) {
+      h.load("/b/2", Exchange.empty());
+      h.connect();
+      assertTrue(h.page().contains("[b 2 2]"), h.page());
+      h.click(Harness.clickOn(h.page(), "toggle"));
+      Harness.eventually(() -> h.page().contains("hidden;") && !h.page().contains("[b "), "hidden: " + h.page());
+      h.click(Harness.clickOn(h.page(), "toggle"));
+      Harness.eventually(() -> h.page().contains("[b 2 2]"), "shown again: " + h.page());
+      go(h, "/a/3");
+      Harness.eventually(() -> h.page().contains("[a 3 3]"), "and it still routes: " + h.page());
+    }
   }
 
   /** A page preloaded on hover is built where the layout's component places the child, and adopted there (ADR 0011). */

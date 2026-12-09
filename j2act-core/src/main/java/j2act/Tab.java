@@ -874,6 +874,22 @@ public final class Tab {
   }
 
   /** The left page, unless what replaces it has come. */
+  /** Whether the router has this frame: on the route, on the page being left, or preloaded. */
+  boolean holdsFrame(ComponentTag<?> frame) {
+    LeftPage left = leftPage();
+    return containsSame(frames, frame) || left != null && containsSame(left.frames, frame)
+      || preload != null && containsSame(preload.instances, frame);
+  }
+
+  private static boolean containsSame(List<ComponentTag<?>> list, ComponentTag<?> frame) {
+    for (ComponentTag<?> c : list) {
+      if (c == frame) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private LeftPage leftPage() {
     if (leftPage != null && leftPage.top() == null) {
       leftPage = null;

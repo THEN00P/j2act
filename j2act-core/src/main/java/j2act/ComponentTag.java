@@ -42,11 +42,6 @@ public abstract class ComponentTag<T extends ComponentTag<T>> implements DomCont
   Object key;
   /** Mounted by the router as one level of a route, so it has a route of its own (see FrameRouteCell). */
   boolean routeFrame;
-  /**
-   * A route frame whose scope went: the route no longer has it, and it is never set up again. A component that holds
-   * it in a Prop, as a layout's child handed on, can still render it once before its new description comes.
-   */
-  boolean frameGone;
 
   /** Runs once per slot, after injection: creates what this component needs and returns its view. */
   protected abstract View setup();
