@@ -119,21 +119,20 @@ final class BrowserParse {
 
   /**
    * How the client parses a patch's HTML for a place under `parent` (morph.ts's parseIn): in a template, and in an svg
-   * or math element where the parser would read it as SVG or MathML, in a MathML text element inside one. `wrapped` false is idiomorph's own parse of a
-   * whole element's patch, which is always a template's.
+   * or math element where the parser would read it as SVG or MathML, in a MathML text element inside one.
    */
-  static DocumentFragment parseAsClient(String html, Element parent, boolean wrapped) {
+  static DocumentFragment parseAsClient(String html, Element parent) {
     String ns = parent == null ? HTML : parent.getNamespaceURI();
     String local = parent == null ? "" : parent.getLocalName();
     String context = "template";
     String contextNs = HTML;
-    if (wrapped && SVG.equals(ns) && !Arrays.asList("foreignObject", "desc", "title").contains(local)) {
+    if (SVG.equals(ns) && !Arrays.asList("foreignObject", "desc", "title").contains(local)) {
       context = "svg";
       contextNs = SVG;
-    } else if (wrapped && MATHML.equals(ns) && Arrays.asList("mi", "mo", "mn", "ms", "mtext").contains(local)) {
+    } else if (MATHML.equals(ns) && Arrays.asList("mi", "mo", "mn", "ms", "mtext").contains(local)) {
       context = "mi"; // where mglyph and malignmark stay MathML
       contextNs = MATHML;
-    } else if (wrapped && MATHML.equals(ns)
+    } else if (MATHML.equals(ns)
       && !("annotation-xml".equals(local) && parent.getAttribute("encoding").matches("(?i)text/html|application/xhtml\\+xml"))) {
       context = "math";
       contextNs = MATHML;
@@ -208,10 +207,9 @@ final class BrowserParse {
   /**
    * After a patch of `anchor` with `html` (stubs expanded) put the page model at `doc`: whether the client, parsing
    * that HTML where it goes, builds what a fresh load of `doc` builds there. Null when it does, or when the patch's
-   * place is not on the page; else what differs. `stubbed`: the patch came with stubs, so the client parsed it
-   * itself rather than leaving it to idiomorph.
+   * place is not on the page; else what differs.
    */
-  static String patchProblem(String doc, String anchor, String html, boolean stubbed) {
+  static String patchProblem(String doc, String anchor, String html) {
     Document page = parse(doc);
     Node at = find(page.getDocumentElement(), anchor);
     if (at == null) {
@@ -236,15 +234,50 @@ final class BrowserParse {
       if (inner.endsWith("<!--/j2:" + anchor + "-->")) {
         inner = inner.substring(0, inner.length() - ("<!--/j2:" + anchor + "-->").length());
       }
-      client = canonical(parseAsClient(inner, parent, true));
+      client = canonical(parseAsClient(inner, parent));
     } else {
       loaded.append(canonical(at));
-      client = canonical(parseAsClient(html, parent, stubbed));
+      if (parent != null && "html".equals(parent.getLocalName())) {
+        // The page's head or body: the client parses it as a document's.
+        client = canonical(parse(html).getElementsByTagName(at.getLocalName()).item(0));
+      } else {
+        DocumentFragment fragment = parseAsClient(html, parent);
+        boolean found = false;
+        for (Node c = fragment.getFirstChild(); c != null && !found; c = c.getNextSibling()) {
+          found = c instanceof Element && anchor.equals(((Element) c).getAttribute("data-j2-scope"));
+        }
+        if (!found) {
+          return "the patch of " + anchor + " parses without its own element, which the client then cannot find: " + html;
+        }
+        client = canonical(fragment);
+      }
     }
     if (client.equals(loaded.toString())) {
       return null;
     }
     return "the patch of " + anchor + " parses into other nodes where the client puts it than a fresh load gives:\n"
       + "  client: " + client + "\n  load:   " + loaded;
+  }
+
+  /**
+   * A root patch's stubs where the client cannot find them: it parses the page as a document and expands stubs only in
+   * its body (morph.ts), and the parser puts a comment directly in the html, outside head and body, under html.
+   */
+  static String rootPatchProblem(String html) {
+    List<String> found = new ArrayList<>();
+    Document page = parse(html);
+    stubsOutsideBody(page.getDocumentElement(), found);
+    return found.isEmpty() ? null : "a root patch has stubs outside its body, where the client cannot find them: "
+      + String.join(", ", found) + "\n  in: " + html;
+  }
+
+  private static void stubsOutsideBody(Node node, List<String> found) {
+    for (Node child = node.getFirstChild(); child != null; child = child.getNextSibling()) {
+      if (child.getNodeType() == Node.COMMENT_NODE && child.getNodeValue().startsWith("j2=")) {
+        found.add("<!--" + child.getNodeValue() + "--> under <" + node.getNodeName() + ">");
+      } else if (child.getNodeType() == Node.ELEMENT_NODE && !"body".equals(child.getLocalName())) {
+        stubsOutsideBody(child, found);
+      }
+    }
   }
 }

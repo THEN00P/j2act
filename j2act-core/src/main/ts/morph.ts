@@ -237,15 +237,36 @@ export function createMorpher(pending: Pending, syncClient: (el: Element, fresh:
         morphRange(range[0], range[1], content, config);
         return true;
       }
-      if (!stubs) {
-        Idiomorph.morph(el, html, config);
+      const part = /^\s*<(body|head)[\s>]/i.exec(html);
+      if (part || el.parentNode === document.documentElement) {
+        // The page's body or head, parsed as a document's, which a fragment would drop: only ever the same element,
+        // since a morph cannot make a div of the page's body or the body of a div.
+        const name = part ? part[1].toLowerCase() : null;
+        if (name !== el.localName || el.parentNode !== document.documentElement) {
+          return false;
+        }
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        const fresh = name === "head" ? doc.head : doc.body;
+        if (stubs && !expandStubs(fresh)) {
+          return false;
+        }
+        Idiomorph.morph(el, fresh, config);
         return true;
       }
+      // Parsed where it goes, as the page's own parse did: SVG or MathML inside such an element. All of it goes, what
+      // the parser moved out of the component's element too, as a fresh load has it; that element must be there.
       const content = parseIn(html, el.parentNode);
-      if (!expandStubs(content)) {
+      if (stubs && !expandStubs(content)) {
         return false;
       }
-      Idiomorph.morph(el, content.firstElementChild!, config);
+      let found = false;
+      for (let c = content.firstElementChild; c && !found; c = c.nextElementSibling) {
+        found = c.getAttribute("data-j2-scope") === anchor;
+      }
+      if (!found) {
+        return false;
+      }
+      Idiomorph.morph(el, content, config);
       return true;
     },
 

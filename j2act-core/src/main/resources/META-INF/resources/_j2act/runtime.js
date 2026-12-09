@@ -1,5 +1,5 @@
 /* j2act client runtime (ADR 0003, 0010, 0013, 0022, 0026). Built from j2act-core/src/main/ts by npm run build; do not edit.
-* sources: sha256-4b49a815fad2edf77b2ede6dfc945d258e0acc3465591326e01335e56a0378ee */
+* sources: sha256-200abd01f52ff538d529ab58a09f6506ca88bf6308ecf7daf8b905c62665e52d */
 "use strict";
 (function() {
 	//#region src/main/ts/util.ts
@@ -2074,13 +2074,22 @@
 					morphRange(range[0], range[1], content, config);
 					return true;
 				}
-				if (!stubs) {
-					Idiomorph.morph(el, html, config);
+				const part = /^\s*<(body|head)[\s>]/i.exec(html);
+				if (part || el.parentNode === document.documentElement) {
+					const name = part ? part[1].toLowerCase() : null;
+					if (name !== el.localName || el.parentNode !== document.documentElement) return false;
+					const doc = new DOMParser().parseFromString(html, "text/html");
+					const fresh = name === "head" ? doc.head : doc.body;
+					if (stubs && !expandStubs(fresh)) return false;
+					Idiomorph.morph(el, fresh, config);
 					return true;
 				}
 				const content = parseIn(html, el.parentNode);
-				if (!expandStubs(content)) return false;
-				Idiomorph.morph(el, content.firstElementChild, config);
+				if (stubs && !expandStubs(content)) return false;
+				let found = false;
+				for (let c = content.firstElementChild; c && !found; c = c.nextElementSibling) found = c.getAttribute("data-j2-scope") === anchor;
+				if (!found) return false;
+				Idiomorph.morph(el, content, config);
 				return true;
 			},
 			/**

@@ -287,6 +287,8 @@ final class Scope {
   j2act.internal.html.Nesting.Open placedOpen;
   /** Placed inside a template's content (Renderer.inert). */
   boolean placedInert;
+  /** Placed directly in the page's html, where it is never a stub (Renderer.inDocument). */
+  boolean placedInDocument;
   /** What a loading(...) or errored(...) shows, rendered as a scope of its own. */
   Scope fallbackScope;
   /** A reveal's owner, which its boundaries are created under. */
@@ -889,6 +891,7 @@ final class Scope {
       renderer.nonce = tab.nonceFor(this);
       renderer.open = placedOpen;
       renderer.inert = placedInert;
+      renderer.inDocument = placedInDocument;
       renderer.renderScope(this);
       out = renderer.out.toString();
     } catch (RouteException e) {

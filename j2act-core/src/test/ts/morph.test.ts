@@ -209,6 +209,58 @@ describe("regions between markers (ADR 0036)", () => {
     expect(document.querySelector("div")!.namespaceURI).toBe(html);
   });
 
+  it("parses a component's element in an svg as SVG, as the page's own parse did", () => {
+    document.body.innerHTML = '<svg data-j2-scope="s1"><g data-j2-scope="s2"><circle r="1"></circle></g></svg>';
+    expect(morpher().patch("s2", '<g data-j2-scope="s2"><circle r="2"></circle><line></line></g>', false)).toBe(true);
+    const svg = "http://www.w3.org/2000/svg";
+    expect(document.querySelector("g")!.namespaceURI).toBe(svg);
+    expect(document.querySelector("circle")!.namespaceURI).toBe(svg);
+    expect(document.querySelector("circle")!.getAttribute("r")).toBe("2");
+    expect(document.querySelector("line")!.namespaceURI).toBe(svg);
+  });
+
+  it("parses a component's element in an svg's foreignObject as HTML", () => {
+    document.body.innerHTML = '<svg data-j2-scope="s1"><foreignObject><form data-j2-scope="s2"><p>a</p></form></foreignObject></svg>';
+    expect(morpher().patch("s2", '<form data-j2-scope="s2"><p>b</p><input></form>', false)).toBe(true);
+    expect(document.querySelector("p")!.textContent).toBe("b");
+    expect(document.querySelector("input")!.namespaceURI).toBe("http://www.w3.org/1999/xhtml");
+  });
+
+  it("patches a component that renders the page's body, with and without stubs", () => {
+    document.body.setAttribute("data-j2-scope", "s2");
+    try {
+      document.body.innerHTML = '<p>a</p><!--j2:s3--><span>kept</span><!--/j2:s3-->';
+      const span = document.querySelector("span")!;
+      expect(morpher().patch("s2", '<body data-j2-scope="s2"><p>b</p><!--j2=s3--></body>', false)).toBe(true);
+      expect(document.querySelector("p")!.textContent).toBe("b");
+      expect(document.querySelector("span")).toBe(span);
+      expect(morpher().patch("s2", '<body data-j2-scope="s2"><p>c</p><!--j2:s3--><i>new</i><!--/j2:s3--></body>', false)).toBe(true);
+      expect(document.body.getAttribute("data-j2-scope")).toBe("s2");
+      expect(document.body.textContent).toBe("cnew");
+    } finally {
+      document.body.removeAttribute("data-j2-scope");
+    }
+  });
+
+  it("keeps what the parser moves out of a component's element, as a fresh load has it", () => {
+    // A div closes the p: it and what follows it are the p's siblings.
+    document.body.innerHTML = '<section><p data-j2-scope="s2">a</p></section>';
+    expect(morpher().patch("s2", '<p data-j2-scope="s2">b<div>moved</div></p>', false)).toBe(true);
+    expect(document.querySelector('[data-j2-scope="s2"]')!.textContent).toBe("b");
+    expect(document.querySelector("section > div")!.textContent).toBe("moved");
+  });
+
+  it("reports a patch whose parse loses the component's own element", () => {
+    document.body.innerHTML = '<div><p data-j2-scope="s2">a</p></div>';
+    expect(morpher().patch("s2", '<b>no anchor</b>', false)).toBe(false);
+  });
+
+  it("reports a component that turns from a div into the page's body, which no morph can make", () => {
+    document.body.innerHTML = '<div data-j2-scope="s2">a</div>';
+    expect(morpher().patch("s2", '<body data-j2-scope="s2"><button>b</button></body>', false)).toBe(false);
+    expect(document.querySelector('[data-j2-scope="s2"]')!.localName).toBe("div");
+  });
+
   it("reports a region that is not on the page", () => {
     document.body.innerHTML = '<div data-j2-scope="s1"></div>';
     expect(morpher().patch("s5", "<!--j2:s5-->x<!--/j2:s5-->", false)).toBe(false);
