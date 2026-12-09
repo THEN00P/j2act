@@ -1009,6 +1009,11 @@ final class Renderer {
 
   /** Finds or creates the child's scope: a route's frame is its own, anything else matches by slot (ADR 0031). */
   private void place(Scope parent, String path, ComponentTag<?> component) {
+    if (component.frameGone) {
+      // A route frame the route left, still held by what is rendering, as a layout's child handed on in a Prop: it
+      // shows nothing, and what holds it renders again with what replaced it (ADR 0011).
+      return;
+    }
     place(parent, path, component, true);
   }
 

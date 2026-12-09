@@ -1236,6 +1236,9 @@ final class Scope {
     }
     if (instance != null && instance.scope == this) {
       instance.scope = null;
+      if (instance.routeFrame) {
+        instance.frameGone = true;
+      }
     }
   }
 }
