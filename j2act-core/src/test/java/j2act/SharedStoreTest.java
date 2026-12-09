@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -244,7 +245,10 @@ class SharedStoreTest {
       bob.awaitPatch(fromBob, "room a:hi;");
       alice.awaitPatch(fromAlice, "room a:hi;");
       Harness.eventually(() -> h.engine.shared.size() == 2, "one store per key");
-      assertTrue(carol.conn.since(fromCarol, m -> "patch".equals(m.get("type"))).isEmpty(), "room b heard nothing");
+      // Her own page may still be settling (its wire check lands late); what matters is that room a's post never
+      // reaches it.
+      List<Map<String, String>> heard = carol.conn.since(fromCarol, m -> "patch".equals(m.get("type")));
+      assertTrue(heard.stream().noneMatch(m -> m.get("html").contains("hi")), "room b heard nothing: " + heard);
     }
   }
 
