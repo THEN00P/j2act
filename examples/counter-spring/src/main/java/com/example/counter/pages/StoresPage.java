@@ -218,27 +218,28 @@ public class StoresPage extends LiveComponent<StoresPage> {
       return () -> div(
         p("A Set: each chip reads contains(label), the subscription to that one element.").withClass("muted"),
         div(each(LABELS.stream().map(label -> new Chip().with(picked, label).withKey(label)))),
-        new Line<>(() -> "picked: " + String.join(", ", picked.get())),
+        new Line().withText(() -> "picked: " + String.join(", ", picked.get())),
         p("A Map: the vote buttons write one key; the table walks the entries.").withClass("muted"),
         div(each(List.of("tea", "coffee", "water").stream().map(drink -> button("+1 " + drink)
           .withKey(drink)
           .onClick(e -> votes.update(d -> d.merge(drink, 1, Integer::sum)))))),
-        new Line<>(() -> votes.get().isEmpty() ? "no votes yet" : votes.get().entrySet().stream()
+        new Line().withText(() -> votes.get().isEmpty() ? "no votes yet" : votes.get().entrySet().stream()
           .map(en -> en.getKey() + ": " + en.getValue()).collect(Collectors.joining(" · "))),
         button("Clear votes").onClick(e -> votes.update(Map::clear)));
     }
   }
 
   /** A line of text worked out from a store, as a component of its own, so only it renders when that changes. */
-  static final class Line<T> extends ComponentTag<Line<T>> {
-    private final java.util.function.Supplier<String> text;
+  static final class Line extends ComponentTag<Line> {
+    private final Prop<java.util.function.Supplier<String>> text = prop();
 
-    Line(java.util.function.Supplier<String> text) {
-      this.text = text;
+    Line withText(java.util.function.Supplier<String> t) {
+      text.set(t);
+      return this;
     }
 
     @Override protected View setup() {
-      return () -> p(text.get());
+      return () -> p(text.get().get());
     }
   }
 
@@ -296,7 +297,7 @@ public class StoresPage extends LiveComponent<StoresPage> {
           + " with no loading fallback. Each reload brings every row back as a new object, one price moved: the merge"
           + " by key keeps the others, which do not render again.").withClass("muted"),
         new QuoteList().with(quotes),
-        new Line<>(() -> isPending(quotes) ? "Reloading…" : ""),
+        new Line().withText(() -> isPending(quotes) ? "Reloading…" : ""),
         button("Reload").onClick(e -> reload.run()));
     }
   }

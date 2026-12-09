@@ -14,7 +14,7 @@ A slot keeps one component instance for as long as the slot renders. Slots are f
 
 A parent never holds its children. There is no handle to call methods on a child; data flows down through Props, and anything shared lives in a signal passed down or in a store. Pages and layouts are placed at their route slot like any other component, so held objects are gone everywhere.
 
-Only Props cross from description to instance. A with* setter that writes a plain field would write to the dropped description, so the processor reports it as an error, under javac and ECJ.
+Only Props cross from description to instance. A with* setter that writes a plain field would write to the dropped description, so the processor reports it as an error, under javac and ECJ. A constructor that sets a plain field from its arguments reaches only the first instance: a later description's arguments go with it, so a component given `new Shell(child)` keeps showing its first child. The processor warns about it, except for pages and layouts, which the router makes rather than a parent describing them.
 
 ## setup() runs once and returns the view
 
