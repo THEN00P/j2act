@@ -237,15 +237,26 @@ export function createMorpher(pending: Pending, syncClient: (el: Element, fresh:
         morphRange(range[0], range[1], content, config);
         return true;
       }
-      if (!stubs) {
-        Idiomorph.morph(el, html, config);
-        return true;
+      // Parsed where it goes, as the page's own parse did: SVG or MathML inside such an element, and a component's
+      // body or head as a document's, which a fragment would drop.
+      let fresh: Element | null;
+      if (el.parentNode === document.documentElement) {
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        fresh = el.localName === "head" ? doc.head : doc.body;
+        if (stubs && !expandStubs(fresh)) {
+          return false;
+        }
+      } else {
+        const content = parseIn(html, el.parentNode);
+        if (stubs && !expandStubs(content)) {
+          return false;
+        }
+        fresh = content.firstElementChild;
       }
-      const content = parseIn(html, el.parentNode);
-      if (!expandStubs(content)) {
+      if (!fresh) {
         return false;
       }
-      Idiomorph.morph(el, content.firstElementChild!, config);
+      Idiomorph.morph(el, fresh, config);
       return true;
     },
 

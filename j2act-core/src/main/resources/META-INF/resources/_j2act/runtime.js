@@ -1,5 +1,5 @@
 /* j2act client runtime (ADR 0003, 0010, 0013, 0022, 0026). Built from j2act-core/src/main/ts by npm run build; do not edit.
-* sources: sha256-4b49a815fad2edf77b2ede6dfc945d258e0acc3465591326e01335e56a0378ee */
+* sources: sha256-0b7486028ae8ecc46073c0caec99abacf2f6bd76607ac8aa67cdaacad60c0715 */
 "use strict";
 (function() {
 	//#region src/main/ts/util.ts
@@ -2074,13 +2074,18 @@
 					morphRange(range[0], range[1], content, config);
 					return true;
 				}
-				if (!stubs) {
-					Idiomorph.morph(el, html, config);
-					return true;
+				let fresh;
+				if (el.parentNode === document.documentElement) {
+					const doc = new DOMParser().parseFromString(html, "text/html");
+					fresh = el.localName === "head" ? doc.head : doc.body;
+					if (stubs && !expandStubs(fresh)) return false;
+				} else {
+					const content = parseIn(html, el.parentNode);
+					if (stubs && !expandStubs(content)) return false;
+					fresh = content.firstElementChild;
 				}
-				const content = parseIn(html, el.parentNode);
-				if (!expandStubs(content)) return false;
-				Idiomorph.morph(el, content.firstElementChild, config);
+				if (!fresh) return false;
+				Idiomorph.morph(el, fresh, config);
 				return true;
 			},
 			/**
