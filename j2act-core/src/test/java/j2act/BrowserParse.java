@@ -205,11 +205,11 @@ final class BrowserParse {
   }
 
   /**
-   * After a patch of `anchor` with `html` (stubs expanded) put the page model at `doc`: whether the client, parsing
-   * that HTML where it goes, builds what a fresh load of `doc` builds there. Null when it does, or when the patch's
-   * place is not on the page; else what differs.
+   * After a patch of `anchor` with `html` (stubs expanded) took the page model from `before` to `doc`: whether the
+   * client, parsing that HTML where it goes, builds what a fresh load of `doc` builds there. Null when it does, or when
+   * the patch's place is not on the page; else what differs.
    */
-  static String patchProblem(String doc, String anchor, String html) {
+  static String patchProblem(String before, String doc, String anchor, String html) {
     Document page = parse(doc);
     Node at = find(page.getDocumentElement(), anchor);
     if (at == null) {
@@ -237,14 +237,31 @@ final class BrowserParse {
       client = canonical(parseAsClient(inner, parent));
     } else {
       loaded.append(canonical(at));
-      if (parent != null && "html".equals(parent.getLocalName())) {
-        // A component's head or body: the client parses it as a document's.
-        Document parsed = parse(html);
-        Node fresh = "head".equals(at.getLocalName()) ? parsed.getElementsByTagName("head").item(0)
-          : parsed.getElementsByTagName("body").item(0);
-        client = canonical(fresh);
+      // The client chooses by the element the page had, and what the patch starts with.
+      Node live = find(parse(before).getDocumentElement(), anchor);
+      Element liveParent = live != null && live.getParentNode() instanceof Element ? (Element) live.getParentNode() : parent;
+      boolean liveInHtml = liveParent != null && "html".equals(liveParent.getLocalName());
+      java.util.regex.Matcher first = java.util.regex.Pattern.compile("^\\s*<(body|head)[\\s>]", java.util.regex.Pattern.CASE_INSENSITIVE)
+        .matcher(html);
+      String part = first.find() ? first.group(1).toLowerCase(java.util.Locale.ROOT) : null;
+      if (part != null || liveInHtml) {
+        String was = live != null ? live.getLocalName() : at.getLocalName();
+        if (part == null || !liveInHtml || !part.equals(was)) {
+          return "the patch of " + anchor + " turns <" + was + "> into " + (part == null ? "something else" : "<" + part + ">")
+            + ", which the client cannot morph: " + html;
+        }
+        // The page's head or body: the client parses it as a document's.
+        client = canonical(parse(html).getElementsByTagName(part).item(0));
       } else {
-        client = canonical(parseAsClient(html, parent));
+        DocumentFragment fragment = parseAsClient(html, liveParent);
+        boolean found = false;
+        for (Node c = fragment.getFirstChild(); c != null && !found; c = c.getNextSibling()) {
+          found = c instanceof Element && anchor.equals(((Element) c).getAttribute("data-j2-scope"));
+        }
+        if (!found) {
+          return "the patch of " + anchor + " parses without its own element, which the client then cannot find: " + html;
+        }
+        client = canonical(fragment);
       }
     }
     if (client.equals(loaded.toString())) {

@@ -52,6 +52,37 @@ class DocumentStubTest {
     }
   }
 
+  /** Never changes once rendered. */
+  static final class Steady extends ComponentTag<Steady> {
+    @Override protected View setup() {
+      return () -> T.span("steady");
+    }
+  }
+
+  /**
+   * A boundary directly in the html, whose content runs again on its own: what it places is inside its div, where a
+   * stub stays.
+   */
+  static final class BoundaryPage extends LiveComponent<BoundaryPage> {
+    @Override protected View setup() {
+      var n = createSignal(0);
+      return () -> T.tag("html", T.tag("head", T.tag("title", "t")), loading(() -> new Fragment(java.util.Arrays.asList(
+        T.button("n " + n.get()).onClick(e -> n.set(n.get() + 1)), new Steady()))).withFallback(T.span("…")));
+    }
+  }
+
+  @Test
+  void aComponentInsideABoundaryStraightInTheHtmlIsStillAStub() {
+    try (Harness h = new Harness(BoundaryPage::new)) {
+      String html = h.load();
+      h.connect();
+      String patch = Harness.last(h.click(Harness.clickOn(html, "n 0")), "patch");
+      assertTrue(patch.contains("n 1"), patch);
+      assertTrue(patch.contains("<!--j2=") && !patch.contains("steady"), "the unchanged component goes as a stub: " + patch);
+      assertTrue(h.page().contains(">steady</span>") && h.page().contains("n 1"), h.page());
+    }
+  }
+
   @Test
   void aComponentRenderingTheBodyGoesWholeWhenThePageChanges() {
     check(new Harness(BodyPage::new));
@@ -74,5 +105,13 @@ class DocumentStubTest {
       assertTrue(second.contains("<title>t!!</title>") && !second.contains("<!--j2="), second);
       assertTrue(h.page().contains("<span>content</span>"), h.page());
     }
+  }
+
+  @Test
+  void thePageModelRejectsAComponentTurningFromADivIntoTheBody() {
+    String before = "<html><head></head><div data-j2-scope=\"s2\">a</div></html>";
+    String after = "<html><head></head><body data-j2-scope=\"s2\"><button>b</button></body></html>";
+    String problem = BrowserParse.patchProblem(before, after, "s2", "<body data-j2-scope=\"s2\"><button>b</button></body>");
+    assertTrue(problem != null && problem.contains("cannot morph"), String.valueOf(problem));
   }
 }

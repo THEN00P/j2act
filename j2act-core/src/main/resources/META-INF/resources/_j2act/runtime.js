@@ -1,5 +1,5 @@
 /* j2act client runtime (ADR 0003, 0010, 0013, 0022, 0026). Built from j2act-core/src/main/ts by npm run build; do not edit.
-* sources: sha256-0b7486028ae8ecc46073c0caec99abacf2f6bd76607ac8aa67cdaacad60c0715 */
+* sources: sha256-89f90a1808a205b91fee9dc9f86c1e047f6b5e74f85a8a170878bf1c4ee755cb */
 "use strict";
 (function() {
 	//#region src/main/ts/util.ts
@@ -1920,6 +1920,17 @@
 	* pending state of a blocked element, form state the render did not set (ADR 0013), a client
 	* element's node and children (ADR 0022), and what the runtime added to the head.
 	*/
+	/**
+	* A whole page parsed as the page's own parse did. A DOMParser document has scripting off, so a noscript's content
+	* would become elements where the page, with scripting on, has its text.
+	*/
+	function parseDocument(html) {
+		const doc = new DOMParser().parseFromString(html, "text/html");
+		doc.querySelectorAll("noscript").forEach((n) => {
+			if (doc.contains(n)) n.textContent = n.innerHTML;
+		});
+		return doc;
+	}
 	function createMorpher(pending, syncClient, fields) {
 		/** The last event the server had handled, from the patch being applied. */
 		let handled = 0;
@@ -2056,7 +2067,7 @@
 				if (eventsHandled !== void 0) handled = eventsHandled;
 				const stubs = html.indexOf("<!--j2=") >= 0;
 				if (isRoot) {
-					const doc = new DOMParser().parseFromString(html, "text/html");
+					const doc = parseDocument(html);
 					if (stubs && !expandStubs(doc.body)) return false;
 					document.documentElement.setAttribute("data-j2-scope", anchor);
 					head(doc.head.innerHTML);
@@ -2074,18 +2085,22 @@
 					morphRange(range[0], range[1], content, config);
 					return true;
 				}
-				let fresh;
-				if (el.parentNode === document.documentElement) {
-					const doc = new DOMParser().parseFromString(html, "text/html");
-					fresh = el.localName === "head" ? doc.head : doc.body;
+				const part = /^\s*<(body|head)[\s>]/i.exec(html);
+				if (part || el.parentNode === document.documentElement) {
+					const name = part ? part[1].toLowerCase() : null;
+					if (name !== el.localName || el.parentNode !== document.documentElement) return false;
+					const doc = parseDocument(html);
+					const fresh = name === "head" ? doc.head : doc.body;
 					if (stubs && !expandStubs(fresh)) return false;
-				} else {
-					const content = parseIn(html, el.parentNode);
-					if (stubs && !expandStubs(content)) return false;
-					fresh = content.firstElementChild;
+					Idiomorph.morph(el, fresh, config);
+					return true;
 				}
-				if (!fresh) return false;
-				Idiomorph.morph(el, fresh, config);
+				const content = parseIn(html, el.parentNode);
+				if (stubs && !expandStubs(content)) return false;
+				let found = false;
+				for (let c = content.firstElementChild; c && !found; c = c.nextElementSibling) found = c.getAttribute("data-j2-scope") === anchor;
+				if (!found) return false;
+				Idiomorph.morph(el, content, config);
 				return true;
 			},
 			/**
@@ -2814,7 +2829,7 @@
 				credentials: "same-origin",
 				headers: tok ? { "X-J2-Restore": tok } : {}
 			}).then((r) => r.text()).then((html) => {
-				const doc = new DOMParser().parseFromString(html, "text/html");
+				const doc = parseDocument(html);
 				const sid = meta(doc, "j2-tab");
 				const tok = meta(doc, "j2-token");
 				document.querySelector("meta[name=\"j2-tab\"]").content = sid;

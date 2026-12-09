@@ -131,7 +131,8 @@ final class Renderer {
     Renderer inner = new Renderer(tab, tab.renderEpoch());
     inner.open = open;
     inner.inert = inert;
-    inner.inDocument = inDocument;
+    // Inside the boundary's wrapper, where a stub stays.
+    inner.inDocument = false;
     tab.handlers.begin(scope);
     scope.previousChildren = scope.children;
     scope.children = Scope.NO_CHILDREN;
@@ -200,7 +201,8 @@ final class Renderer {
     Renderer inner = new Renderer(tab, tab.renderEpoch());
     inner.open = open;
     inner.inert = inert;
-    inner.inDocument = inDocument;
+    // Inside the boundary's wrapper, where a stub stays.
+    inner.inDocument = false;
     tab.handlers.begin(own);
     Scope previousScope = Tracking.swapScope(own);
     try {
@@ -245,6 +247,9 @@ final class Renderer {
     out.append('>');
     Scope previousScope = Tracking.swapScope(scope);
     scope.rendering = true;
+    // Inside the reveal's wrapper, where a stub stays.
+    boolean outerInDocument = inDocument;
+    inDocument = false;
     try {
       tab.rt.runWithOwner(scope.revealOwner, () -> {
         renderChildren(scope, "/0", reveal.latest.children(), false);
@@ -254,6 +259,7 @@ final class Renderer {
       revealSlots(scope, slots);
       tab.rt.revealRendered(scope.revealOwner, slots);
     } finally {
+      inDocument = outerInDocument;
       scope.rendering = false;
       Tracking.swapScope(previousScope);
     }

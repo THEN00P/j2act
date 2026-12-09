@@ -242,6 +242,38 @@ describe("regions between markers (ADR 0036)", () => {
     }
   });
 
+  it("keeps what the parser moves out of a component's element, as a fresh load has it", () => {
+    // A div closes the p: it and what follows it are the p's siblings.
+    document.body.innerHTML = '<section><p data-j2-scope="s2">a</p></section>';
+    expect(morpher().patch("s2", '<p data-j2-scope="s2">b<div>moved</div></p>', false)).toBe(true);
+    expect(document.querySelector('[data-j2-scope="s2"]')!.textContent).toBe("b");
+    expect(document.querySelector("section > div")!.textContent).toBe("moved");
+  });
+
+  it("reports a patch whose parse loses the component's own element", () => {
+    document.body.innerHTML = '<div><p data-j2-scope="s2">a</p></div>';
+    expect(morpher().patch("s2", '<b>no anchor</b>', false)).toBe(false);
+  });
+
+  it("reports a component that turns from a div into the page's body, which no morph can make", () => {
+    document.body.innerHTML = '<div data-j2-scope="s2">a</div>';
+    expect(morpher().patch("s2", '<body data-j2-scope="s2"><button>b</button></body>', false)).toBe(false);
+    expect(document.querySelector('[data-j2-scope="s2"]')!.localName).toBe("div");
+  });
+
+  it("parses a body component's noscript as text, as the page has it with scripting on", () => {
+    document.body.setAttribute("data-j2-scope", "s2");
+    try {
+      document.body.innerHTML = "<p>a</p><noscript>x</noscript>";
+      expect(morpher().patch("s2", '<body data-j2-scope="s2"><p>b</p><noscript><em>fallback</em></noscript></body>', false)).toBe(true);
+      const noscript = document.querySelector("noscript")!;
+      expect(noscript.children.length).toBe(0);
+      expect(noscript.textContent).toBe("<em>fallback</em>");
+    } finally {
+      document.body.removeAttribute("data-j2-scope");
+    }
+  });
+
   it("reports a region that is not on the page", () => {
     document.body.innerHTML = '<div data-j2-scope="s1"></div>';
     expect(morpher().patch("s5", "<!--j2:s5-->x<!--/j2:s5-->", false)).toBe(false);
