@@ -19,20 +19,6 @@ const morphRange = (Idiomorph as unknown as {
  * pending state of a blocked element, form state the render did not set (ADR 0013), a client
  * element's node and children (ADR 0022), and what the runtime added to the head.
  */
-/**
- * A whole page parsed as the page's own parse did. A DOMParser document has scripting off, so a noscript's content
- * would become elements where the page, with scripting on, has its text.
- */
-export function parseDocument(html: string): Document {
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  doc.querySelectorAll("noscript").forEach((n) => {
-    if (doc.contains(n)) { // not one inside another, which is text now
-      n.textContent = n.innerHTML;
-    }
-  });
-  return doc;
-}
-
 export function createMorpher(pending: Pending, syncClient: (el: Element, fresh: Element) => void, fields: Fields) {
   /** The last event the server had handled, from the patch being applied. */
   let handled = 0;
@@ -222,7 +208,7 @@ export function createMorpher(pending: Pending, syncClient: (el: Element, fresh:
       }
       const stubs = html.indexOf("<!--j2=") >= 0;
       if (isRoot) {
-        const doc = parseDocument(html);
+        const doc = new DOMParser().parseFromString(html, "text/html");
         if (stubs && !expandStubs(doc.body)) {
           return false;
         }
@@ -259,7 +245,7 @@ export function createMorpher(pending: Pending, syncClient: (el: Element, fresh:
         if (name !== el.localName || el.parentNode !== document.documentElement) {
           return false;
         }
-        const doc = parseDocument(html);
+        const doc = new DOMParser().parseFromString(html, "text/html");
         const fresh = name === "head" ? doc.head : doc.body;
         if (stubs && !expandStubs(fresh)) {
           return false;

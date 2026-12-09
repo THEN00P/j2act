@@ -1,7 +1,7 @@
 import { createClients } from "./clients.ts";
 import { createConnection } from "./connection.ts";
 import { listenForEvents } from "./events.ts";
-import { createMorpher, parseDocument, type ListOp } from "./morph.ts";
+import { createMorpher, type ListOp } from "./morph.ts";
 import { createNavigation } from "./navigation.ts";
 import { createFields } from "./fields.ts";
 import { createPending } from "./pending.ts";
@@ -177,7 +177,7 @@ function start(): void {
     fetch(location.href, { credentials: "same-origin", headers: tok ? { "X-J2-Restore": tok } : {} })
       .then((r) => r.text())
       .then((html) => {
-        const doc = parseDocument(html);
+        const doc = new DOMParser().parseFromString(html, "text/html");
         const sid = meta(doc, "j2-tab");
         const tok = meta(doc, "j2-token");
         document.querySelector<HTMLMetaElement>('meta[name="j2-tab"]')!.content = sid!;

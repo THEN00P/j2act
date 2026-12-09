@@ -106,12 +106,4 @@ class DocumentStubTest {
       assertTrue(h.page().contains("<span>content</span>"), h.page());
     }
   }
-
-  @Test
-  void thePageModelRejectsAComponentTurningFromADivIntoTheBody() {
-    String before = "<html><head></head><div data-j2-scope=\"s2\">a</div></html>";
-    String after = "<html><head></head><body data-j2-scope=\"s2\"><button>b</button></body></html>";
-    String problem = BrowserParse.patchProblem(before, after, "s2", "<body data-j2-scope=\"s2\"><button>b</button></body>");
-    assertTrue(problem != null && problem.contains("cannot morph"), String.valueOf(problem));
-  }
 }

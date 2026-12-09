@@ -34,7 +34,6 @@ final class PageStream {
     + "if(e){var d=/^\\s*<(body|head)[\\s>]/i.exec(h),t=d&&d[1].toLowerCase(),r=document.documentElement;"
     + "if(d||e.parentNode===r){if(t===e.localName&&e.parentNode===r){"
     + "var q=new DOMParser().parseFromString(h,\"text/html\"),n=q[t],i;"
-    + "q.querySelectorAll(\"noscript\").forEach(function(x){if(q.contains(x))x.textContent=x.innerHTML});"
     + "for(i=e.attributes.length-1;i>=0;i--)e.removeAttribute(e.attributes[i].name);"
     + "for(i=0;i<n.attributes.length;i++)e.setAttribute(n.attributes[i].name,n.attributes[i].value);"
     + "e.replaceChildren.apply(e,Array.prototype.slice.call(n.childNodes))}}"

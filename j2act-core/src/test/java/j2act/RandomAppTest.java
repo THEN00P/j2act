@@ -730,21 +730,20 @@ class RandomAppTest {
         String html = (String) j2act.internal.json.Json.parse(m.group(2));
         String next = Harness.replaceScope(doc, m.group(1), html);
         if (next != null) {
-          String before = doc;
           doc = next;
           // PageStream's j2s parses where it goes, as morph.ts does.
-          browserParses(before, m.group(1), html);
+          browserParses(m.group(1), html);
         }
       }
     }
 
     /** What the page model reads as, a browser builds too (BrowserParse); a problem otherwise. */
-    void browserParses(String before, String anchor, String patch) {
+    void browserParses(String anchor, String patch) {
       String problem;
       try {
         problem = BrowserParse.problems(doc);
         if (problem == null && patch != null) {
-          problem = BrowserParse.patchProblem(before, doc, anchor, patch);
+          problem = BrowserParse.patchProblem(doc, anchor, patch);
         }
       } catch (RuntimeException e) {
         problem = "the page did not parse: " + e;
@@ -779,14 +778,14 @@ class RandomAppTest {
             problems.add("a list's operations do not fit the page: " + m.get("ops"));
           } else {
             doc = next;
-            browserParses(null, null, null);
+            browserParses(null, null);
           }
         } else if ("attrs".equals(type)) {
           // As a patch whose place is not on the page, which the hold brings along with what is around it.
           String next = Harness.applyAttrs(doc, m.get("anchor"), m.get("values"));
           if (next != null) {
             doc = next;
-            browserParses(null, null, null);
+            browserParses(null, null);
           }
         } else if ("callSeen".equals(type)) {
           unseen.remove(m.get("id"));
@@ -810,15 +809,14 @@ class RandomAppTest {
               problems.add(stubs);
             }
             doc = html;
-            browserParses(null, null, null);
+            browserParses(null, null);
           } else {
             String next = Harness.replaceScope(doc, m.get("anchor"), html);
             // During a hold a child's patch can get ahead of its parent's, whose own patch brings it along. The
             // runtime ignores it, and what the page ends up showing is checked at rest.
             if (next != null) {
-              String before = doc;
               doc = next;
-              browserParses(before, m.get("anchor"), html);
+              browserParses(m.get("anchor"), html);
             }
           }
         } else if ("ack".equals(type)) {

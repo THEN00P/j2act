@@ -1,5 +1,5 @@
 /* j2act client runtime (ADR 0003, 0010, 0013, 0022, 0026). Built from j2act-core/src/main/ts by npm run build; do not edit.
-* sources: sha256-89f90a1808a205b91fee9dc9f86c1e047f6b5e74f85a8a170878bf1c4ee755cb */
+* sources: sha256-200abd01f52ff538d529ab58a09f6506ca88bf6308ecf7daf8b905c62665e52d */
 "use strict";
 (function() {
 	//#region src/main/ts/util.ts
@@ -1920,17 +1920,6 @@
 	* pending state of a blocked element, form state the render did not set (ADR 0013), a client
 	* element's node and children (ADR 0022), and what the runtime added to the head.
 	*/
-	/**
-	* A whole page parsed as the page's own parse did. A DOMParser document has scripting off, so a noscript's content
-	* would become elements where the page, with scripting on, has its text.
-	*/
-	function parseDocument(html) {
-		const doc = new DOMParser().parseFromString(html, "text/html");
-		doc.querySelectorAll("noscript").forEach((n) => {
-			if (doc.contains(n)) n.textContent = n.innerHTML;
-		});
-		return doc;
-	}
 	function createMorpher(pending, syncClient, fields) {
 		/** The last event the server had handled, from the patch being applied. */
 		let handled = 0;
@@ -2067,7 +2056,7 @@
 				if (eventsHandled !== void 0) handled = eventsHandled;
 				const stubs = html.indexOf("<!--j2=") >= 0;
 				if (isRoot) {
-					const doc = parseDocument(html);
+					const doc = new DOMParser().parseFromString(html, "text/html");
 					if (stubs && !expandStubs(doc.body)) return false;
 					document.documentElement.setAttribute("data-j2-scope", anchor);
 					head(doc.head.innerHTML);
@@ -2089,7 +2078,7 @@
 				if (part || el.parentNode === document.documentElement) {
 					const name = part ? part[1].toLowerCase() : null;
 					if (name !== el.localName || el.parentNode !== document.documentElement) return false;
-					const doc = parseDocument(html);
+					const doc = new DOMParser().parseFromString(html, "text/html");
 					const fresh = name === "head" ? doc.head : doc.body;
 					if (stubs && !expandStubs(fresh)) return false;
 					Idiomorph.morph(el, fresh, config);
@@ -2829,7 +2818,7 @@
 				credentials: "same-origin",
 				headers: tok ? { "X-J2-Restore": tok } : {}
 			}).then((r) => r.text()).then((html) => {
-				const doc = parseDocument(html);
+				const doc = new DOMParser().parseFromString(html, "text/html");
 				const sid = meta(doc, "j2-tab");
 				const tok = meta(doc, "j2-token");
 				document.querySelector("meta[name=\"j2-tab\"]").content = sid;
