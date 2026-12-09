@@ -1042,6 +1042,12 @@ final class Renderer {
         return placed(parent, was, component, emit);
       }
     }
+    Scope preloaded = component.scope;
+    if (preloaded != null && preloaded.parent != parent && preloaded.localPath == null && component.routeFrame) {
+      // A preloaded page, adopted, placed under another scope than the one it was built under (Tab.preload guesses
+      // the scope that places the current page): a scope keeps its parent, so it is built anew here (ADR 0011).
+      preloaded.dispose();
+    }
     if (component.scope != null) {
       child = component.scope;
       if (child.parent != parent) {

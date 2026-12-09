@@ -70,9 +70,17 @@ class LayoutChildTest {
     }
   }
 
+  /** A layout that wraps only the a pages in its frame component, and places the others directly. */
+  static final class WrapsA extends Layout<WrapsA> {
+    @Override protected LayoutView setup() {
+      return child -> T.page("t", child instanceof Item && "a".equals(((Item) child).kind)
+        ? new Frame().withChild(child) : child);
+    }
+  }
+
   /** A page whose first load records the id it read. */
   static final class Item extends LiveComponent<Item> {
-    private final String kind;
+    final String kind;
 
     Item(String kind) {
       this.kind = kind;
@@ -183,6 +191,20 @@ class LayoutChildTest {
       Harness.eventually(() -> h.page().contains("[b 2 2]"), "shown again: " + h.page());
       go(h, "/a/3");
       Harness.eventually(() -> h.page().contains("[a 3 3]"), "and it still routes: " + h.page());
+    }
+  }
+
+  @Test
+  void aPreloadedPageThatLandsElsewhereIsBuiltWhereItLands() {
+    try (Harness h = new Harness(routes(WrapsA::new), b -> { })) {
+      h.load("/a/1", Exchange.empty());
+      h.connect();
+      assertTrue(h.page().contains("frame;") && h.page().contains("[a 1 1]"), h.page());
+      h.send("type", "preload", "url", "/b/4");
+      settle(h);
+      go(h, "/b/4");
+      Harness.eventually(() -> h.page().contains("[b 4 4]"), "the preloaded page shows: " + h.page());
+      assertTrue(!h.page().contains("frame;") && !h.page().contains("[a "), h.page());
     }
   }
 
