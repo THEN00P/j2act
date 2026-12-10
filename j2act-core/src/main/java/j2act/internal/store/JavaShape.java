@@ -752,32 +752,47 @@ public final class JavaShape implements StoreShape {
 
   /**
    * A list, map or set copied in one go as its view serves each element (a shallow store's rows by reference), and
-   * closed to writes as the view is outside update(...); what it holds of the same kind is copied so too.
+   * closed to writes as the view is outside update(...); what it holds of the same kind is copied so too, once: a
+   * collection held in two places, or in itself, is one copy, as it is one in the store.
    */
   private Object whole(Object value) {
+    return whole(value, new java.util.IdentityHashMap<>());
+  }
+
+  private Object whole(Object value, Map<Object, Object> copied) {
     Object given = present(value);
+    if (!(given instanceof ListView || given instanceof SetView || given instanceof MapView)) {
+      return given;
+    }
+    Object done = copied.get(given);
+    if (done != null) {
+      return done;
+    }
     if (given instanceof ListView) {
       List<Object> copy = new java.util.ArrayList<>(((ListView<?>) given).size());
+      Object out = java.util.Collections.unmodifiableList(copy);
+      copied.put(given, out);
       for (Object e : (ListView<?>) given) {
-        copy.add(whole(e));
+        copy.add(whole(e, copied));
       }
-      return java.util.Collections.unmodifiableList(copy);
+      return out;
     }
     if (given instanceof SetView) {
       java.util.Set<Object> copy = new java.util.LinkedHashSet<>();
+      Object out = java.util.Collections.unmodifiableSet(copy);
+      copied.put(given, out);
       for (Object e : (SetView<?>) given) {
-        copy.add(whole(e));
+        copy.add(whole(e, copied));
       }
-      return java.util.Collections.unmodifiableSet(copy);
+      return out;
     }
-    if (given instanceof MapView) {
-      Map<Object, Object> copy = new java.util.LinkedHashMap<>();
-      for (Map.Entry<?, ?> e : ((MapView<?, ?>) given).entrySet()) {
-        copy.put(e.getKey(), whole(e.getValue()));
-      }
-      return java.util.Collections.unmodifiableMap(copy);
+    Map<Object, Object> copy = new java.util.LinkedHashMap<>();
+    Object out = java.util.Collections.unmodifiableMap(copy);
+    copied.put(given, out);
+    for (Map.Entry<?, ?> e : ((MapView<?, ?>) given).entrySet()) {
+      copy.put(e.getKey(), whole(e.getValue(), copied));
     }
-    return given;
+    return out;
   }
 
   private StoreTarget follow(Object view, String[] path, int upTo) {

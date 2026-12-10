@@ -21,6 +21,20 @@ class OffLaneStoreReadTest {
     final Stored<List<String>> items = Reactive.createStore(new ArrayList<>());
   }
 
+  @SharedScoped
+  public static class Nested extends Store {
+    static final List<Object> SHARED = new ArrayList<>(List.of("x"));
+    final Stored<List<Object>> lists = Reactive.createStore(selfAndShared());
+
+    private static List<Object> selfAndShared() {
+      List<Object> outer = new ArrayList<>();
+      outer.add(SHARED);
+      outer.add(SHARED);
+      outer.add(outer);
+      return outer;
+    }
+  }
+
   /** A row a shallow store serves by reference. */
   public static final class Row {
     public String name = "r";
@@ -49,6 +63,16 @@ class OffLaneStoreReadTest {
       assertEquals(List.of("a"), pairs.items.get());
       Rows rows = h.engine.sharedStore(Rows.class, "r");
       assertSame(Rows.FIRST, rows.rows.get().get(0));
+    }
+  }
+
+  @Test
+  void aReadFromNoLaneKeepsACollectionHeldTwiceOrInItselfAsOne() {
+    try (Harness h = new Harness(Empty::new)) {
+      List<Object> outer = h.engine.sharedStore(Nested.class, "n").lists.get();
+      assertSame(outer.get(0), outer.get(1), "held twice, one copy");
+      assertSame(outer, outer.get(2), "held in itself, the copy itself");
+      assertEquals(List.of("x"), outer.get(0));
     }
   }
 
