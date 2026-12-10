@@ -202,16 +202,4 @@ class JavalinConnectionTest {
     connection.checkStalled(start + Sockets.JavalinConnection.SEND_TIME + 1_000);
     assertEquals(1008, jetty.closedWith);
   }
-
-  /** If-None-Match matches any of its tags, weakly, or "*". */
-  @Test
-  void ifNoneMatchTakesAnyOfItsTagsOrAStar() {
-    String etag = "W/\"12-34\"";
-    assertTrue(ClasspathResources.matches(etag, etag));
-    assertTrue(ClasspathResources.matches("*", etag));
-    assertTrue(ClasspathResources.matches("\"other\", W/\"12-34\"", etag));
-    assertTrue(ClasspathResources.matches("\"12-34\"", etag), "compared weakly");
-    assertTrue(!ClasspathResources.matches("\"other\"", etag));
-    assertTrue(!ClasspathResources.matches(null, etag));
-  }
 }

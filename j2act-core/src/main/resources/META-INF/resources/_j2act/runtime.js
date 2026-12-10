@@ -1,5 +1,5 @@
 /* j2act client runtime (ADR 0003, 0010, 0013, 0022, 0026). Built from j2act-core/src/main/ts by npm run build; do not edit.
-* sources: sha256-200abd01f52ff538d529ab58a09f6506ca88bf6308ecf7daf8b905c62665e52d */
+* sources: sha256-dcafd448b73a91c8c1be9fbb461d8fed39bd8f497365759867c24a1aabbac359 */
 "use strict";
 (function() {
 	//#region src/main/ts/util.ts
@@ -1927,7 +1927,6 @@
 		const kept = /* @__PURE__ */ new WeakMap();
 		/** A region's start marker by anchor, found again whenever it is gone (ADR 0036). */
 		const regions = /* @__PURE__ */ new Map();
-		/** The markers around the region with this anchor, or null when it is not on the page. */
 		/**
 		* HTML parsed as it would be where it goes: under an svg or math element the parser makes SVG or MathML elements,
 		* which a template on its own would make HTML ones of, so the fragment is parsed inside such an element.
@@ -1935,28 +1934,19 @@
 		function parseIn(html, parent) {
 			const el = parent && parent.nodeType === 1 ? parent : null;
 			const ns = el ? el.namespaceURI : null;
-			let wrap = ns === "http://www.w3.org/2000/svg" ? ["svg"] : ns === "http://www.w3.org/1998/Math/MathML" ? ["math"] : [];
-			if (el && wrap[0] === "svg" && (el.localName === "foreignObject" || el.localName === "desc" || el.localName === "title")) wrap = [];
-			else if (el && wrap[0] === "math" && el.localName === "annotation-xml" && /^(text\/html|application\/xhtml\+xml)$/i.test(el.getAttribute("encoding") || "")) wrap = [];
-			else if (el && wrap[0] === "math" && [
-				"mi",
-				"mo",
-				"mn",
-				"ms",
-				"mtext"
-			].indexOf(el.localName) >= 0) wrap.push("mi");
+			const wrap = ns === "http://www.w3.org/2000/svg" && el.localName !== "foreignObject" ? "svg" : ns === "http://www.w3.org/1998/Math/MathML" ? "math" : null;
 			const parsed = document.createElement("template");
-			if (wrap.length === 0) {
+			if (!wrap) {
 				parsed.innerHTML = html;
 				return parsed.content;
 			}
-			parsed.innerHTML = wrap.map((n) => "<" + n + ">").join("") + html + wrap.slice().reverse().map((n) => "</" + n + ">").join("");
-			let outer = parsed.content;
-			for (let i = 0; i < wrap.length; i++) outer = outer.firstChild;
+			parsed.innerHTML = "<" + wrap + ">" + html + "</" + wrap + ">";
 			const content = document.createDocumentFragment();
+			const outer = parsed.content.firstChild;
 			while (outer.firstChild) content.appendChild(outer.firstChild);
 			return content;
 		}
+		/** The markers around the region with this anchor, or null when it is not on the page. */
 		function region(anchor) {
 			let start = regions.get(anchor);
 			if (!start || !start.isConnected || start.data !== "j2:" + anchor) {
