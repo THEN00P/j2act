@@ -734,6 +734,30 @@ public final class JavaShape implements StoreShape {
     return at(targetOf(view), () -> present(view));
   }
 
+  /**
+   * The value as one moment of it, for code off the store's lane: a list, map or set as what it holds then, not a
+   * view, whose every call would reach the lane on its own, with writes in between (ADR 0037).
+   */
+  public Object valueWhole(Object view) {
+    return at(targetOf(view), () -> whole(view));
+  }
+
+  /** One property, by the fields that lead to it, as valueWhole has it. */
+  public Object readPathWhole(Object view, String[] path) {
+    return at(targetOf(view), () -> {
+      StoreTarget owner = follow(view, path, path.length - 1);
+      return whole(rt.storeGet(owner, path[path.length - 1]));
+    });
+  }
+
+  private Object whole(Object value) {
+    if (value instanceof StoreView && !(value instanceof BeanView)) {
+      Object now = rt.handOut(value);
+      return now == j2act.internal.signals.Stores.NOT_FINE ? rt.deep(value) : now;
+    }
+    return present(value);
+  }
+
   private StoreTarget follow(Object view, String[] path, int upTo) {
     StoreTarget t = targetOf(view);
     for (int i = 0; i < upTo; i++) {
