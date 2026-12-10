@@ -748,6 +748,12 @@ public final class Runtime {
     owner.parentComputed = next;
   }
 
+  /** Whether what runs now has the context owner was made in: the same boundaries above it. */
+  public boolean placesInContextOf(Owner owner) {
+    Owner running = core.context;
+    return (running != null ? running.ctx : java.util.Collections.emptyMap()) == owner.ctx;
+  }
+
   /** Who runs this owner's nodes after it now: the view placing it again. */
   public void reparentSlotOwner(Owner owner) {
     Owner running = core.context;

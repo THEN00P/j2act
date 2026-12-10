@@ -389,15 +389,50 @@ class RandomAppTest {
       var clicks = createSignal(0);
       return child -> {
         me.running("a layout's view");
-        return T.page("t",
-          r(() -> T.span("[layout" + me.id + "=" + clicks.get() + " where=" + pathParam("id") + " n=" + shared.n.get() + "]")),
-          T.button("lclick" + me.id).onClick(e -> {
-            me.running("a layout's handler");
-            clicks.set(++me.counted);
-          }),
-          T.button("ping" + me.id).onClick(e -> me.running("a ping")),
-          child);
+        if (bodyComponent) {
+          // The body as a component directly in the page's html, given the layout's child: the layout's view runs again
+          // around it whenever a click changes the title, and a page under it is found through it.
+          return T.tag("html", T.tag("head", T.tag("title", "t" + clicks.get())), new LayoutBody(me, shared, clicks).withChild(child));
+        }
+        return T.page("t", layoutContent(me, shared, clicks, child));
       };
+    }
+  }
+
+  static DomContent[] layoutContent(Component me, Shared shared, Signal<Integer> clicks, DomContent child) {
+    return new DomContent[] {
+      r(() -> T.span("[layout" + me.id + "=" + clicks.get() + " where=" + pathParam("id") + " n=" + shared.n.get() + "]")),
+      T.button("lclick" + me.id).onClick(e -> {
+        me.running("a layout's handler");
+        clicks.set(++me.counted);
+      }),
+      T.button("ping" + me.id).onClick(e -> me.running("a ping")),
+      child};
+  }
+
+  /**
+   * A layout's body as a component of its own (bodyComponent). The child is a Prop: the slot keeps its first instance,
+   * and only Props cross from the layout's later descriptions to it (ADR 0031).
+   */
+  static final class LayoutBody extends ComponentTag<LayoutBody> {
+    private final Component layout;
+    private final Shared shared;
+    private final Signal<Integer> clicks;
+    private final Prop<DomContent> child = prop();
+
+    LayoutBody(Component layout, Shared shared, Signal<Integer> clicks) {
+      this.layout = layout;
+      this.shared = shared;
+      this.clicks = clicks;
+    }
+
+    LayoutBody withChild(DomContent c) {
+      child.set(c);
+      return this;
+    }
+
+    @Override protected View setup() {
+      return () -> T.tag("body", layoutContent(layout, shared, clicks, child.get()));
     }
   }
 
@@ -1707,6 +1742,7 @@ class RandomAppTest {
 
   /** Runs the steps of this seed but the skipped ones; a step's choices don't depend on those before it. */
   private static void run(long seed, int steps, java.util.Set<Integer> skipped) throws Exception {
+    bodyComponent = (seed & 1) == 1;
     try (Driver d = new Driver(seed)) {
       try {
         d.open(URLS[d.random.nextInt(8)]);
@@ -1770,6 +1806,9 @@ class RandomAppTest {
    * end up showing its state either way.
    */
   static volatile boolean regions;
+
+  /** Whether the layout renders its body as a component placed directly in the page's html: odd seeds. */
+  static volatile boolean bodyComponent;
 
   static DomContent r(java.util.function.Supplier<? extends DomContent> content) {
     return regions ? j2act.internal.regions.Regions.of(content) : content.get();

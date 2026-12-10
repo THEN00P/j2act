@@ -33,6 +33,8 @@ final class Checks {
   private static final String TAG_HELPERS = "j2act.html.TagHelpers";
   private static final String TAG_CREATOR = "j2act.html.TagCreator";
   private static final String COMPONENT = "j2act.ComponentTag";
+  private static final String LIVE_COMPONENT = "j2act.LiveComponent";
+  private static final String LAYOUT = "j2act.Layout";
   private static final String REACTIVE = "j2act.Reactive";
   private static final String UNSAFE_HTML = "j2act.UnsafeHtml";
   private static final String ALLOW_UNSAFE = "j2act.AllowUnsafe";
@@ -133,6 +135,9 @@ final class Checks {
             if (scope.isType(type, COMPONENT)) {
               componentMethod(member, node, scope);
             }
+          } else if (kind == ElementKind.CONSTRUCTOR && scope.isType(type, COMPONENT)
+              && !scope.isType(type, LIVE_COMPONENT) && !scope.isType(type, LAYOUT)) {
+            plainFieldFromConstructor((ExecutableElement) member, node, scope);
           }
           retainedOnOneLine(node, scope);
           scan(node, scope, typeAllowsUnsafe || allowsUnsafe(member));
@@ -345,6 +350,58 @@ final class Checks {
         return;
       }
     }
+  }
+
+  /**
+   * A component's slot keeps its first instance, and a parent's later render only hands over Props (ADR 0031), so a
+   * plain field set from a constructor argument keeps the first value given. Pages and layouts are made by the router,
+   * never described by a parent, so theirs are fine.
+   */
+  private void plainFieldFromConstructor(ExecutableElement constructor, Node node, Scope scope) {
+    java.util.Set<String> parameters = new java.util.HashSet<>();
+    for (VariableElement parameter : constructor.getParameters()) {
+      parameters.add(parameter.getSimpleName().toString());
+    }
+    if (parameters.isEmpty()) {
+      return;
+    }
+    for (Node assign : descendants(node, Node.Kind.ASSIGN)) {
+      if (assign.children.size() < 2) {
+        continue;
+      }
+      Node target = assign.children.get(0);
+      String field = null;
+      if (target.kind == Node.Kind.SELECT && target.receiver != null && target.receiver.is(Node.Kind.IDENT, "this")) {
+        field = target.name;
+      } else if (target.kind == Node.Kind.IDENT && !parameters.contains(target.name) && local(target, target.name) == null) {
+        field = target.name;
+      }
+      if (field == null || isPrimitiveField(constructor, field, scope)) {
+        continue; // this.label = prop(label): a Prop's value crosses (ADR 0031)
+      }
+      Node value = assign.children.get(1);
+      boolean fromArgument = value.kind == Node.Kind.IDENT && parameters.contains(value.name);
+      for (Node read : descendants(value, Node.Kind.IDENT)) {
+        fromArgument |= parameters.contains(read.name);
+      }
+      if (fromArgument) {
+        source.report(Diagnostic.Kind.WARNING, "j2act: the constructor sets plain field " + field + " from its arguments,"
+          + " which only the first render sees: the slot keeps its first instance and a parent's later render hands over"
+          + " only Props, so make it a Prop with a with* setter (ADR 0031)", constructor);
+        return;
+      }
+    }
+  }
+
+  private static boolean isPrimitiveField(ExecutableElement constructor, String name, Scope scope) {
+    for (Element member : constructor.getEnclosingElement().getEnclosedElements()) {
+      if (member.getKind() == ElementKind.FIELD && member.getSimpleName().contentEquals(name)) {
+        Element type = member.asType().getKind() == javax.lang.model.type.TypeKind.DECLARED
+          ? ((javax.lang.model.type.DeclaredType) member.asType()).asElement() : null;
+        return type instanceof TypeElement && scope.isType((TypeElement) type, PRIMITIVE);
+      }
+    }
+    return false;
   }
 
   /** A read directly in setup, outside any lambda, happens once and never updates. */

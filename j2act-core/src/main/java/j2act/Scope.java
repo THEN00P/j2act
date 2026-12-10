@@ -16,7 +16,8 @@ import java.util.Map;
 final class Scope {
 
   final Tab tab;
-  final Scope parent;
+  /** The scope that places it. Only a route frame's changes (moveTo); its owner is its layout (frame). */
+  Scope parent;
   final String address;
   /**
    * Where this scope sits under its parent, "path@class" as in its address, set each time it is
@@ -436,6 +437,51 @@ final class Scope {
   private Object runsUnder;
 
   /** `above` is what a scope with no parent still belongs to: the boundary of its tab. */
+  /**
+   * A route frame's scope (ADR 0011): placed under parent, but owned by the frame above it, its layout, as the router
+   * owns the frames of a route. A component its layout hands the child to only places it: when that component goes,
+   * or the layout places the child elsewhere, the page lives on.
+   */
+  static Scope frame(Tab tab, Scope parent, String address) {
+    Scope owner = parent;
+    while (owner.parent != null && !(owner.instance != null && owner.instance.routeFrame)) {
+      owner = owner.parent;
+    }
+    return new Scope(tab, parent, address, owner);
+  }
+
+  private Scope(Tab tab, Scope parent, String address, Scope owner) {
+    this.tab = tab;
+    this.parent = parent;
+    this.address = address;
+    this.anchor = tab.nextAnchor();
+    this.codeEpoch = tab.engine.codeEpoch;
+    this.slot = tab.rt.createSlotOwner(owner.slot);
+  }
+
+  /**
+   * A route frame placed by another scope than the one that held it: that one lets go of it without disposing it,
+   * and this one holds it from now on (Scope.frame).
+   */
+  void moveTo(Scope placer) {
+    Scope from = parent;
+    if (from.children.get(address) == this) {
+      from.children.remove(address);
+    }
+    if (from.previousChildren.get(address) == this) {
+      from.previousChildren.remove(address);
+    }
+    from.removing.remove(this);
+    int lists = listsWithin + (rowScopes != null ? 1 : 0);
+    for (Scope s = from; s != null; s = s.parent) {
+      s.listsWithin -= lists;
+    }
+    parent = placer;
+    for (Scope s = placer; s != null; s = s.parent) {
+      s.listsWithin += lists;
+    }
+  }
+
   Scope(Tab tab, Scope parent, String address, Owner above) {
     this.tab = tab;
     this.parent = parent;

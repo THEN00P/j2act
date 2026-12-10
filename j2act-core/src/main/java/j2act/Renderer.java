@@ -1009,6 +1009,12 @@ final class Renderer {
 
   /** Finds or creates the child's scope: a route's frame is its own, anything else matches by slot (ADR 0031). */
   private void place(Scope parent, String path, ComponentTag<?> component) {
+    if (component.routeFrame && component.scope == null && !tab.holdsFrame(component)) {
+      // A route frame the router let go, still held by what is rendering, as a layout's child handed on in a Prop: it
+      // is never set up again, and what holds it renders again with what replaced it (ADR 0011). One the router still
+      // has, as a child a layout hid and shows again, is set up anew.
+      return;
+    }
     place(parent, path, component, true);
   }
 
@@ -1034,6 +1040,20 @@ final class Renderer {
         parent.removing.remove(was);
         was.bind(component);
         return placed(parent, was, component, emit);
+      }
+    }
+    Scope frame = component.scope;
+    if (frame != null && frame.parent != parent && component.routeFrame && frame.renderedEpoch != epoch) {
+      // A route frame is the router's, owned by its layout (Scope.frame): whatever scope places it holds it, as a
+      // preloaded page adopted where the layout puts its child, or a child a layout wraps one time and not the next.
+      // Its nodes keep the boundaries they were made under, as Solid's do: placed under other ones, it is set up anew.
+      if (tab.rt.placesInContextOf(frame.slot)) {
+        frame.moveTo(parent);
+        // Its Retained State is saved where it stands now, where a fresh mount placed as it is would look (slotPath).
+        frame.localPath = local;
+        tab.rt.reparentSlotOwner(frame.slot);
+      } else {
+        frame.dispose();
       }
     }
     if (component.scope != null) {
@@ -1070,7 +1090,7 @@ final class Renderer {
       }
       if (child == null || child.disposed) {
         child = component instanceof CutTag ? new Scope(tab, parent, address, (CutTag) component)
-          : new Scope(tab, parent, address);
+          : component.routeFrame ? Scope.frame(tab, parent, address) : new Scope(tab, parent, address);
       }
       child.localPath = local;
       child.bind(component);

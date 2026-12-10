@@ -873,6 +873,22 @@ public final class Tab {
     }
   }
 
+  /** Whether the router has this frame: on the route, on the page being left, or preloaded. */
+  boolean holdsFrame(ComponentTag<?> frame) {
+    LeftPage left = leftPage();
+    return containsSame(frames, frame) || left != null && containsSame(left.frames, frame)
+      || preload != null && containsSame(preload.instances, frame);
+  }
+
+  private static boolean containsSame(List<ComponentTag<?>> list, ComponentTag<?> frame) {
+    for (ComponentTag<?> c : list) {
+      if (c == frame) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** The left page, unless what replaces it has come. */
   private LeftPage leftPage() {
     if (leftPage != null && leftPage.top() == null) {
@@ -2765,6 +2781,7 @@ public final class Tab {
     if (instances.get(instances.size() - 1) instanceof Layout) {
       ((Layout<?>) instances.get(instances.size() - 1)).content = null;
     }
+    // Under its layout, which owns it; adopted, it moves to whatever scope the layout places its child in.
     Scope parent = frames.get(common - 1).scope;
     FrameRouteCell route = new FrameRouteCell(this, parent.routeCell(), new RouteInfo(resolution.url, resolution.match.params));
     // An adopted page keeps this address, and may still be on the page when its route is preloaded again.
