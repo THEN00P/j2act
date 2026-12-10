@@ -58,21 +58,10 @@ final class SharedHub {
     if (key == Store.APPLICATION) {
       return Retained.id("shared:" + type.getName() + ":");
     }
-    String written;
-    try {
-      written = canonical(engine, key, new java.util.IdentityHashMap<>());
-    } catch (RuntimeException e) {
-      // A key that reaches itself: as the app's JSON writes it, or as it prints.
-      try {
-        written = key.getClass().getName() + ":" + engine.json.write(key);
-      } catch (RuntimeException again) {
-        written = key.getClass().getName() + ":" + key;
-      }
-    }
-    return Retained.id("shared:" + type.getName() + ":k:" + written);
+    return Retained.id("shared:" + type.getName() + ":k:" + canonical(engine, key));
   }
 
-  private static String canonical(J2Act engine, Object o, java.util.Map<Object, Boolean> inside) {
+  private static String canonical(J2Act engine, Object o) {
     if (o == null) {
       return "null";
     }
@@ -80,55 +69,42 @@ final class SharedHub {
     if (kind == j2act.internal.store.Kinds.Kind.VALUE) {
       return o.getClass().getName() + ":" + plain(engine, o);
     }
-    if (inside.put(o, Boolean.TRUE) != null) {
-      throw new IllegalStateException("a key that reaches itself");
+    if (o instanceof java.util.List) {
+      StringBuilder out = new StringBuilder("[");
+      for (Object e : (java.util.List<?>) o) {
+        out.append(canonical(engine, e)).append(',');
+      }
+      return out.append(']').toString();
     }
-    try {
-      if (o instanceof java.util.List) {
-        StringBuilder out = new StringBuilder("[");
-        for (Object e : (java.util.List<?>) o) {
-          out.append(canonical(engine, e, inside)).append(',');
-        }
-        return out.append(']').toString();
+    if (o instanceof java.util.Set) {
+      java.util.List<String> members = new java.util.ArrayList<>();
+      for (Object e : (java.util.Set<?>) o) {
+        members.add(canonical(engine, e));
       }
-      if (o instanceof java.util.Set) {
-        java.util.List<String> members = new java.util.ArrayList<>();
-        for (Object e : (java.util.Set<?>) o) {
-          members.add(canonical(engine, e, inside));
-        }
-        java.util.Collections.sort(members);
-        return "set" + members;
-      }
-      if (o instanceof java.util.Map) {
-        java.util.List<String> entries = new java.util.ArrayList<>();
-        for (java.util.Map.Entry<?, ?> e : ((java.util.Map<?, ?>) o).entrySet()) {
-          entries.add(canonical(engine, e.getKey(), inside) + "=" + canonical(engine, e.getValue(), inside));
-        }
-        java.util.Collections.sort(entries);
-        return "map" + entries;
-      }
-      java.util.Map<String, Object> fields = j2act.internal.store.Kinds.fieldsOf(o);
-      if (fields != null) {
-        StringBuilder out = new StringBuilder(o.getClass().getName()).append('(');
-        for (java.util.Map.Entry<String, Object> f : fields.entrySet()) {
-          out.append(f.getKey()).append('=').append(canonical(engine, f.getValue(), inside)).append(',');
-        }
-        return out.append(')').toString();
-      }
-      return o.getClass().getName() + ":" + plain(engine, o);
-    } finally {
-      inside.remove(o);
+      java.util.Collections.sort(members);
+      return "set" + members;
     }
+    if (o instanceof java.util.Map) {
+      java.util.List<String> entries = new java.util.ArrayList<>();
+      for (java.util.Map.Entry<?, ?> e : ((java.util.Map<?, ?>) o).entrySet()) {
+        entries.add(canonical(engine, e.getKey()) + "=" + canonical(engine, e.getValue()));
+      }
+      java.util.Collections.sort(entries);
+      return "map" + entries;
+    }
+    java.util.Map<String, Object> fields = j2act.internal.store.Kinds.fieldsOf(o);
+    if (fields != null) {
+      StringBuilder out = new StringBuilder(o.getClass().getName()).append('(');
+      for (java.util.Map.Entry<String, Object> f : fields.entrySet()) {
+        out.append(f.getKey()).append('=').append(canonical(engine, f.getValue())).append(',');
+      }
+      return out.append(')').toString();
+    }
+    return o.getClass().getName() + ":" + plain(engine, o);
   }
 
   /** A value as the app's JSON writes it, or as it prints. */
   private static String plain(J2Act engine, Object o) {
-    // Keys equal to each other are equal here, and keys that are not are not: JSON writes -0.0 as it writes 0.0, which
-    // Double's and Float's equals tell apart, so their own text is written for the negative zero.
-    if ((o instanceof Double || o instanceof Float) && ((Number) o).doubleValue() == 0
-      && 1 / ((Number) o).doubleValue() < 0) {
-      return "-0.0";
-    }
     try {
       return engine.json.write(o);
     } catch (RuntimeException e) {

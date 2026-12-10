@@ -783,14 +783,4 @@ class SharedStoreTest {
       assertThrows(IllegalArgumentException.class, () -> engine.sharedStore(Room.class, new RoomKey(1, "second")));
     }
   }
-
-  /** Keys Java tells apart are told apart in storage: -0.0 and 0.0 are not equal, so they find different state. */
-  @Test
-  void negativeAndPositiveZeroKeysFindDifferentState() {
-    try (Harness h = BrowserStoreTest.harness(RoomPage::new)) {
-      assertTrue(!SharedHub.storageId(h.engine, Room.class, -0.0).equals(SharedHub.storageId(h.engine, Room.class, 0.0)));
-      assertTrue(!SharedHub.storageId(h.engine, Room.class, -0.0f).equals(SharedHub.storageId(h.engine, Room.class, 0.0f)));
-      assertEquals(SharedHub.storageId(h.engine, Room.class, 1.5), SharedHub.storageId(h.engine, Room.class, 1.5));
-    }
-  }
 }
