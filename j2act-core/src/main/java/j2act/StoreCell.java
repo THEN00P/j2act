@@ -154,9 +154,12 @@ class StoreCell extends Cell {
   Object value() {
     StoreMirror mirror = here();
     if (mirror != null) {
-      return onMirror(mirror, () -> mirror.shape.value(mirror.view));
+      // Decided here: onMirror runs it on the mirror's lane either way.
+      boolean live = mirror.tab.lane.isCurrent();
+      return onMirror(mirror, () -> live ? mirror.shape.value(mirror.view) : mirror.shape.valueWhole(mirror.view));
     }
-    return shape.value(view);
+    // Off its lane, as one moment of it: the code reading it runs while the store goes on changing.
+    return tab.lane.isCurrent() ? shape.value(view) : shape.valueWhole(view);
   }
 
   /** Reads a mirror where it lives: on its own lane, which is the caller's, or an action's page's. */
@@ -237,9 +240,11 @@ class StoreCell extends Cell {
   Object readPath(String[] path) {
     StoreMirror mirror = here();
     if (mirror != null) {
-      return onMirror(mirror, () -> mirror.shape.readPath(mirror.view, path));
+      boolean live = mirror.tab.lane.isCurrent();
+      return onMirror(mirror, () -> live ? mirror.shape.readPath(mirror.view, path)
+        : mirror.shape.readPathWhole(mirror.view, path));
     }
-    return shape.readPath(view, path);
+    return tab.lane.isCurrent() ? shape.readPath(view, path) : shape.readPathWhole(view, path);
   }
 
   void writePath(String[] path, Object value) {

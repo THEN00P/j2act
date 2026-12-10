@@ -734,6 +734,52 @@ public final class JavaShape implements StoreShape {
     return at(targetOf(view), () -> present(view));
   }
 
+  /**
+   * The value as one moment of it, for code off the store's lane: a list, map or set as what it holds then, not a
+   * view, whose every call would reach the lane on its own, with writes in between (ADR 0037).
+   */
+  public Object valueWhole(Object view) {
+    return at(targetOf(view), () -> whole(view));
+  }
+
+  /** One property, by the fields that lead to it, as valueWhole has it. */
+  public Object readPathWhole(Object view, String[] path) {
+    return at(targetOf(view), () -> {
+      StoreTarget owner = follow(view, path, path.length - 1);
+      return whole(rt.storeGet(owner, path[path.length - 1]));
+    });
+  }
+
+  /**
+   * A list, map or set copied in one go as its view serves each element (a shallow store's rows by reference), and
+   * closed to writes as the view is outside update(...); what it holds of the same kind is copied so too.
+   */
+  private Object whole(Object value) {
+    Object given = present(value);
+    if (given instanceof ListView) {
+      List<Object> copy = new java.util.ArrayList<>(((ListView<?>) given).size());
+      for (Object e : (ListView<?>) given) {
+        copy.add(whole(e));
+      }
+      return java.util.Collections.unmodifiableList(copy);
+    }
+    if (given instanceof SetView) {
+      java.util.Set<Object> copy = new java.util.LinkedHashSet<>();
+      for (Object e : (SetView<?>) given) {
+        copy.add(whole(e));
+      }
+      return java.util.Collections.unmodifiableSet(copy);
+    }
+    if (given instanceof MapView) {
+      Map<Object, Object> copy = new java.util.LinkedHashMap<>();
+      for (Map.Entry<?, ?> e : ((MapView<?, ?>) given).entrySet()) {
+        copy.put(e.getKey(), whole(e.getValue()));
+      }
+      return java.util.Collections.unmodifiableMap(copy);
+    }
+    return given;
+  }
+
   private StoreTarget follow(Object view, String[] path, int upTo) {
     StoreTarget t = targetOf(view);
     for (int i = 0; i < upTo; i++) {
