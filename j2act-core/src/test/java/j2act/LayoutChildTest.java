@@ -117,6 +117,22 @@ class LayoutChildTest {
     }
   }
 
+  /** A layout whose wrapping is Retained State, around a page whose count is too. */
+  static final class RetainsWrap extends Layout<RetainsWrap> {
+    @Override protected LayoutView setup() {
+      var wrapped = createRetained("wrapped", false);
+      return child -> T.page("t", T.button("rewrap").onClick(e -> wrapped.set(!wrapped.get())),
+        wrapped.get() ? new Frame().withChild(child) : child);
+    }
+  }
+
+  static final class Counted extends LiveComponent<Counted> {
+    @Override protected View setup() {
+      var n = createRetained("n", 0);
+      return () -> T.page("t", T.span("n=" + n.get() + ";"), T.button("inc").onClick(e -> n.set(n.get() + 1)));
+    }
+  }
+
   /** A page with a list kept by key, and a button that makes its view fail. */
   static final class Listed extends LiveComponent<Listed> {
     @Override protected View setup() {
@@ -331,6 +347,34 @@ class LayoutChildTest {
       Harness.eventually(() -> h.page().contains("(r1)") && firstReads.size() == 2, "set up anew: " + h.page());
       h.click(Harness.clickOn(h.page(), "fail"));
       Harness.eventually(() -> h.page().contains("caught;"), "caught by the boundary: " + h.page());
+    }
+  }
+
+  /** A moved page's Retained State is saved where a fresh mount, placed as it is now, looks for it. */
+  @Test
+  void aMovedPageRestoresItsRetainedState() {
+    RetainedStateTest.CountingStorage storage = new RetainedStateTest.CountingStorage();
+    PageResolver routes = new PageResolver() {
+      @Override public PageMatch resolve(String path) {
+        return PageMatch.of(Arrays.asList(new PageMatch.Frame("layout", RetainsWrap::new),
+          new PageMatch.Frame("counted", Counted::new)), Collections.emptyMap(), Collections.emptyList());
+      }
+
+      @Override public PageMatch fallback() {
+        return PageMatch.fallback(Collections.singletonList(new PageMatch.Frame("notfound", NotFound::new)));
+      }
+    };
+    try (Harness h = new Harness(routes,
+      b -> b.withReconnectGrace(java.time.Duration.ofMillis(100)).withRetainedStateStorage(storage))) {
+      h.load("/c", Exchange.empty());
+      h.connect();
+      h.click(Harness.clickOn(h.page(), "inc"));
+      Harness.eventually(() -> h.page().contains("n=1;"), h.page());
+      h.click(Harness.clickOn(h.page(), "rewrap"));
+      Harness.eventually(() -> h.page().contains("frame;") && h.page().contains("n=1;"), "wrapped: " + h.page());
+      String token = RetainedStateTest.evict(h, storage);
+      String html = h.load("/c", RetainedStateTest.remount(token));
+      assertTrue(html.contains("frame;") && html.contains("n=1;"), html);
     }
   }
 

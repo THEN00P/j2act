@@ -1049,6 +1049,8 @@ final class Renderer {
       // Its nodes keep the boundaries they were made under, as Solid's do: placed under other ones, it is set up anew.
       if (tab.rt.placesInContextOf(frame.slot)) {
         frame.moveTo(parent);
+        // Its Retained State is saved where it stands now, where a fresh mount placed as it is would look (slotPath).
+        frame.localPath = local;
         tab.rt.reparentSlotOwner(frame.slot);
       } else {
         frame.dispose();
