@@ -3,7 +3,6 @@ package j2act;
 import java.io.IOException;
 import java.io.StringReader;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -119,21 +118,17 @@ final class BrowserParse {
 
   /**
    * How the client parses a patch's HTML for a place under `parent` (morph.ts's parseIn): in a template, and in an svg
-   * or math element where the parser would read it as SVG or MathML, in a MathML text element inside one.
+   * or math element where the parser would read it as SVG or MathML, except in a foreignObject.
    */
   static DocumentFragment parseAsClient(String html, Element parent) {
     String ns = parent == null ? HTML : parent.getNamespaceURI();
     String local = parent == null ? "" : parent.getLocalName();
     String context = "template";
     String contextNs = HTML;
-    if (SVG.equals(ns) && !Arrays.asList("foreignObject", "desc", "title").contains(local)) {
+    if (SVG.equals(ns) && !"foreignObject".equals(local)) {
       context = "svg";
       contextNs = SVG;
-    } else if (MATHML.equals(ns) && Arrays.asList("mi", "mo", "mn", "ms", "mtext").contains(local)) {
-      context = "mi"; // where mglyph and malignmark stay MathML
-      contextNs = MATHML;
-    } else if (MATHML.equals(ns)
-      && !("annotation-xml".equals(local) && parent.getAttribute("encoding").matches("(?i)text/html|application/xhtml\\+xml"))) {
+    } else if (MATHML.equals(ns)) {
       context = "math";
       contextNs = MATHML;
     }

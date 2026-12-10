@@ -16,19 +16,16 @@ final class PageStream {
    * Swaps HTML in for the element with its anchor, or for a region between its markers (ADR 0036), and sets an
    * attribute region's attributes. Defined once, right after the shell. The HTML comes as a string, not a template,
    * which the page's parser would read as HTML before it is known where it goes. j2f is morph.ts's parseIn: what goes
-   * under an svg or math element is parsed in one, and in MathML's text elements in one of those, unless the parser
-   * goes back to HTML there. All of what it parses goes, what the parser moved out of the anchor's element too, and
+   * under an svg or math element is parsed in one, except in a foreignObject. All of what it parses goes, what the parser moved out of the anchor's element too, and
    * only when that element is there. The page's body or head is parsed as a document's, as morph.ts does, and only
    * ever into the same element, whose children it replaces: the parser goes on writing the stream into that body.
    */
-  private static final String HELPER = "function j2f(h,p){var m=p&&p.namespaceURI,l=p&&p.localName,"
-    + "w=m===\"http://www.w3.org/2000/svg\"?[\"svg\"]:m===\"http://www.w3.org/1998/Math/MathML\"?[\"math\"]:[];"
-    + "if(w[0]===\"svg\"&&/^(foreignObject|desc|title)$/.test(l)||w[0]===\"math\"&&l===\"annotation-xml\""
-    + "&&/^(text\\/html|application\\/xhtml\\+xml)$/i.test(p.getAttribute(\"encoding\")||\"\"))w=[];"
-    + "else if(w[0]===\"math\"&&/^(mi|mo|mn|ms|mtext)$/.test(l))w.push(\"mi\");"
-    + "var x=document.createElement(\"template\");x.innerHTML=w.map(function(n){return\"<\"+n+\">\"}).join(\"\")+h"
-    + "+w.reverse().map(function(n){return\"</\"+n+\">\"}).join(\"\");if(!w.length)return x.content;"
-    + "var f=document.createDocumentFragment(),o=x.content;for(var i=0;i<w.length;i++)o=o.firstChild;"
+  private static final String HELPER = "function j2f(h,p){var m=p&&p.namespaceURI,"
+    + "w=m===\"http://www.w3.org/2000/svg\"&&p.localName!==\"foreignObject\"?\"svg\""
+    + ":m===\"http://www.w3.org/1998/Math/MathML\"?\"math\":\"\";"
+    + "var x=document.createElement(\"template\");x.innerHTML=w?\"<\"+w+\">\"+h+\"</\"+w+\">\":h;"
+    + "if(!w)return x.content;"
+    + "var f=document.createDocumentFragment(),o=x.content.firstChild;"
     + "while(o.firstChild)f.appendChild(o.firstChild);return f}"
     + "function j2s(a,h){var e=document.querySelector('[data-j2-scope=\"'+a+'\"]');"
     + "if(e){var d=/^\\s*<(body|head)[\\s>]/i.exec(h),t=d&&d[1].toLowerCase(),r=document.documentElement;"
