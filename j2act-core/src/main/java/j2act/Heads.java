@@ -19,8 +19,9 @@ final class Heads {
   private Scope[] mergedFrames;
   private String mergedHtml;
 
-  void record(Scope scope, ContainerTag<?> head) {
-    if (head == null) {
+  /** What a frame's heads hold, in order, as if they were one head. */
+  void record(Scope scope, List<ContainerTag<?>> heads) {
+    if (heads.isEmpty()) {
       if (byScope.remove(scope) != null) {
         version++;
       }
@@ -28,6 +29,16 @@ final class Heads {
     }
     Map<String, String> items = new LinkedHashMap<>();
     int seq = 0;
+    for (ContainerTag<?> head : heads) {
+      record(head, scope, items, seq);
+      seq += head.children.size();
+    }
+    if (!sameInOrder(items, byScope.put(scope, items))) {
+      version++;
+    }
+  }
+
+  private static void record(ContainerTag<?> head, Scope scope, Map<String, String> items, int seq) {
     for (DomContent child : head.children) {
       // The head is merged as a whole, so a region in it is part of the view around it (ADR 0036).
       while (child instanceof RegionTag || child instanceof Hoisted) {
@@ -43,9 +54,6 @@ final class Heads {
         throw new IllegalStateException(e);
       }
       items.put(key(child, scope.anchor + "#" + seq++), html.toString());
-    }
-    if (!sameInOrder(items, byScope.put(scope, items))) {
-      version++;
     }
   }
 
