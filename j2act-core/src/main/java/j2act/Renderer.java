@@ -763,7 +763,8 @@ final class Renderer {
   private void renderDocument(Scope scope, ContainerTag<?> html) {
     StringBuilder document = out;
     out = new StringBuilder(1024);
-    ContainerTag<?> head = null;
+    // Every head of the html, in order, merged as if they were one.
+    List<ContainerTag<?>> heads = new java.util.ArrayList<>(1);
     List<DomContent> children = html.children;
     boolean outerInDocument = inDocument;
     inDocument = true;
@@ -771,7 +772,7 @@ final class Renderer {
       for (int i = 0; i < children.size(); i++) {
         DomContent child = documentChild(children.get(i));
         if (child instanceof ContainerTag && "head".equals(((ContainerTag<?>) child).name)) {
-          head = (ContainerTag<?>) child;
+          heads.add((ContainerTag<?>) child);
         } else if (child != null) {
           renderNode(scope, "/" + i, child, false);
         }
@@ -781,7 +782,7 @@ final class Renderer {
     }
     String body = out.toString();
     out = document;
-    tab.heads.record(scope, head);
+    tab.heads.record(scope, heads);
     out.append("<html");
     attribute("data-j2-scope", scope.anchor);
     for (Map.Entry<String, String> attr : html.attributes.entrySet()) {
@@ -800,7 +801,7 @@ final class Renderer {
     attribute("data-j2-outlet", "");
     attribute("style", "display:contents");
     out.append('>');
-    ContainerTag<?> head = null;
+    List<ContainerTag<?>> heads = new java.util.ArrayList<>(1);
     List<DomContent> children = html.children;
     // Inside the outlet's wrapper, where a stub stays.
     boolean outerInDocument = inDocument;
@@ -809,7 +810,7 @@ final class Renderer {
       for (int i = 0; i < children.size(); i++) {
         DomContent child = documentChild(children.get(i));
         if (child instanceof ContainerTag && "head".equals(((ContainerTag<?>) child).name)) {
-          head = (ContainerTag<?>) child;
+          heads.add((ContainerTag<?>) child);
         } else if (child instanceof ContainerTag && "body".equals(((ContainerTag<?>) child).name)) {
           renderChildren(scope, "/" + i, ((ContainerTag<?>) child).children, false);
         } else if (child != null) {
@@ -819,7 +820,7 @@ final class Renderer {
     } finally {
       inDocument = outerInDocument;
     }
-    tab.heads.record(scope, head);
+    tab.heads.record(scope, heads);
     out.append("</div>");
   }
 
