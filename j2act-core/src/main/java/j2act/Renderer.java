@@ -1042,13 +1042,20 @@ final class Renderer {
         return placed(parent, was, component, emit);
       }
     }
+    Scope frame = component.scope;
+    if (frame != null && frame.parent != parent && component.routeFrame && frame.renderedEpoch != epoch) {
+      // A route frame is the router's, owned by its layout (Scope.frame): whatever scope places it holds it, as a
+      // preloaded page adopted where the layout puts its child, or a child a layout wraps one time and not the next.
+      // Its nodes keep the boundaries they were made under, as Solid's do: placed under other ones, it is set up anew.
+      if (tab.rt.placesInContextOf(frame.slot)) {
+        frame.moveTo(parent);
+        tab.rt.reparentSlotOwner(frame.slot);
+      } else {
+        frame.dispose();
+      }
+    }
     if (component.scope != null) {
       child = component.scope;
-      if (child.parent != parent && component.routeFrame && child.renderedEpoch != epoch) {
-        // A route frame is the router's, owned by its layout (Scope.frame): whatever scope places it holds it, as a
-        // preloaded page adopted where the layout puts its child, or a child a layout wraps one time and not the next.
-        child.moveTo(parent);
-      }
       if (child.parent != parent) {
         throw new IllegalStateException("one " + component.getClass().getName() + " was rendered in two places;"
           + " call its factory for each (ADR 0031)");

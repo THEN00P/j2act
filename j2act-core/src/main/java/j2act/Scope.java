@@ -472,7 +472,14 @@ final class Scope {
       from.previousChildren.remove(address);
     }
     from.removing.remove(this);
+    int lists = listsWithin + (rowScopes != null ? 1 : 0);
+    for (Scope s = from; s != null; s = s.parent) {
+      s.listsWithin -= lists;
+    }
     parent = placer;
+    for (Scope s = placer; s != null; s = s.parent) {
+      s.listsWithin += lists;
+    }
   }
 
   Scope(Tab tab, Scope parent, String address, Owner above) {

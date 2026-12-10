@@ -80,10 +80,56 @@ class LayoutChildTest {
 
   /** A layout that starts and stops wrapping its child in its frame component, showing it all along. */
   static final class Rewraps extends Layout<Rewraps> {
+    /** Wraps it in an error boundary instead of its frame component. */
+    static volatile boolean inErrored;
+
     @Override protected LayoutView setup() {
       var wrapped = createSignal(false);
       return child -> T.page("t", T.button("rewrap").onClick(e -> wrapped.set(!wrapped.get())),
-        wrapped.get() ? new Frame().withChild(child) : child);
+        !wrapped.get() ? child : inErrored ? errored(child).withFallback(e -> T.span("caught;"))
+          : new Frame().withChild(child));
+    }
+  }
+
+  /** A layout that starts wrapping its child when a load lands, while the served page still streams. */
+  static final class WrapsOnLoad extends Layout<WrapsOnLoad> {
+    static volatile CompletableFuture<Void> stalled;
+
+    @Override protected LayoutView setup() {
+      var stall = createMemo((AsyncSupplier<String>) () -> stalled.thenApply(x -> "landed;"));
+      return child -> T.page("t", loading(() -> T.span(stall.get())).withFallback(T.span("waiting;")),
+        new LateWrap().withChild(child));
+    }
+  }
+
+  /** Places the child directly, then in the frame component once a load lands; not the page's root, so it streams. */
+  static final class LateWrap extends ComponentTag<LateWrap> {
+    private final Prop<DomContent> child = prop();
+
+    LateWrap withChild(DomContent c) {
+      child.set(c);
+      return this;
+    }
+
+    @Override protected View setup() {
+      var late = createMemo((AsyncSupplier<Boolean>) () -> gate.thenApply(x -> true), false);
+      return () -> T.div(late.get() ? new Frame().withChild(child.get()) : child.get());
+    }
+  }
+
+  /** A page with a list kept by key, and a button that makes its view fail. */
+  static final class Listed extends LiveComponent<Listed> {
+    @Override protected View setup() {
+      firstReads.add("listed");
+      var failing = createSignal(false);
+      return () -> {
+        if (failing.get()) {
+          throw new IllegalStateException("boom");
+        }
+        return T.page("t", T.div(j2act.internal.regions.Regions.of(() -> j2act.internal.regions.Regions.keyed(
+          Arrays.asList("r1", "r2"), r -> r, r -> T.span("(" + r + ")")))),
+          T.button("fail").onClick(e -> failing.set(true)));
+      };
     }
   }
 
@@ -125,6 +171,19 @@ class LayoutChildTest {
     }
   }
 
+  private static PageResolver listed(java.util.function.Supplier<ComponentTag<?>> layout) {
+    return new PageResolver() {
+      @Override public PageMatch resolve(String path) {
+        return PageMatch.of(Arrays.asList(new PageMatch.Frame("layout", layout),
+          new PageMatch.Frame("listed", Listed::new)), Collections.emptyMap(), Collections.emptyList());
+      }
+
+      @Override public PageMatch fallback() {
+        return PageMatch.fallback(Collections.singletonList(new PageMatch.Frame("notfound", NotFound::new)));
+      }
+    };
+  }
+
   private static PageResolver routes(java.util.function.Supplier<ComponentTag<?>> layout) {
     return new PageResolver() {
       @Override public PageMatch resolve(String path) {
@@ -142,6 +201,7 @@ class LayoutChildTest {
 
   @BeforeEach
   void reset() {
+    Rewraps.inErrored = false;
     firstReads.clear();
     gate = CompletableFuture.completedFuture(null);
   }
@@ -219,6 +279,58 @@ class LayoutChildTest {
       assertEquals(Collections.singletonList("b=2"), firstReads, "moved, never set up again");
       go(h, "/a/3");
       Harness.eventually(() -> h.page().contains("[a 3 3]") && !h.page().contains("[b "), "and it routes: " + h.page());
+    }
+  }
+
+  /** The lists inside a page that moves still show when what now places it is sent whole. */
+  @Test
+  void aMovedPageKeepsItsLists() {
+    try (Harness h = new Harness(listed(Rewraps::new), b -> { })) {
+      h.load("/listed", Exchange.empty());
+      h.connect();
+      assertTrue(h.page().contains("(r1)") && h.page().contains("(r2)"), h.page());
+      h.click(Harness.clickOn(h.page(), "rewrap"));
+      Harness.eventually(() -> h.page().contains("frame;"), "wrapped: " + h.page());
+      assertTrue(h.page().contains("(r1)") && h.page().contains("(r2)"), "the rows stay: " + h.page());
+      assertEquals(Collections.singletonList("listed"), firstReads, "moved, never set up again");
+    }
+  }
+
+  /** The same while the served page streams: what places it now goes down the response whole. */
+  @Test
+  void aPageMovedWhileThePageStreamsKeepsItsLists() {
+    gate = new CompletableFuture<>();
+    WrapsOnLoad.stalled = new CompletableFuture<>();
+    try (Harness h = new Harness(listed(WrapsOnLoad::new), b -> { })) {
+      ServeResult result = h.engine.serve("/listed", Exchange.empty());
+      assertTrue(result.streams() && result.html().contains("waiting;") && result.html().contains("(r1)"),
+        result.html());
+      StreamingTest.Sink sink = new StreamingTest.Sink();
+      result.streamTo(sink);
+      gate.complete(null);
+      Harness.eventually(() -> sink.all().contains("frame;"), "wrapped down the stream: " + sink.all());
+      WrapsOnLoad.stalled.complete(null);
+      Harness.eventually(() -> sink.ends.get() == 1, "the stream ends");
+      String rest = sink.all();
+      assertTrue(rest.contains("frame;") && rest.contains("(r1)") && rest.contains("(r2)"), rest);
+      assertEquals(Collections.singletonList("listed"), firstReads, "moved, never set up again");
+    }
+  }
+
+  /**
+   * A page its layout starts wrapping in errored(...) is caught there: its nodes keep the boundaries they were made
+   * under, as Solid's do, so it is set up anew under the new one.
+   */
+  @Test
+  void aPageItsLayoutWrapsInABoundaryIsCaughtThere() {
+    Rewraps.inErrored = true;
+    try (Harness h = new Harness(listed(Rewraps::new), b -> { })) {
+      h.load("/listed", Exchange.empty());
+      h.connect();
+      h.click(Harness.clickOn(h.page(), "rewrap"));
+      Harness.eventually(() -> h.page().contains("(r1)") && firstReads.size() == 2, "set up anew: " + h.page());
+      h.click(Harness.clickOn(h.page(), "fail"));
+      Harness.eventually(() -> h.page().contains("caught;"), "caught by the boundary: " + h.page());
     }
   }
 
