@@ -750,12 +750,34 @@ public final class JavaShape implements StoreShape {
     });
   }
 
+  /**
+   * A list, map or set copied in one go as its view serves each element (a shallow store's rows by reference), and
+   * closed to writes as the view is outside update(...); what it holds of the same kind is copied so too.
+   */
   private Object whole(Object value) {
-    if (value instanceof StoreView && !(value instanceof BeanView)) {
-      Object now = rt.handOut(value);
-      return now == j2act.internal.signals.Stores.NOT_FINE ? rt.deep(value) : now;
+    Object given = present(value);
+    if (given instanceof ListView) {
+      List<Object> copy = new java.util.ArrayList<>(((ListView<?>) given).size());
+      for (Object e : (ListView<?>) given) {
+        copy.add(whole(e));
+      }
+      return java.util.Collections.unmodifiableList(copy);
     }
-    return present(value);
+    if (given instanceof SetView) {
+      java.util.Set<Object> copy = new java.util.LinkedHashSet<>();
+      for (Object e : (SetView<?>) given) {
+        copy.add(whole(e));
+      }
+      return java.util.Collections.unmodifiableSet(copy);
+    }
+    if (given instanceof MapView) {
+      Map<Object, Object> copy = new java.util.LinkedHashMap<>();
+      for (Map.Entry<?, ?> e : ((MapView<?, ?>) given).entrySet()) {
+        copy.put(e.getKey(), whole(e.getValue()));
+      }
+      return java.util.Collections.unmodifiableMap(copy);
+    }
+    return given;
   }
 
   private StoreTarget follow(Object view, String[] path, int upTo) {

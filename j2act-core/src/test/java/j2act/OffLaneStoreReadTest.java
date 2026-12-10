@@ -1,6 +1,8 @@
 package j2act;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -19,9 +21,34 @@ class OffLaneStoreReadTest {
     final Stored<List<String>> items = Reactive.createStore(new ArrayList<>());
   }
 
+  /** A row a shallow store serves by reference. */
+  public static final class Row {
+    public String name = "r";
+  }
+
+  @SharedScoped
+  public static class Rows extends Store {
+    static final Row FIRST = new Row();
+    final Stored<List<Row>> rows = Reactive.createShallowStore(new ArrayList<>(List.of(FIRST)));
+  }
+
   static final class Empty extends LiveComponent<Empty> {
     @Override protected View setup() {
       return () -> T.page("e", T.span("e"));
+    }
+  }
+
+  @Test
+  void aReadFromNoLaneIsClosedToWritesAndServesAShallowStoresRowsByReference() {
+    try (Harness h = new Harness(Empty::new)) {
+      Pairs pairs = h.engine.sharedStore(Pairs.class, "p");
+      pairs.items.update(list -> list.add("a"));
+      Harness.eventually(() -> pairs.items.get().size() == 1, "the write landed");
+      assertThrows(UnsupportedOperationException.class, () -> pairs.items.get().clear(),
+        "a write goes through update(...), not through what a read handed out");
+      assertEquals(List.of("a"), pairs.items.get());
+      Rows rows = h.engine.sharedStore(Rows.class, "r");
+      assertSame(Rows.FIRST, rows.rows.get().get(0));
     }
   }
 
