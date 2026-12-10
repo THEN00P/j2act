@@ -272,10 +272,7 @@ class ConsistencyTest {
     return values;
   }
 
-  /**
-   * Seeds whose last page Solid itself, at the pin and on its main, leaves with a value from an earlier action: on
-   * slow CPUs seed 48's off-lane loads finish in an order that reaches it. #49 holds the scenario in Solid alone.
-   */
+  /** #49. */
   private static final java.util.Set<Long> SOLID_ENDS_STALE = java.util.Collections.singleton(48L);
 
   private static void run(long seed, int derived, int steps) throws Exception {
@@ -368,7 +365,7 @@ class ConsistencyTest {
         }
         Thread.sleep(2);
       }
-      // One last render: every guess went, so the page is the truth, except where Solid itself ends elsewhere.
+      // One last render: every guess went, so the page is the truth.
       List<Map<String, String>> messages = h.conn.since(0, m -> m.get("html") != null);
       if (!messages.isEmpty() && !SOLID_ENDS_STALE.contains(seed)) {
         checkPage(messages.get(messages.size() - 1).get("html"), graph, log.toString());
